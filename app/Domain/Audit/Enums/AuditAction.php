@@ -21,4 +21,6 @@ enum AuditAction: string
     case InvitationCreated = 'invitation.created';
     case InvitationRevoked = 'invitation.revoked';
     case InvitationAccepted = 'invitation.accepted';
+    case GitHubInstallationCreated = 'github_installation.created';
+    case GitHubInstallationRevoked = 'github_installation.revoked';
 }

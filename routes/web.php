@@ -10,6 +10,7 @@ use App\Http\Controllers\Auth\PasswordResetLinkController;
 use App\Http\Controllers\Auth\ProfileController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\Auth\VerifyEmailController;
+use App\Http\Controllers\GitHubIntegrationController;
 use App\Http\Controllers\HealthController;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -80,4 +81,21 @@ Route::middleware('auth')->group(function (): void {
 Route::middleware(['auth', 'verified'])->group(function (): void {
     Route::get('/settings/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/settings/profile', [ProfileController::class, 'update'])->name('profile.update');
+
+    // GitHub integration (DF-009)
+    Route::get('/integrations/github/callback', [GitHubIntegrationController::class, 'callback'])
+        ->middleware('auth')
+        ->name('integrations.github.callback');
 });
+
+/*
+|--------------------------------------------------------------------------
+| GitHub integration (docs/API.md §4)
+|--------------------------------------------------------------------------
+|
+| The callback route is intentionally outside the `verified` group: GitHub
+| redirects here after installation, and the user must already be verified
+| to reach the install route. The `state` is bound to the session and is
+| single-use (docs/SECURITY.md §6).
+|
+*/

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\GitHubIntegrationController;
 use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\MemberController;
 use App\Http\Controllers\OrganizationController;
@@ -24,7 +25,7 @@ Route::middleware(['auth'])->group(function (): void {
         ->name('organizations.update');
 
     Route::delete('/organizations/{organization:slug}', [OrganizationController::class, 'destroy'])
-        ->middleware('ensure.role:archive_organization')
+        ->middleware('ensure.role:destroy_organization')
         ->name('organizations.destroy');
 
     Route::post('/organizations/{organization:slug}/transfer', [OrganizationTransferController::class, 'store'])
@@ -50,9 +51,20 @@ Route::middleware(['auth'])->group(function (): void {
     Route::delete('/organizations/{organization:slug}/invitations/{invitation}', [InvitationController::class, 'destroy'])
         ->middleware('ensure.role:revoke_invitation')
         ->name('invitations.destroy');
+
+    // GitHub App integration (DF-009)
+    Route::get('/organizations/{organization:slug}/integrations/github/install', [GitHubIntegrationController::class, 'install'])
+        ->name('integrations.github.install');
+    Route::get('/integrations/github/callback', [GitHubIntegrationController::class, 'callback'])
+        ->name('integrations.github.callback');
+    Route::get('/organizations/{organization:slug}/repositories', [GitHubIntegrationController::class, 'index'])
+        ->middleware('ensure.role:view_organization')
+        ->name('repositories.index');
+    Route::post('/organizations/{organization:slug}/repositories/{repository}/sync', [GitHubIntegrationController::class, 'sync'])
+        ->middleware('ensure.role:manage_members')
+        ->name('repositories.sync');
 });
 
-// Acceptance is allowed for any authenticated user whose email matches.
 Route::get('/invitations/{token}', [InvitationController::class, 'accept'])
     ->middleware('auth')
     ->name('invitations.accept');
