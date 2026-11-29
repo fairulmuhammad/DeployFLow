@@ -6,7 +6,7 @@ use App\Domain\Organizations\Models\Organization;
 use App\Domain\Tenancy\TenantContext;
 use Tests\TestCase;
 
-pest()->extend(TestCase::class)->in('Feature')->in('Security');
+pest()->extend(TestCase::class)->in('Feature', 'Security');
 
 /**
  * Start the tenant context for a test that queries tenant-owned models

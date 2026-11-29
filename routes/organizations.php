@@ -25,7 +25,7 @@ Route::middleware(['auth'])->group(function (): void {
         ->name('organizations.update');
 
     Route::delete('/organizations/{organization:slug}', [OrganizationController::class, 'destroy'])
-        ->middleware('ensure.role:destroy_organization')
+        ->middleware('ensure.role:archive_organization')
         ->name('organizations.destroy');
 
     Route::post('/organizations/{organization:slug}/transfer', [OrganizationTransferController::class, 'store'])
