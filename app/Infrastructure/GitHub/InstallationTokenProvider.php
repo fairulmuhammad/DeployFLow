@@ -56,7 +56,7 @@ final class InstallationTokenProvider
     {
         $response = Http::withHeaders([
             'Accept' => 'application/vnd.github+json',
-            'Authorization' => 'Bearer '.$this->createAppJwt(),
+            'Authorization' => 'Bearer '.$this->appJwt(),
             'User-Agent' => 'DeployFlow/'.config('app.version', '1.0'),
         ])->post("{$this->apiUrl}/app/installations/{$installationId}/access_tokens");
 
@@ -69,7 +69,12 @@ final class InstallationTokenProvider
         return (string) $response->json('token');
     }
 
-    private function createAppJwt(): string
+    /**
+     * Build a short-lived RS256 JWT for app-level GitHub API endpoints.
+     *
+     * The signed JWT is server-side only and is never cached or returned (I-4).
+     */
+    public function appJwt(): string
     {
         $privateKey = @file_get_contents($this->privateKeyPath);
 

@@ -32,7 +32,9 @@ final class GitHubAppClientAdapter implements GitHubAppClient
     {
         $response = Http::withHeaders([
             'Accept' => 'application/vnd.github+json',
-            'Authorization' => 'Bearer '.$this->tokens->tokenFor($installationId),
+            // `/app/installations/{id}` requires app-level JWT auth, not an
+            // installation token (which is only used for installation APIs).
+            'Authorization' => 'Bearer '.$this->tokens->appJwt(),
             'User-Agent' => 'DeployFlow/'.config('app.version', '1.0'),
         ])->get($this->apiUrl."/app/installations/{$installationId}");
 
