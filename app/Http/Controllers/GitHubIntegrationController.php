@@ -4,87 +4,90 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
-use App\Domain\GitHub\Models\GitHubInstallation;
+use App\Domain\GitHub\Actions\InstallationActions;
 use App\Domain\Organizations\Models\Organization;
+use App\Domain\Tenancy\TenantContext;
+use App\Infrastructure\GitHub\GitHubAppClient;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Redirect;
-use Illuminate\Support\Str;
 
 final class GitHubIntegrationController extends Controller
 {
-    public function __construct() {}
+    public function __construct(
+        private readonly InstallationActions $actions,
+        private readonly GitHubAppClient $github,
+    ) {}
 
     /**
-     * Initiate GitHub App installation flow.
+     * Redirect to the GitHub App installation page with a single-use state.
      */
     public function install(Request $request, Organization $organization): RedirectResponse
     {
-        // Generate a single-use state token bound to this session
-        $state = Str::random(32);
+        $state = $this->github->generateState();
+
         $request->session()->put('github_installation_state', $state);
         $request->session()->put('github_installation_organization', $organization->slug);
 
-        // Build the GitHub OAuth URL
-        $clientId = config('deployflow.github.client_id', '');
-        $redirectUri = $request->getSchemeAndHttpHost().'/integrations/github/callback';
+        $slug = (string) config('deployflow.github.slug', '');
 
-        $params = [
-            'client_id' => $clientId,
-            'redirect_uri' => $redirectUri,
+        $url = "https://github.com/apps/{$slug}/installations/new?".http_build_query([
             'state' => $state,
-            'allow_signup' => 'true',
-        ];
+        ]);
 
-        $installationUrl = 'https://github.com/login/oauth/authorize?'.http_build_query($params);
-
-        return Redirect::to($installationUrl);
+        return Redirect::away($url);
     }
 
     /**
-     * Handle GitHub App OAuth callback.
+     * Handle the GitHub App installation callback.
+     *
+     * The `state` is an unguessable, single-use value kept server-side in the
+     * session and compared with `hash_equals` before anything is stored
+     * (docs/API.md §4). It is session-bound; it is not a signed URL.
      */
     public function callback(Request $request): RedirectResponse
     {
-        // Validate the state token
         $storedState = $request->session()->pull('github_installation_state');
         $orgSlug = $request->session()->pull('github_installation_organization', '');
 
-        if (! $storedState || $storedState !== $request->query('state')) {
-            return Redirect::back()
+        if (! is_string($storedState) || ! $this->github->validateState((string) $request->query('state'), $storedState)) {
+            return Redirect::route('organizations.index')
                 ->with('error', 'Invalid or expired GitHub installation state');
-        }
-
-        // Extract installation data from the request
-        $installationId = (int) $request->query('installation_id');
-
-        // Look up the organization from the session
-        if (! $orgSlug) {
-            return Redirect::back()
-                ->with('error', 'Organization context lost');
         }
 
         $organization = Organization::query()->where('slug', $orgSlug)->first();
 
-        if (! $organization) {
-            return Redirect::back()
-                ->with('error', 'Organization not found');
+        if ($organization === null) {
+            return Redirect::route('organizations.index')
+                ->with('error', 'Organization context lost');
         }
 
-        // Validate installation exists and is active
-        $installation = GitHubInstallation::query()
-            ->where('organization_id', $organization->getKey())
-            ->where('installation_id', $installationId)
-            ->where('status', 'active')
-            ->first();
+        // The callback is not an organization route, so start the tenant
+        // context explicitly before touching tenant-owned models (I-2), then
+        // re-check the caller's current membership and permission (I-3).
+        app(TenantContext::class)->for($organization->getKey());
 
-        if (! $installation) {
+        if (! Gate::forUser($request->user())->allows('update', $organization)) {
+            return Redirect::route('organizations.index')
+                ->with('error', 'Organization context lost');
+        }
+
+        $installationId = (int) $request->query('installation_id');
+
+        if ($installationId <= 0) {
             return Redirect::route('organizations.show', ['organization' => $organization->slug])
-                ->with('error', 'GitHub installation not found or revoked');
+                ->with('error', 'Missing GitHub installation id');
         }
 
-        // Sync repositories
-        $count = count($installation->listRepositories());
+        try {
+            $installation = $this->actions->install($organization, $installationId);
+        } catch (\RuntimeException) {
+            return Redirect::route('organizations.show', ['organization' => $organization->slug])
+                ->with('error', 'GitHub installation could not be verified');
+        }
+
+        $count = $installation->repositories()->count();
 
         return Redirect::route('organizations.show', ['organization' => $organization->slug])
             ->with('status', "GitHub App installed with {$count} repositories");

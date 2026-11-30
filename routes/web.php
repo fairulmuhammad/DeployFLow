@@ -76,26 +76,21 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/email/verification-notification', [EmailVerificationNotificationController::class, 'store'])
         ->middleware('throttle:verification-send')
         ->name('verification.send');
+
+    /*
+    | GitHub App installation callback (DF-009, docs/API.md §4).
+    |
+    | Deliberately outside the `verified` group and outside the organization
+    | route group: GitHub redirects here, no `{organization}` parameter is
+    | available for a tenant binding, and the organization is selected by the
+    | single-use, session-bound `state`. The controller starts the tenant
+    | context explicitly before touching tenant-owned models (I-2).
+    */
+    Route::get('/integrations/github/callback', [GitHubIntegrationController::class, 'callback'])
+        ->name('integrations.github.callback');
 });
 
 Route::middleware(['auth', 'verified'])->group(function (): void {
     Route::get('/settings/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/settings/profile', [ProfileController::class, 'update'])->name('profile.update');
-
-    // GitHub integration (DF-009)
-    Route::get('/integrations/github/callback', [GitHubIntegrationController::class, 'callback'])
-        ->middleware('auth')
-        ->name('integrations.github.callback');
 });
-
-/*
-|--------------------------------------------------------------------------
-| GitHub integration (docs/API.md §4)
-|--------------------------------------------------------------------------
-|
-| The callback route is intentionally outside the `verified` group: GitHub
-| redirects here after installation, and the user must already be verified
-| to reach the install route. The `state` is bound to the session and is
-| single-use (docs/SECURITY.md §6).
-|
-*/

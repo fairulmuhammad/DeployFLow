@@ -4,22 +4,25 @@ declare(strict_types=1);
 
 namespace App\Infrastructure\GitHub;
 
-use App\Domain\GitHub\Models\GitHubInstallation;
-
+/**
+ * Client for the GitHub App integration (ADR-005, DF-009).
+ *
+ * Installation tokens are short-lived, cached per installation, and never
+ * exposed to the browser (docs/SECURITY.md §6).
+ */
 interface GitHubAppClient
 {
     /**
-     * Resolve a GitHub installation ID from a raw installation token.
+     * Fetch the installation metadata for a GitHub installation ID.
      *
-     * @param  string  $rawToken  Raw bearer token from the GitHub App.
-     * @return int|null Installation ID or null if not resolvable.
+     * @return array{installation_id: int, account_login: string, account_type: string}|null
      */
-    public function findInstallationIdByToken(string $rawToken): ?int;
+    public function getInstallation(int $installationId): ?array;
 
     /**
      * List repositories accessible to the given installation.
      *
-     * @return array<int, array<string, mixed>>
+     * @return array<int, array{external_id: int, full_name: string, default_branch: string, is_private: bool, is_archived: bool}>
      */
     public function listRepositories(int $installationId): array;
 
@@ -29,14 +32,12 @@ interface GitHubAppClient
     public function isRepositoryInstalled(int $installationId, int $repoExternalId): bool;
 
     /**
-     * Generate a signed state string for the GitHub OAuth callback.
+     * Generate a single-use, unguessable state token for the callback.
      */
     public function generateState(): string;
 
     /**
-     * Verify a signed state string.
+     * Verify a state token with a constant-time comparison.
      */
-    public function validateState(string $state, string $signature): bool;
-
-    public function installation(): GitHubInstallation;
+    public function validateState(string $state, string $expected): bool;
 }

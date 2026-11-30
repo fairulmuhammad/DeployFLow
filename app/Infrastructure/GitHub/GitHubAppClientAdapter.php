@@ -22,28 +22,38 @@ final class GitHubAppClientAdapter implements GitHubAppClient
     public function __construct(
         private readonly InstallationTokenProvider $tokens,
     ) {
-        $this->apiUrl = config('deployflow.github.api_url', 'https://api.github.com');
-    }
-
-    public function findInstallationIdByToken(string $rawToken): ?int
-    {
-        if (strlen($rawToken) < 20) {
-            return null;
-        }
-
-        // The local installation table is the source of truth for which
-        // installations this control plane knows about. The raw token is never
-        // trusted to select the tenant on its own.
-        $installation = GitHubInstallation::query()
-            ->where('status', 'active')
-            ->where('installation_id', hash('sha256', $rawToken))
-            ->first();
-
-        return $installation === null ? null : (int) $installation->installation_id;
+        $this->apiUrl = (string) config('deployflow.github.api_url', 'https://api.github.com');
     }
 
     /**
-     * @return array<int, array<string, mixed>>
+     * @return array{installation_id: int, account_login: string, account_type: string}|null
+     */
+    public function getInstallation(int $installationId): ?array
+    {
+        $response = Http::withHeaders([
+            'Accept' => 'application/vnd.github+json',
+            'Authorization' => 'Bearer '.$this->tokens->tokenFor($installationId),
+            'User-Agent' => 'DeployFlow/'.config('app.version', '1.0'),
+        ])->get($this->apiUrl."/app/installations/{$installationId}");
+
+        if ($response->failed()) {
+            return null;
+        }
+
+        /** @var array<string, mixed> $data */
+        $data = $response->json();
+
+        $account = is_array($data['account'] ?? null) ? $data['account'] : [];
+
+        return [
+            'installation_id' => (int) ($data['id'] ?? $installationId),
+            'account_login' => (string) ($account['login'] ?? ''),
+            'account_type' => (string) ($account['type'] ?? 'User'),
+        ];
+    }
+
+    /**
+     * @return array<int, array{external_id: int, full_name: string, default_branch: string, is_private: bool, is_archived: bool}>
      */
     public function listRepositories(int $installationId): array
     {
@@ -69,7 +79,13 @@ final class GitHubAppClientAdapter implements GitHubAppClient
             return $items;
         });
 
-        return $repos;
+        return array_map(static fn (array $repo): array => [
+            'external_id' => (int) $repo['id'],
+            'full_name' => (string) $repo['full_name'],
+            'default_branch' => (string) ($repo['default_branch'] ?? 'main'),
+            'is_private' => (bool) ($repo['private'] ?? true),
+            'is_archived' => (bool) ($repo['archived'] ?? false),
+        ], $repos);
     }
 
     public function isRepositoryInstalled(int $installationId, int $repoExternalId): bool
@@ -86,13 +102,8 @@ final class GitHubAppClientAdapter implements GitHubAppClient
         return bin2hex(random_bytes(32));
     }
 
-    public function validateState(string $state, string $signature): bool
+    public function validateState(string $state, string $expected): bool
     {
-        return hash_equals($signature, $state);
-    }
-
-    public function installation(): GitHubInstallation
-    {
-        return new GitHubInstallation;
+        return hash_equals($expected, $state);
     }
 }

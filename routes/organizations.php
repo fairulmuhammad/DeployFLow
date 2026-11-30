@@ -52,17 +52,11 @@ Route::middleware(['auth'])->group(function (): void {
         ->middleware('ensure.role:revoke_invitation')
         ->name('invitations.destroy');
 
-    // GitHub App integration (DF-009)
+    // GitHub App install (DF-009). Repository listing/sync routes land with
+    // DF-011 once webhook-driven repository state exists (DF-010).
     Route::get('/organizations/{organization:slug}/integrations/github/install', [GitHubIntegrationController::class, 'install'])
+        ->middleware('ensure.role:update_organization')
         ->name('integrations.github.install');
-    Route::get('/integrations/github/callback', [GitHubIntegrationController::class, 'callback'])
-        ->name('integrations.github.callback');
-    Route::get('/organizations/{organization:slug}/repositories', [GitHubIntegrationController::class, 'index'])
-        ->middleware('ensure.role:view_organization')
-        ->name('repositories.index');
-    Route::post('/organizations/{organization:slug}/repositories/{repository}/sync', [GitHubIntegrationController::class, 'sync'])
-        ->middleware('ensure.role:manage_members')
-        ->name('repositories.sync');
 });
 
 Route::get('/invitations/{token}', [InvitationController::class, 'accept'])

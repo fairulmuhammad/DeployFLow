@@ -217,11 +217,17 @@ From blueprint §14, plus local additions:
   PR and pin actions by SHA before public release (DF-033).
 - M1 complete. DF-005 authentication, DF-006 organizations, DF-007 RBAC, and DF-008 tenant isolation are done.
   DF-008 adds `TenantContext` (scoped binding), the `BelongsToOrganization` global scope, scoped route bindings,
-  tenant-safe organization listing, and `tests/Security/TenantIsolationTest` (SEC-01…03, SEC-19). Next: M2 / DF-009.
-- Verification: `pint --test`, `phpstan` level 8, `tsc --noEmit`, `npm run build`, and Pest (76 passed, 335
-  assertions) are green; `docker compose config` is valid. `/healthz` returns 503 with
-  `{"status":"degraded","checks":{"database":false,"redis":false}}` on this WSL host because `pdo_pgsql`/`redis` are
-  absent, and 200 inside the compose stack.
+  tenant-safe organization listing, and `tests/Security/TenantIsolationTest` (SEC-01…03, SEC-19).
+- M2 in progress. DF-009 (GitHub App) is implemented on `feat/DF-009-github-app`: `GitHubAppClient` +
+  `GitHubAppClientAdapter`, `InstallationTokenProvider` (JWT → cached installation token), `InstallationActions`
+  (install, repository sync, revoke, suspend), unguessable session-bound single-use `state` on the install/callback routes, and the
+  `github_installations` / `repositories` tables (composite tenant FK per `DATA-MODEL.md` §5). Tenant-owned models
+  use `BelongsToOrganization`. Tests: `tests/Feature/GitHub/GitHubInstallationTest`. Next: DF-010 webhooks, then
+  DF-011 repository management.
+- Verification: `pint --test`, `phpstan` level 8, `tsc --noEmit`, `npm run build`, and Pest (90 passed, 392
+  assertions) are green; the new migrations pass `migrate:fresh` + `migrate:rollback --step=2` + `migrate`;
+  `docker compose config` is valid. `/healthz` returns 503 with `{"status":"degraded","checks":{"database":false,"redis":false}}` on this WSL
+  host because `pdo_pgsql`/`redis` are absent, and 200 inside the compose stack.
 - Local toolchain caveat: this WSL install is PHP 8.3.6 without `pdo_pgsql`, `pdo_sqlite`, or `redis`, and Docker WSL
   integration is disabled — host-run DB work needs the extensions, and `docker compose up` needs Docker Desktop with
   WSL integration enabled. Tests run inside `deployflow/control-plane:dev` on the `deployflow` network.

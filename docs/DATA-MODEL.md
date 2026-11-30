@@ -130,7 +130,7 @@ single transaction updating both. Deleting an organization is soft-delete + arch
 | created_at / updated_at | timestamptz | |
 
 The GitHub App private key and webhook secret are **not** stored here; they come from
-`config('services.github.*')` / secret storage (I-4).
+`config('deployflow.github.*')` / secret storage (I-4).
 
 ### repositories
 

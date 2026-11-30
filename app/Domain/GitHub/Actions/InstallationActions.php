@@ -11,6 +11,7 @@ use App\Domain\GitHub\Models\Repository;
 use App\Domain\Organizations\Models\Organization;
 use App\Infrastructure\Audit\AuditRecorder;
 use App\Infrastructure\GitHub\GitHubAppClient;
+use App\Infrastructure\GitHub\InstallationTokenProvider;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -21,20 +22,52 @@ final class InstallationActions
     public function __construct(
         private readonly AuditRecorder $audits,
         private readonly GitHubAppClient $github,
+        private readonly InstallationTokenProvider $tokens,
     ) {}
 
+    /**
+     * Register an installation for an organization and sync its repositories.
+     *
+     * @throws \RuntimeException When GitHub does not return the installation.
+     */
     public function install(
+        Organization $organization,
+        int $installationId,
+    ): GitHubInstallation {
+        $metadata = $this->github->getInstallation($installationId);
+
+        if ($metadata === null) {
+            throw new \RuntimeException('GitHub installation could not be resolved.');
+        }
+
+        $data = new InstallGitHubAppData(
+            installationId: $metadata['installation_id'],
+            accountLogin: $metadata['account_login'],
+            accountType: $metadata['account_type'],
+        );
+
+        return $this->installWithData($organization, $data);
+    }
+
+    public function installWithData(
         Organization $organization,
         InstallGitHubAppData $data,
     ): GitHubInstallation {
         return DB::transaction(function () use ($organization, $data): GitHubInstallation {
-            $installation = GitHubInstallation::query()->create([
-                'organization_id' => $organization->getKey(),
-                'installation_id' => $data->installationId,
-                'account_login' => $data->accountLogin,
-                'account_type' => $data->accountType,
-                'status' => 'active',
-            ]);
+            /** @var GitHubInstallation $installation */
+            $installation = GitHubInstallation::query()->updateOrCreate(
+                ['installation_id' => $data->installationId],
+                [
+                    'organization_id' => $organization->getKey(),
+                    'account_login' => $data->accountLogin,
+                    'account_type' => $data->accountType,
+                    'status' => 'active',
+                    'revoked_at' => null,
+                    'suspended_at' => null,
+                ],
+            );
+
+            $this->syncRepositories($installation);
 
             $this->audits->record(
                 organization: $organization,
@@ -42,16 +75,19 @@ final class InstallationActions
                 action: AuditAction::GitHubInstallationCreated,
                 resourceType: 'github_installation',
                 resourceId: (string) $installation->getKey(),
-                metadata: ['installation_id' => $data->installationId, 'account_login' => $data->accountLogin],
+                metadata: [
+                    'installation_id' => $data->installationId,
+                    'account_login' => $data->accountLogin,
+                ],
             );
-
-            $this->syncRepositories($installation);
 
             return $installation;
         });
     }
 
     /**
+     * Re-fetch and persist the repositories granted to an installation.
+     *
      * @return array<int, array<string, mixed>>
      */
     public function syncRepositories(GitHubInstallation $installation): array
@@ -59,7 +95,7 @@ final class InstallationActions
         $repos = $this->github->listRepositories((int) $installation->installation_id);
 
         foreach ($repos as $repo) {
-            Repository::updateOrCreate(
+            Repository::query()->updateOrCreate(
                 [
                     'github_installation_id' => $installation->getKey(),
                     'external_id' => $repo['external_id'],
@@ -77,19 +113,45 @@ final class InstallationActions
         return $repos;
     }
 
+    /**
+     * Mark an installation revoked and drop any cached credentials.
+     *
+     * The cache is cleared after the transaction commits so a failed update
+     * never discards still-valid credentials.
+     */
     public function revoke(GitHubInstallation $installation): void
     {
-        $installation->update([
-            'status' => 'revoked',
-            'revoked_at' => now(),
-        ]);
+        DB::transaction(function () use ($installation): void {
+            $installation->update([
+                'status' => 'revoked',
+                'revoked_at' => now(),
+            ]);
+
+            $this->audits->record(
+                organization: $installation->organization()->firstOrFail(),
+                actor: null,
+                action: AuditAction::GitHubInstallationRevoked,
+                resourceType: 'github_installation',
+                resourceId: (string) $installation->getKey(),
+                metadata: ['installation_id' => (int) $installation->installation_id],
+            );
+        });
+
+        $this->tokens->invalidate((int) $installation->installation_id);
     }
 
+    /**
+     * Mark an installation suspended and drop any cached credentials.
+     */
     public function suspend(GitHubInstallation $installation): void
     {
-        $installation->update([
-            'status' => 'suspended',
-            'suspended_at' => now(),
-        ]);
+        DB::transaction(function () use ($installation): void {
+            $installation->update([
+                'status' => 'suspended',
+                'suspended_at' => now(),
+            ]);
+        });
+
+        $this->tokens->invalidate((int) $installation->installation_id);
     }
 }

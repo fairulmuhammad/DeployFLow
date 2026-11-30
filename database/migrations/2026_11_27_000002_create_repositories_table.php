@@ -8,10 +8,12 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * GitHub repositories granted by an installation, scoped to an organization
- * (DF-009, ADR-015).
+ * (DF-009, docs/DATA-MODEL.md §5).
  *
- * `github_installation_id` here refers to the `github_installations.id` UUID,
- * while `external_id` is GitHub's numeric repository ID.
+ * `github_installation_id` references the `github_installations.id` UUID while
+ * `external_id` is GitHub's numeric repository ID. The composite foreign key
+ * `(organization_id, github_installation_id)` prevents a repository from
+ * pointing at another tenant's installation.
  */
 return new class extends Migration
 {
@@ -20,7 +22,7 @@ return new class extends Migration
         Schema::create('repositories', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->foreignUuid('organization_id')->constrained('organizations')->cascadeOnDelete();
-            $table->foreignUuid('github_installation_id')->constrained('github_installations')->cascadeOnDelete();
+            $table->uuid('github_installation_id');
             $table->bigInteger('external_id');
             $table->string('full_name', 255);
             $table->string('default_branch', 255);
@@ -31,6 +33,11 @@ return new class extends Migration
 
             $table->unique(['github_installation_id', 'external_id']);
             $table->index(['organization_id', 'full_name']);
+
+            $table->foreign(['organization_id', 'github_installation_id'])
+                ->references(['organization_id', 'id'])
+                ->on('github_installations')
+                ->cascadeOnDelete();
         });
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domain\GitHub\Models;
 
+use App\Domain\Tenancy\BelongsToOrganization;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -35,6 +36,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 ])]
 class Repository extends Model
 {
+    use BelongsToOrganization;
     use HasUuids;
 
     public const CREATED_AT = 'created_at';

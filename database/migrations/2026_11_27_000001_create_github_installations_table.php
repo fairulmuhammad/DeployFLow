@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\Schema;
  * One organization may hold several installations (one per GitHub App
  * installation). Installations are soft-revoked / suspended / archived rather
  * than hard-deleted so history and audit stays intact.
+ *
+ * `unique (organization_id, id)` lets child tables reference the tenant and the
+ * installation together (docs/DATA-MODEL.md §5).
  */
 return new class extends Migration
 {
@@ -28,6 +31,8 @@ return new class extends Migration
             $table->timestampTz('revoked_at')->nullable();
             $table->timestampTz('created_at')->nullable();
             $table->timestampTz('updated_at')->nullable();
+
+            $table->unique(['organization_id', 'id']);
         });
     }
 
