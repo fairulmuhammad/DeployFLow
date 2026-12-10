@@ -31,6 +31,10 @@ return Application::configure(basePath: dirname(__DIR__))
             ResolveOrganization::class,
         ]);
 
+        $middleware->preventRequestForgery(except: [
+            'webhooks/github',
+        ]);
+
         $middleware->alias([
             'ensure.role' => EnsureRole::class,
         ]);

@@ -95,17 +95,54 @@ final class GitHubAppClientAdapter implements GitHubAppClient
         return GitHubInstallation::query()
             ->where('installation_id', $installationId)
             ->where('status', 'active')
-            ->whereHas('repositories', fn ($query) => $query->where('external_id', $repoExternalId))
+            ->whereHas('repositories', fn ($query) => $query
+                ->where('external_id', $repoExternalId)
+                ->where('is_archived', false))
             ->exists();
     }
 
     public function generateState(): string
     {
-        return bin2hex(random_bytes(32));
+        $key = $this->stateSigningKey();
+        if ($key === '') {
+            throw new \RuntimeException('Application key is not configured.');
+        }
+
+        $nonce = bin2hex(random_bytes(32));
+        $signature = hash_hmac('sha256', $nonce, $key);
+
+        return $nonce.'.'.$signature;
     }
 
     public function validateState(string $state, string $expected): bool
     {
-        return hash_equals($expected, $state);
+        $key = $this->stateSigningKey();
+
+        if ($key === '' || ! hash_equals($expected, $state)) {
+            return false;
+        }
+
+        $parts = explode('.', $state, 2);
+        if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
+            return false;
+        }
+
+        [$nonce, $signature] = $parts;
+        $validSignature = hash_hmac('sha256', $nonce, $key);
+
+        return hash_equals($validSignature, $signature);
+    }
+
+    private function stateSigningKey(): string
+    {
+        $key = (string) config('app.key', '');
+
+        if (str_starts_with($key, 'base64:')) {
+            $decoded = base64_decode(substr($key, 7), true);
+
+            return $decoded === false ? '' : $decoded;
+        }
+
+        return $key;
     }
 }

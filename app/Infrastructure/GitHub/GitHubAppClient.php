@@ -32,12 +32,12 @@ interface GitHubAppClient
     public function isRepositoryInstalled(int $installationId, int $repoExternalId): bool;
 
     /**
-     * Generate a single-use, unguessable state token for the callback.
+     * Generate a single-use, unguessable, HMAC-signed state token for the callback.
      */
     public function generateState(): string;
 
     /**
-     * Verify a state token with a constant-time comparison.
+     * Verify session-bound `state` with constant-time comparisons + HMAC.
      */
     public function validateState(string $state, string $expected): bool;
 }

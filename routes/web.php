@@ -11,6 +11,7 @@ use App\Http\Controllers\Auth\ProfileController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\Auth\VerifyEmailController;
 use App\Http\Controllers\GitHubIntegrationController;
+use App\Http\Controllers\GitHubWebhookController;
 use App\Http\Controllers\HealthController;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -22,6 +23,9 @@ Route::get('/', fn () => Inertia::render('Home', [
 
 // Infrastructure readiness (database + Redis). Liveness stays on the framework's `/up` route.
 Route::get('/healthz', HealthController::class)->name('healthz');
+
+// GitHub App webhooks (DF-010). Authentication is raw-body HMAC, not session/CSRF.
+Route::post('/webhooks/github', GitHubWebhookController::class)->name('webhooks.github');
 
 /*
 |--------------------------------------------------------------------------

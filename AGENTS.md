@@ -220,10 +220,20 @@ From blueprint §14, plus local additions:
   tenant-safe organization listing, and `tests/Security/TenantIsolationTest` (SEC-01…03, SEC-19).
 - M2 in progress. DF-009 (GitHub App) is implemented on `feat/DF-009-github-app`: `GitHubAppClient` +
   `GitHubAppClientAdapter`, `InstallationTokenProvider` (JWT → cached installation token), `InstallationActions`
-  (install, repository sync, revoke, suspend), unguessable session-bound single-use `state` on the install/callback routes, and the
+  (install, repository sync, revoke, suspend), unguessable HMAC-signed session-bound single-use `state` on the install/callback routes, and the
   `github_installations` / `repositories` tables (composite tenant FK per `DATA-MODEL.md` §5). Tenant-owned models
-  use `BelongsToOrganization`. Tests: `tests/Feature/GitHub/GitHubInstallationTest`. Next: DF-010 webhooks, then
-  DF-011 repository management.
+  use `BelongsToOrganization`. Tests: `tests/Feature/GitHub/GitHubInstallationTest`. DF-009 PR #5 merged.
+- M2 in progress. DF-010 webhooks on `feat/DF-010-github-webhooks`. Chunks 1–7 done: `WebhookVerifier`,
+  `github_webhook_events` / `GitHubWebhookEvent`, `POST /webhooks/github` raw-body HMAC + 2 MiB, supported event
+  classification + payload normalization + `X-GitHub-Event` / `X-GitHub-Delivery`, unique-delivery persistence +
+  `outbox_messages`, `ProcessGithubWebhook`, `OutboxRelay`, replay safety + sanitized `failed`,
+  `GitHubWebhookEventProcessor`, `push`, `repository`, `installation`, `installation_repositories`, ID revalidation,
+  lifecycle + cache invalidation + `processed` / `ignored`, full DF-010 gate + SEC-05…07 checklist + `WebhookDeduplicationTest`;
+  DF-010 verification: Pest **130 / 591**, Pint, PHPStan, TS/build, migration rollback. Handoff:
+  `docs/agents/DF-010-step-by-step.md`. PR #6 `mergeable=MERGEABLE`; `mergeStateStatus=BLOCKED`. **Dependency audit**:
+  Guzzle + PSR7 + promises patched; **7 → 2**; remaining Laravel `PKSA-4hy6-m98j-dz9f` / CVE-2026-114508 +
+  `PKSA-8qx3-n5y5-vvnd` / CVE-2025-27515; other checks + Trivy pass; no CI checks disabled. Standalone: `notes.md`.
+  Next after DF-010: DF-011 repository management.
 - Verification: `pint --test`, `phpstan` level 8, `tsc --noEmit`, `npm run build`, and Pest (90 passed, 392
   assertions) are green; the new migrations pass `migrate:fresh` + `migrate:rollback --step=2` + `migrate`;
   `docker compose config` is valid. `/healthz` returns 503 with `{"status":"degraded","checks":{"database":false,"redis":false}}` on this WSL
