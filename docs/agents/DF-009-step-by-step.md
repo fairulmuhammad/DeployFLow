@@ -59,7 +59,7 @@ Then read this note. Do not re-read/re-call tools for facts already marked verif
 - **DF-011** repository management UI/actions: `repositories.index`; `repositories.sync`; repo list/selection; `Repositories/Index`; register/archive; revoked handling; `REPOSITORY_UNAVAILABLE`. `syncRepositories()` stays because callback uses it.
 - No live GitHub E2E; tests use `FakeGitHubAppClient`.
 - `docs/SECURITY.md` wording not changed.
-- **DF-008 not merged to `main`**; DF-009 PR #5 remains stacked on `feat/DF-008-tenant-isolation` / PR #4; DF-010 not started.
+- **DF-008 PR #4 merged to `main`.** DF-009 branch contains `53cea90 Merge branch 'main' into feat/DF-009-github-app`; DF-010 not started.
 
 ---
 
@@ -91,17 +91,17 @@ Then read this note. Do not re-read/re-call tools for facts already marked verif
 - `mergeable=MERGEABLE`; `mergeStateStatus=BLOCKED`; CI pending; no review recorded.
 
 ### Chunk 7 — merge order `[ ]` **next**
-1. Merge **DF-008** `feat/DF-008-tenant-isolation` PR #4 → `main`. Check DF-008 status first; last check was OPEN / not merged.
-2. Rebase/refresh **DF-009** PR #5 on `main`; diff becomes GitHub-only.
-3. Re-run only affected checks; inspect CI once (no sleep/poll loops).
-4. Merge **DF-009** PR #5.
-5. Only then branch **DF-010** `feat/DF-010-github-webhooks`.
+1. `[x]` **DF-008** `feat/DF-008-tenant-isolation` PR #4 merged → `main`.
+2. `[x]` **DF-009** PR #5 refreshed from `main`; `53cea90` merge commit present.
+3. `[ ]` Re-run only affected checks; inspect CI once (no sleep/poll loops). **Currently:** security checks were failing; patched; CI pending.
+4. `[ ]` Merge **DF-009** PR #5 after CI + review.
+5. `[ ]` Only then branch **DF-010** `feat/DF-010-github-webhooks`.
 
 ---
 
 ## VERIFIED
 
-Last full green gate on app code at `197ce40` (not re-run for this docs-only note):
+Last full green local gate; re-run after Laravel/Carbon + `ws` security patch:
 
 - Pint `--test`: 117 files.
 - PHPStan level 8: no errors.
@@ -113,7 +113,7 @@ Last full green gate on app code at `197ce40` (not re-run for this docs-only not
 - `docker compose config -q`: pass.
 - `git diff --check`: clean.
 - Push/PR checked: `gh auth status`; pushed; PR #5 opened; `mergeable=MERGEABLE`; `mergeStateStatus=BLOCKED`; CI pending at last check.
-- Not checked: live GitHub API E2E; DF-010; DF-011; DF-008 merged.
+- Not checked: live GitHub API E2E; DF-010; DF-011.
 
 ---
 
@@ -128,7 +128,7 @@ Last full green gate on app code at `197ce40` (not re-run for this docs-only not
 
 - `docs/SECURITY.md` §6 says `state` is **“signed, single-use, bound to the user session.”** Implementation is unguessable, session-bound, single-use, `hash_equals`, but **not signed**. Documented in `docs/API.md`. `docs/SECURITY.md` not modified per `AGENTS.md`. Needs owner reconciliation or separate signed-state change.
 - `revoke` / `suspend` implemented + tested; HTTP caller waits for DF-010.
-- PR #5 merge blocked until CI passes + DF-008 merges first + review requirements satisfied.
+- PR #5 merge blocked until CI passes + review requirements satisfied. DF-008 merge ordering satisfied.
 - `docs/SECURITY.md`, `docs/adr/`, ADRs, invariants: off-limits without explicit owner approval.
 
 ---
