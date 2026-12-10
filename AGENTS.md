@@ -228,6 +228,11 @@ From blueprint §14, plus local additions:
   assertions) are green; the new migrations pass `migrate:fresh` + `migrate:rollback --step=2` + `migrate`;
   `docker compose config` is valid. `/healthz` returns 503 with `{"status":"degraded","checks":{"database":false,"redis":false}}` on this WSL
   host because `pdo_pgsql`/`redis` are absent, and 200 inside the compose stack.
+  tenant-safe organization listing, and `tests/Security/TenantIsolationTest` (SEC-01…03, SEC-19). Next: M2 / DF-009.
+- Verification: `pint --test`, `phpstan` level 8, `tsc --noEmit`, `npm run build`, and Pest (76 passed, 335
+  assertions) are green; `docker compose config` is valid. `/healthz` returns 503 with
+  `{"status":"degraded","checks":{"database":false,"redis":false}}` on this WSL host because `pdo_pgsql`/`redis` are
+  absent, and 200 inside the compose stack.
 - Local toolchain caveat: this WSL install is PHP 8.3.6 without `pdo_pgsql`, `pdo_sqlite`, or `redis`, and Docker WSL
   integration is disabled — host-run DB work needs the extensions, and `docker compose up` needs Docker Desktop with
   WSL integration enabled. Tests run inside `deployflow/control-plane:dev` on the `deployflow` network.
