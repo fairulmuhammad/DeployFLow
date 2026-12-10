@@ -110,3 +110,75 @@ it('accepts a body exactly 2 MiB when authenticated', function (): void {
 
     $response->assertStatus(202);
 });
+
+it('reads event type delivery id and validates supported event payloads', function (): void {
+    config(['deployflow.github.webhook_secret' => 'webhook-secret']);
+
+    $rawBody = '{"action":"renamed","repository":{"id":9001},"installation":{"id":4242}}';
+    $response = postGithubWebhook($rawBody, githubWebhookSignature($rawBody), [
+        'HTTP_X_GITHUB_EVENT' => 'repository',
+        'HTTP_X_GITHUB_DELIVERY' => 'delivery-123',
+    ]);
+
+    $response->assertStatus(202);
+});
+
+it('requires a delivery id for supported events', function (): void {
+    config(['deployflow.github.webhook_secret' => 'webhook-secret']);
+
+    $rawBody = '{"repository":{"id":9001}}';
+    $response = postGithubWebhook($rawBody, githubWebhookSignature($rawBody), [
+        'HTTP_X_GITHUB_EVENT' => 'push',
+    ]);
+
+    $response->assertStatus(422)
+        ->assertJsonPath('error.code', 'VALIDATION_FAILED');
+});
+
+it('rejects oversized delivery ids', function (): void {
+    config(['deployflow.github.webhook_secret' => 'webhook-secret']);
+
+    $rawBody = '{}';
+    $response = postGithubWebhook($rawBody, githubWebhookSignature($rawBody), [
+        'HTTP_X_GITHUB_EVENT' => 'push',
+        'HTTP_X_GITHUB_DELIVERY' => str_repeat('d', 65),
+    ]);
+
+    $response->assertStatus(422)
+        ->assertJsonPath('error.code', 'VALIDATION_FAILED');
+});
+
+it('rejects malformed JSON for supported events', function (): void {
+    config(['deployflow.github.webhook_secret' => 'webhook-secret']);
+
+    $rawBody = '{"repository":';
+    $response = postGithubWebhook($rawBody, githubWebhookSignature($rawBody), [
+        'HTTP_X_GITHUB_EVENT' => 'push',
+        'HTTP_X_GITHUB_DELIVERY' => 'delivery-123',
+    ]);
+
+    $response->assertStatus(422)
+        ->assertJsonPath('error.code', 'VALIDATION_FAILED');
+});
+
+it('accepts unknown event types without requiring payload or delivery processing', function (): void {
+    config(['deployflow.github.webhook_secret' => 'webhook-secret']);
+
+    $rawBody = 'not json';
+    $response = postGithubWebhook($rawBody, githubWebhookSignature($rawBody), [
+        'HTTP_X_GITHUB_EVENT' => 'pull_request',
+    ]);
+
+    $response->assertStatus(202);
+});
+
+it('accepts ping or other unknown event types with 202 no processing', function (): void {
+    config(['deployflow.github.webhook_secret' => 'webhook-secret']);
+
+    $rawBody = '{}';
+    $response = postGithubWebhook($rawBody, githubWebhookSignature($rawBody), [
+        'HTTP_X_GITHUB_EVENT' => 'ping',
+    ]);
+
+    $response->assertStatus(202);
+});

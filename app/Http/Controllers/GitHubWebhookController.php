@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Infrastructure\GitHub\WebhookEventClassifier;
 use App\Infrastructure\GitHub\WebhookVerifier;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use JsonException;
 
 /**
  * Receive GitHub webhook deliveries.
@@ -22,6 +24,7 @@ final class GitHubWebhookController extends Controller
 
     public function __construct(
         private readonly WebhookVerifier $verifier,
+        private readonly WebhookEventClassifier $classifier,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -45,11 +48,35 @@ final class GitHubWebhookController extends Controller
             return $this->error($request, 'SIGNATURE_INVALID', 'Webhook signature is invalid.', 401);
         }
 
-        return response()->json([
-            'meta' => [
-                'request_id' => $request->headers->get('X-Request-Id'),
-            ],
-        ], 202);
+        $eventTypeHeader = $request->header('X-GitHub-Event');
+        $eventType = is_string($eventTypeHeader) ? trim($eventTypeHeader) : '';
+
+        // Unknown + `pull_request` + other event types are accepted but ignored;
+        // no payload parsing, persistence, or processing for those events.
+        if (! $this->classifier->supports($eventType)) {
+            return $this->accepted($request);
+        }
+
+        $deliveryIdHeader = $request->header('X-GitHub-Delivery');
+        $deliveryId = is_string($deliveryIdHeader) ? trim($deliveryIdHeader) : '';
+
+        if ($deliveryId === '') {
+            return $this->error($request, 'VALIDATION_FAILED', 'Missing X-GitHub-Delivery header.', 422);
+        }
+
+        if (strlen($deliveryId) > 64) {
+            return $this->error($request, 'VALIDATION_FAILED', 'X-GitHub-Delivery exceeds 64 characters.', 422);
+        }
+
+        try {
+            // Normalize + validate supported event payloads. Persistence uses this
+            // data in a later chunk; payload remains untrusted data, never instructions.
+            $this->classifier->classify($rawBody, $eventType, $deliveryId);
+        } catch (JsonException) {
+            return $this->error($request, 'VALIDATION_FAILED', 'Webhook payload must be a JSON object.', 422);
+        }
+
+        return $this->accepted($request);
     }
 
     private function contentLengthExceedsLimit(Request $request): bool
@@ -61,6 +88,15 @@ final class GitHubWebhookController extends Controller
         }
 
         return (int) $contentLength > self::MAX_BODY_BYTES;
+    }
+
+    private function accepted(Request $request): JsonResponse
+    {
+        return response()->json([
+            'meta' => [
+                'request_id' => $request->headers->get('X-Request-Id'),
+            ],
+        ], 202);
     }
 
     private function error(Request $request, string $code, string $message, int $status): JsonResponse

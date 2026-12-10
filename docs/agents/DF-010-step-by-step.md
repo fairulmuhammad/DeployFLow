@@ -39,7 +39,7 @@
   - PostgreSQL 17 temp DB: `migrate` → `migrate:rollback --step=1` → `migrate`: pass. `migrate:fresh` + targeted test: pass. Full Pint + PHPStan: green.
 
 ## NOT IMPLEMENTED / DEFERRED `[ ]`
-- `X-GitHub-Event` header consumption + event classification; `X-GitHub-Delivery` + persistence. Request intake + size + raw-body HMAC done in Chunk 3.
+- `X-GitHub-Delivery` persistence + duplicate handling; organization + repository validation. Event type/delivery + payload normalization done in Chunk 4; request intake + size + raw-body HMAC in Chunk 3.
 - Event classification + `X-GitHub-Event` / `X-GitHub-Delivery`; action extraction; payload sha; payload normalization.
 - Organization + `GitHubInstallation.installation_id` resolution; repository validation; tenant context.
 - `ProcessGithubWebhook`; outbox row + relay; async processing; `processed` / `ignored` / `failed`; sanitized error; `processed_at`.
@@ -69,10 +69,15 @@
 - `tests/Feature/GitHub/GitHubWebhookTest`: CSRF; valid raw body; invalid + missing signature + no row; raw mutation; `413` actual + `Content-Length`; exactly 2 MiB; invalid sig no row. **6 tests / 16 assertions.**
 - Full Pint + PHPStan + targeted test: green. Docs API already lists `POST /webhooks/github`; update note.
 
-### Chunk 4 — `X-GitHub-Event` + `X-GitHub-Delivery` + payload normalization `[ ]`
-- Require delivery id length safe `varchar(64)`; event type; `action`; `installation.id`; `repository.id`; `payload_sha256 = hash('sha256', rawBody)`; `received_at`.
-- Unknown events → `202`, no processing. `pull_request` ignored. Supported events only.
-- Verification: fixture per supported event; unknown; duplicate header; payload shape safe; `action`; wrong/missing IDs ignored. No raw payload output.
+### Chunk 4 — `X-GitHub-Event` + `X-GitHub-Delivery` + payload normalization `[x]`
+- Added `GitHubWebhookEventData` + `WebhookEventClassifier`.
+- Supported v1 events `push`, `installation`, `installation_repositories`, `repository`; unknown incl. `pull_request` / `ping` → `202`, no processing; no JSON parsing for unknown events.
+- `X-GitHub-Event`; `X-GitHub-Delivery` required + `varchar(64)`; `action`; `installation.id`; `repository.id`; `payload_sha256 = hash('sha256', rawBody)`; `received_at`.
+- `X-GitHub-Event` matching + payload root JSON object validation; safe positive integer IDs; `repository.id` when present; no name trust; payload is data, never instructions.
+- `X-GitHub-Delivery` uniqueness / duplicate handling + `ignored` persistence remain Chunk 5; `repository` / `installation` lifecycle remains Chunk 7; `repository_external_id` for `installation_repositories` lists remains Chunk 7.
+- `payload_sha256` computed over raw body. No raw payload output.
+- Known event missing/malformed `X-GitHub-Delivery` → `422 VALIDATION_FAILED`; malformed supported payload → `422`. Unknown events don’t require payload/delivery processing.
+- Verification: unit per supported event; unknown; `pull_request`; invalid JSON; JSON list; `action`; IDs; SHA; raw mutation covered in verifier; controller event + delivery + size + CSRF + auth tests. **16 targeted tests / 59 assertions.** Full Pint + PHPStan + targeted test.
 
 ### Chunk 5 — persist + dedupe + `202` `[ ]`
 - Objective: first delivery insert `received`; insert + outbox same transaction; duplicate `X-GitHub-Delivery` → `202`, `ignored`, no new outbox; respond `202`; process async.
