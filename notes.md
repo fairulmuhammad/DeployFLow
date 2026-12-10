@@ -5,7 +5,7 @@
 **PR:** [#6](https://github.com/fairulmuhammad/DeployFLow/pull/6) — `feat(github): verified webhook intake, dedupe, outbox dispatch (DF-010)`  
 **Base:** `main`  
 **Last pushed app/security commit:** `0596679`  
-**Docs handoff commit:** `27064bc`  
+**Docs handoff commit:** `27064bc`
 **Prior merged PRs:** DF-008 PR #4; DF-009 PR #5  
 **Scope:** DF-010; **DF-011 deferred**; no deployment triggering in DF-010  
 **Skill:** `@breaking-down-tasks` (`.opencode/skills/breaking-down-tasks/SKILL.md`)
