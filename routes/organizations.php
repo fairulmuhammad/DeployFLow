@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\GitHubIntegrationController;
 use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\MemberController;
 use App\Http\Controllers\OrganizationController;
@@ -50,9 +51,14 @@ Route::middleware(['auth'])->group(function (): void {
     Route::delete('/organizations/{organization:slug}/invitations/{invitation}', [InvitationController::class, 'destroy'])
         ->middleware('ensure.role:revoke_invitation')
         ->name('invitations.destroy');
+
+    // GitHub App install (DF-009). Repository listing/sync routes land with
+    // DF-011 once webhook-driven repository state exists (DF-010).
+    Route::get('/organizations/{organization:slug}/integrations/github/install', [GitHubIntegrationController::class, 'install'])
+        ->middleware('ensure.role:update_organization')
+        ->name('integrations.github.install');
 });
 
-// Acceptance is allowed for any authenticated user whose email matches.
 Route::get('/invitations/{token}', [InvitationController::class, 'accept'])
     ->middleware('auth')
     ->name('invitations.accept');

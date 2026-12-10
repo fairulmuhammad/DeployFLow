@@ -10,6 +10,7 @@ use App\Http\Controllers\Auth\PasswordResetLinkController;
 use App\Http\Controllers\Auth\ProfileController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\Auth\VerifyEmailController;
+use App\Http\Controllers\GitHubIntegrationController;
 use App\Http\Controllers\HealthController;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -75,6 +76,18 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/email/verification-notification', [EmailVerificationNotificationController::class, 'store'])
         ->middleware('throttle:verification-send')
         ->name('verification.send');
+
+    /*
+    | GitHub App installation callback (DF-009, docs/API.md §4).
+    |
+    | Deliberately outside the `verified` group and outside the organization
+    | route group: GitHub redirects here, no `{organization}` parameter is
+    | available for a tenant binding, and the organization is selected by the
+    | single-use, session-bound `state`. The controller starts the tenant
+    | context explicitly before touching tenant-owned models (I-2).
+    */
+    Route::get('/integrations/github/callback', [GitHubIntegrationController::class, 'callback'])
+        ->name('integrations.github.callback');
 });
 
 Route::middleware(['auth', 'verified'])->group(function (): void {

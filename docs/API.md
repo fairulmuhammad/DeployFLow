@@ -73,14 +73,29 @@ Rules: admins cannot modify/remove owners; nobody can remove the last owner; rol
 
 ## 4. GitHub integration
 
+### Installation (DF-009)
+
 | Method | Path | Name | Notes |
 |---|---|---|---|
-| GET | `/organizations/{organization:slug}/integrations/github/install` | `integrations.github.install` | Redirects to GitHub App installation |
-| GET | `/integrations/github/callback` | `integrations.github.callback` | Validates `state`, stores installation, syncs repos |
-| GET | `/organizations/{organization:slug}/repositories` | `repositories.index` | Lists installation repositories |
-| POST | `/organizations/{organization:slug}/repositories/{repository}/sync` | `repositories.sync` | Re-fetch metadata |
-| DELETE | `/organizations/{organization:slug}/integrations/github/{installation}` | `integrations.github.destroy` | Revokes local access; audit |
-| POST | `/webhooks/github` | `webhooks.github` | Public, CSRF-exempt, signature-verified |
+| GET | `/organizations/{organization:slug}/integrations/github/install` | `integrations.github.install` | Requires `update_organization`. Stores a single-use `state` in the session and redirects to the GitHub App installation page |
+| GET | `/integrations/github/callback` | `integrations.github.callback` | Authenticated. Validates `state`, resolves the installation against GitHub, stores it, syncs repositories |
+
+The callback is deliberately not an organization route: GitHub cannot carry the `{organization}` parameter, so the
+organization is selected by the session-bound `state`. The controller starts `TenantContext` explicitly, then re-checks
+the caller's current membership and `update_organization` permission before writing `github_installations` /
+`repositories` (I-2, I-3).
+
+Not yet implemented (later M2 tasks): `repositories.index` and `repositories.sync` (DF-011), and
+`integrations.github.destroy` / `webhooks.github` (DF-010). See `TASKS.md`.
+
+### Callback state
+
+`state` is 32 random bytes (`bin2hex(random_bytes(32))`): it is appended to the GitHub installation URL, kept
+server-side in the session, and removed with `pull()` on first use. The callback compares it with `hash_equals` and
+rejects a missing, expired, or mismatched value before storing anything. It is unguessable, single-use, and bound to
+the user session; it is not a JWT-style signature or signed URL. `SECURITY.md` §6 uses the phrase "signed,
+single-use, bound to the user session"; this implementation satisfies single-use/session-bound/unguessable without a
+signature. `SECURITY.md` is not modified here; the wording needs owner reconciliation.
 
 ### Webhook behavior
 

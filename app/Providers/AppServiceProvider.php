@@ -18,6 +18,8 @@ use App\Domain\Tenancy\TenantContext;
 use App\Http\RouteBinding\OrganizationRouteBinding;
 use App\Http\RouteBinding\TenantRouteBinding;
 use App\Infrastructure\Audit\AuditRecorder;
+use App\Infrastructure\GitHub\GitHubAppClient;
+use App\Infrastructure\GitHub\GitHubAppClientAdapter;
 use App\Infrastructure\Health\DatabaseProbe;
 use App\Infrastructure\Health\HealthChecker;
 use App\Infrastructure\Health\Probe;
@@ -55,6 +57,8 @@ class AppServiceProvider extends ServiceProvider
         // Scoped so the active tenant cannot leak between requests (Octane) or
         // queue jobs. See docs/ARCHITECTURE.md §4.
         $this->app->scoped(TenantContext::class);
+
+        $this->app->bind(GitHubAppClient::class, GitHubAppClientAdapter::class);
     }
 
     /**
