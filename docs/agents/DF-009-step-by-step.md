@@ -117,6 +117,13 @@ Last full green gate on app code at `197ce40` (not re-run for this docs-only not
 
 ---
 
+## SECURITY DEPENDENCY PATCH `[ ]` (current uncommitted patch)
+- `composer.lock`: `laravel/framework` v13.40.0 → v13.46.0; `nesbot/carbon` 3.15.1 → 3.15.2. Clears **18 Composer advisories** including CVE-2026-142610 + Carbon CVE-2026-141398 / CVE-2026-140253.
+- `package-lock.json`: `ws` 8.22.1 → 8.23.2. Clears CVE-2026-140009.
+- `AGENTS.md` stack note Laravel 13.40 → 13.46. No production dependency added; no check disabled.
+- Local re-run green: `composer audit`, `npm audit`, Pint, PHPStan, `npx tsc`, build, full Pest **90 / 392**, `GitHubInstallationTest` **14 / 57**. Full Pest on Windows bind mount prints non-fatal Blade `touch()` logs; tests still pass; CI Linux checks are authoritative.
+- Next: commit separate `fix(security): update vulnerable dependencies`, push, inspect **Security / Dependency audit** + **Security / Trivy filesystem scan** once. Then continue Chunk 7. No full gate re-run after docs-only updates.
+
 ## KNOWN ISSUES
 
 - `docs/SECURITY.md` §6 says `state` is **“signed, single-use, bound to the user session.”** Implementation is unguessable, session-bound, single-use, `hash_equals`, but **not signed**. Documented in `docs/API.md`. `docs/SECURITY.md` not modified per `AGENTS.md`. Needs owner reconciliation or separate signed-state change.
