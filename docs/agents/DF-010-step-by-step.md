@@ -31,11 +31,15 @@
   - `hash_equals`; fail closed on missing secret / missing malformed signature / raw-body mismatch.
 - `tests/Unit/GitHub/WebhookVerifierTest.php`: valid; invalid/missing/malformed/stale; raw mutation; no secret. **3 tests / 8 assertions.**
 - Targeted Pint + PHPStan + test: green.
-- No schema/controller/outbox/lifecycle changes yet; no docs contract changes required for verifier-only patch except this handoff.
+- **Chunk 2:** reversible `2026_12_10_000001_create_github_webhook_events_table` + `GitHubWebhookEvent`.
+  - Full `github_webhook_events` schema from `DATA-MODEL.md`; `delivery_id` unique; nullable `organization_id`; JSON payload + SHA-256; status/error/timestamps.
+  - `(status,received_at)` + `(organization_id,received_at DESC)` indexes; no changes to existing tables.
+  - Model `BelongsToOrganization`; payload array + timestamps + integer casts; no `created_at` / `updated_at`.
+  - `tests/Feature/GitHub/GitHubWebhookEventTest`: **2 tests / 10 assertions.**
+  - PostgreSQL 17 temp DB: `migrate` → `migrate:rollback --step=1` → `migrate`: pass. `migrate:fresh` + targeted test: pass. Full Pint + PHPStan: green.
 
 ## NOT IMPLEMENTED / DEFERRED `[ ]`
 - `POST /webhooks/github`; CSRF exemption; raw-body read; 2 MiB; headers; response codes.
-- `github_webhook_events` migration/model/factory.
 - Event classification + `X-GitHub-Event` / `X-GitHub-Delivery`; action extraction; payload sha; payload normalization.
 - Organization + `GitHubInstallation.installation_id` resolution; repository validation; tenant context.
 - `ProcessGithubWebhook`; outbox row + relay; async processing; `processed` / `ignored` / `failed`; sanitized error; `processed_at`.
@@ -48,13 +52,13 @@
 ### Chunk 1 — webhook verifier `[x]`
 - Done. No need to redo; only change if tests expose issue.
 
-### Chunk 2 — `github_webhook_events` migration + model `[ ]`
-- Objective: add reversible tenant-aware event storage; no changes to existing tables.
-- Files: `database/migrations/..._create_github_webhook_events_table.php`, `app/Domain/GitHub/Models/GitHubWebhookEvent.php`.
-- Schema from `DATA-MODEL.md`; `delivery_id` unique; `organization_id` nullable FK `organizations` `nullOnDelete`; `payload jsonb`; `payload_sha256`; indexes `(status,received_at)`, `(organization_id,received_at)`; PostgreSQL 17; migration `migrate` + `migrate:rollback` + `migrate`.
-- Model casts `payload array`, timestamps `received_at/processed_at`; `BelongsToOrganization` **only if queries always set context**; `organization_id` nullable means tests must explicitly scope; no accidental cross-tenant reads.
-- Verification: `migrate:fresh` → `migrate:rollback` → `migrate`; targeted model test if added. Docs `DATA-MODEL` no change (contract already lists table); update this note.
-- Stop if: schema mismatch; existing table change.
+### Chunk 2 — `github_webhook_events` migration + model `[x]`
+- Added `2026_12_10_000001_create_github_webhook_events_table` + `GitHubWebhookEvent`.
+- Reversible; no existing table changes. Schema matches `DATA-MODEL.md`.
+- `delivery_id` unique; `organization_id` nullable FK `organizations` `nullOnDelete`; `payload jsonb`; `payload_sha256`; `status`; `error`; `received_at`; `processed_at`.
+- Indexes `(status,received_at)`, `(organization_id,received_at DESC)`.
+- `BelongsToOrganization`; callers querying tenant events must set `TenantContext`; org-less webhook events retain `organization_id=null`; no accidental cross-tenant reads.
+- Verification: targeted `GitHubWebhookEventTest` + `migrate:fresh`; PostgreSQL `migrate` → `migrate:rollback --step=1` → `migrate`; Pint + PHPStan.
 
 ### Chunk 3 — request gate + raw body + 2 MiB `[ ]`
 - Objective: public `POST /webhooks/github`; CSRF exempt; raw body; no auth mutation before verification.
