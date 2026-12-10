@@ -40,7 +40,7 @@
 
 ## NOT IMPLEMENTED / DEFERRED `[ ]`
 - Organization + `GitHubInstallation.installation_id` resolution; repository validation; `TenantContext`. Event persistence + `X-GitHub-Delivery` dedupe + transactional `ProcessGithubWebhook` outbox insertion in Chunk 5; event classification + payload normalization in Chunk 4; request intake + size + raw-body HMAC in Chunk 3.
-- `ProcessGithubWebhook`; outbox relay; async processing; `processed` / `ignored` / `failed`; sanitized `error`; `processed_at`. Pending outbox row creation in Chunk 5.
+- Event-type processing; `processed` / `ignored`; `processed_at` application in Chunk 7. `ProcessGithubWebhook` + outbox relay + replay + `failed` + sanitized `error` in Chunk 6; pending row creation in Chunk 5.
 - `installation` + `installation_repositories` + `repository` + `push` processing; lifecycle; revoked token invalidation.
 - SEC-05 invalid sig; SEC-06 duplicate; SEC-07 wrong installation/repo; `WebhookDeduplicationTest`; valid fixtures; invalid/duplicate/wrong-installation; 413; unknown event; CSRF; raw-body logs; secret test. SEC-05 + SEC-06 + invalid/malformed + unknown + CSRF partial checks already in Chunks 1–5.
 - DF-011 deferred; no repository list/sync UI.
@@ -87,11 +87,14 @@
 - Verification: `GitHubWebhookTest` SEC-06 duplicate + no second dispatch; `RecordGitHubWebhookEventTest` event + outbox atomic shape + duplicate + processed duplicate; controller invalid sig / oversized / malformed no event; unknown no outbox. Full Pest + Pint + PHPStan.
 - `WebhookDeduplicationTest` naming can alias `GitHubWebhookTest` / `RecordGitHubWebhookEventTest`; `WebhookDeduplicationTest` duplicate + one downstream proof lands when relay + `ProcessGithubWebhook` in Chunk 6.
 
-### Chunk 6 — `ProcessGithubWebhook` + outbox `[ ]`
-- Objective: dispatch pending `outbox_messages` through **existing** outbox contract; add `app/Jobs/ProcessGithubWebhook.php`; implement relay if still absent; no second dispatch mechanism.
-- Chunk 5 added `outbox_messages` + pending `ProcessGithubWebhook` row; event + outbox atomicity tested. Outbox schema matches `DATA-MODEL`; no need for a second schema.
-- Dispatch id = webhook event id / outbox id; replay-safe; processing claims atomically `SELECT ... FOR UPDATE SKIP LOCKED`; `processed` / `ignored` / `failed`; `processed_at`; sanitized `error`; no payload in exception message; no GitHub calls during webhook request; `ProcessGithubWebhook` revalidates.
-- Verification: transaction rollback no outbox; committed event + outbox atomic; duplicate; replay no duplicate side effects; relay test. Docs `ARCHITECTURE`, `DATA-MODEL`, `M2`, `API`.
+### Chunk 6 — `ProcessGithubWebhook` + outbox `[x]`
+- Added `app/Jobs/ProcessGithubWebhook` `ShouldQueue`; constructor `eventId` + `outboxId`; dispatch id = `outbox_messages.id`, aggregate id = `github_webhook_events.id`; `tries=5`, `backoff=30`.
+- Added `OutboxRelay`. Claims `pending`, available `ProcessGithubWebhook` rows with `FOR UPDATE SKIP LOCKED`; ordered; limited 1…500; dispatch; mark `dispatched` + `dispatched_at`; pending-only update. No second dispatch mechanism. Chunk 5 pending row + atomic event/outbox already in place.
+- `OutboxRelay::relayPending()` scheduled `everyMinute`, `withoutOverlapping`, name `outbox:relay-github-webhooks`. No dispatch inside webhook request; relay separate.
+- Consumer `handle` atomically `FOR UPDATE` locks event; checks `received`, terminal `processed` / `ignored` / `failed`, unknown; replay-safe. **Event-type processing + revalidation + `processed` / `ignored` transitions + `processed_at` application are Chunk 7.**
+- `failed(?Throwable)` marks `received` event `failed`; `processed_at`; sanitized `error = Processing failed: <ExceptionClass>`; no raw payload, signature, secret, or exception message; no payload in exception. `failed` test. No GitHub calls added.
+- `ProcessGithubWebhookTest`: relay event/outbox ids + dispatched; duplicate/already dispatched/failed; consumer replay + unknown; sanitized failed. **4 tests / 18 assertions.**
+- `schedule:list`; full Pest + Pint + PHPStan + migration not re-run because no schema change.
 
 ### Chunk 7 — installation + repository lifecycle `[ ]`
 - `installation`: `created` / `deleted` / `suspended` / `unsuspended` etc per GitHub event; `created` → `installWithData` if org known; `deleted` → `revoke`; `suspended` → `suspend`; `unsuspended` → active + clear timestamps; invalidate token + repo cache.
