@@ -106,7 +106,7 @@
 - `processed` / `ignored` / `failed`; `processed_at`. `processed` + `ignored` here; `failed` + sanitized `error` in Chunk 6; `REPOSITORY_UNAVAILABLE` emitted when creating new work checks `GitHubAppClient::isRepositoryInstalled`, not inside DF-010. `GitHubAppClientAdapter::isRepositoryInstalled` requires `active` + repo id + `is_archived=false`. Revoked installation + repo archived + repo unavailable `REPOSITORY_UNAVAILABLE`. No DF-011.
 - Verification `GitHubWebhookEventProcessorTest` + `ProcessGithubWebhookTest` + `GitHubAppClientAdapter` checks: push; wrong inst/repo; mismatch; name-only; bad SHA; renamed; archived; unarchived; transferred; metadata; created; suspended; unsuspended; deleted/revoked; cache; added; removed; replay; revoked; suspended; repo archived. Full Pint + PHPStan + Pest.
 
-### Chunk 8 — full DF-010 gate + docs + PR `[x]` (local gate; PR not opened here)
+### Chunk 8 — full DF-010 gate + docs + PR `[x]` (local gate green; PR #6 opened)
 - `vendor/bin/pint --test`; `phpstan`; `npx tsc`; `npm run build`; full Pest incl `WebhookDeduplicationTest`, SEC-05…07; migration rollback; `docker compose config -q`; `git diff --check`.
 - `vendor/bin/pint --test`: **137 files**. PHPStan level 8: **no errors**. `npx tsc --noEmit`; build; compose; `git diff --check`: pass. `npm` output reports optional `fontaine` only, not a test failure.
 - Full Pest: **130 passed / 591 assertions**. Previous full Pest at Chunk 7: 127 / 580. Added `GitHubAppClientAdapterStateTest`; duplicate contract correction; HMAC `state`. Chunk8 tests.
@@ -114,7 +114,7 @@
 - Docs marked DF-010 `[x]`; PR ordering; verification counts; rollback; no `docs/SECURITY.md` unless approved. No new `docs/SECURITY` wording required because `state` is signed + session + single-use and webhook requirements match.
 - Contract reconciliation: `docs/API` duplicate `X-GitHub-Delivery` corrected: original event retained; no `ignored` second row; original status unchanged; no second dispatch. `state` contract corrected: HMAC-signed + session-bound + single-use + `hash_equals`.
 - Secret test: invalid sig no event; payload + signature not logged/returned; exception messages sanitized; webhook secret / app key / GitHub private key / installation token not stored/returned; no `docs/SECURITY` edits. `SEC-05…07` + `WebhookDeduplicationTest`.
-- PR scoped `feat(github): verified webhook intake, dedupe, outbox dispatch (DF-010)`; invariants I-2/I-4/I-7/I-11/I-14; note DF-011 deferred. Not pushed/PR opened by this chunk. Only then DF-011.
+- PR scoped `feat(github): verified webhook intake, dedupe, outbox dispatch (DF-010)`; invariants I-2/I-4/I-7/I-11/I-14; note DF-011 deferred. Pushed `feat/DF-010-github-webhooks`. **PR #6 OPEN:** `https://github.com/fairulmuhammad/DeployFLow/pull/6`, base `main`, `mergeable=MERGEABLE`, `mergeStateStatus=BLOCKED`; CI pending; no review recorded. Only merge DF-010 after CI + review, then DF-011.
 
 ## NO-REDO / TOKEN RULES
 Same `@breaking-down-tasks` rules: read once, reuse verified facts, one chunk at a time, targeted test before full gate, no polling/sleep, no repeated full scans, no new dependencies, no disabled tests, no secrets. For any failed check twice, change assumption/method/input/scope or stop.
