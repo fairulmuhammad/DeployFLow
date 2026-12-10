@@ -36,7 +36,7 @@ Then read this note. Do not re-read/re-call tools for facts already marked verif
 - `InstallationActions`: `install`, `installWithData`, `syncRepositories`, `revoke`, `suspend`.
 - `GET /organizations/{organization:slug}/integrations/github/install` `integrations.github.install`, `update_organization`.
 - `GET /integrations/github/callback` `integrations.github.callback`, `auth`.
-- `state`: 32 random bytes; session-bound; `pull()` single-use; `hash_equals`; **not signed**.
+- `state`: 32 random bytes + HMAC-SHA256 signature; session-bound; `pull()` single-use; `hash_equals` + HMAC verify.
 - Callback starts `TenantContext`; rechecks membership + `update_organization`; stale/foreign org → `Organization context lost`.
 - No token / private key / Bearer exposure; app private key from mounted secret; key/token never persisted in DB.
 - `github_installations` + `repositories` migrations; `unique(organization_id,id)`; composite FK `(organization_id,github_installation_id)`; `unique(github_installation_id,external_id)`; reversible.
@@ -126,7 +126,7 @@ Last full green local gate; re-run after Laravel/Carbon + `ws` security patch:
 
 ## KNOWN ISSUES
 
-- `docs/SECURITY.md` §6 says `state` is **“signed, single-use, bound to the user session.”** Implementation is unguessable, session-bound, single-use, `hash_equals`, but **not signed**. Documented in `docs/API.md`. `docs/SECURITY.md` not modified per `AGENTS.md`. Needs owner reconciliation or separate signed-state change.
+- `docs/SECURITY.md` §6 says `state` is **“signed, single-use, bound to the user session.”** Implementation is unguessable, HMAC-signed, session-bound, single-use, `hash_equals`. `docs/API.md` updated. No `docs/SECURITY.md` edit needed.
 - `revoke` / `suspend` implemented + tested; HTTP caller waits for DF-010.
 - PR #5 merge blocked until CI passes + review requirements satisfied. DF-008 merge ordering satisfied.
 - `docs/SECURITY.md`, `docs/adr/`, ADRs, invariants: off-limits without explicit owner approval.

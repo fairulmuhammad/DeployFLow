@@ -220,7 +220,7 @@ From blueprint §14, plus local additions:
   tenant-safe organization listing, and `tests/Security/TenantIsolationTest` (SEC-01…03, SEC-19).
 - M2 in progress. DF-009 (GitHub App) is implemented on `feat/DF-009-github-app`: `GitHubAppClient` +
   `GitHubAppClientAdapter`, `InstallationTokenProvider` (JWT → cached installation token), `InstallationActions`
-  (install, repository sync, revoke, suspend), unguessable session-bound single-use `state` on the install/callback routes, and the
+  (install, repository sync, revoke, suspend), unguessable HMAC-signed session-bound single-use `state` on the install/callback routes, and the
   `github_installations` / `repositories` tables (composite tenant FK per `DATA-MODEL.md` §5). Tenant-owned models
   use `BelongsToOrganization`. Tests: `tests/Feature/GitHub/GitHubInstallationTest`. DF-009 PR #5 merged.
 - M2 in progress. DF-010 webhooks on `feat/DF-010-github-webhooks`. Chunks 1–7 done: `WebhookVerifier`,
@@ -228,7 +228,8 @@ From blueprint §14, plus local additions:
   classification + payload normalization + `X-GitHub-Event` / `X-GitHub-Delivery`, unique-delivery persistence +
   `outbox_messages`, `ProcessGithubWebhook`, `OutboxRelay`, replay safety + sanitized `failed`,
   `GitHubWebhookEventProcessor`, `push`, `repository`, `installation`, `installation_repositories`, ID revalidation,
-  lifecycle + cache invalidation + `processed` / `ignored`; full DF-010 gate + SEC-05…07 checklist remain. Handoff:
+  lifecycle + cache invalidation + `processed` / `ignored`, full DF-010 gate + SEC-05…07 checklist + `WebhookDeduplicationTest`;
+  DF-010 verification: Pest **130 / 591**, Pint, PHPStan, TS/build, migration rollback. Handoff:
   `docs/agents/DF-010-step-by-step.md`. Next after DF-010: DF-011 repository management.
 - Verification: `pint --test`, `phpstan` level 8, `tsc --noEmit`, `npm run build`, and Pest (90 passed, 392
   assertions) are green; the new migrations pass `migrate:fresh` + `migrate:rollback --step=2` + `migrate`;

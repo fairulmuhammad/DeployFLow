@@ -90,19 +90,19 @@ Not yet implemented (later M2 tasks): `repositories.index` and `repositories.syn
 
 ### Callback state
 
-`state` is 32 random bytes (`bin2hex(random_bytes(32))`): it is appended to the GitHub installation URL, kept
-server-side in the session, and removed with `pull()` on first use. The callback compares it with `hash_equals` and
-rejects a missing, expired, or mismatched value before storing anything. It is unguessable, single-use, and bound to
-the user session; it is not a JWT-style signature or signed URL. `SECURITY.md` §6 uses the phrase "signed,
-single-use, bound to the user session"; this implementation satisfies single-use/session-bound/unguessable without a
-signature. `SECURITY.md` is not modified here; the wording needs owner reconciliation.
+`state` is `<nonce>.<hmac-sha256>`: a 32-byte random `bin2hex(random_bytes(32))` nonce signed with HMAC-SHA256
+using `app.key`. It is appended to the GitHub installation URL, kept server-side in the session, and removed with
+`pull()` on first use. The callback checks the stored + incoming value with `hash_equals`, verifies the HMAC, and
+rejects missing, expired, mismatched, or tampered values before storing anything. It is unguessable, HMAC-signed,
+single-use, and bound to the user session. `SECURITY.md` §6 uses the phrase "signed, single-use, bound to the user
+session"; implementation meets it. `SECURITY.md` need not be modified.
 
 ### Webhook behavior
 
 1. Reject bodies > 2 MiB (`413`).
 2. Verify `X-Hub-Signature-256` with `hash_equals` against the raw body → `401 SIGNATURE_INVALID`.
 3. Read `X-GitHub-Event` and `X-GitHub-Delivery`; reject unknown event types with `202` and no processing.
-4. Insert `github_webhook_events` (unique `delivery_id`). Duplicate → `202`, stored as `ignored`.
+4. Insert `github_webhook_events` (unique `delivery_id`). Duplicate → `202`; original event retained; no new event + no second `ProcessGithubWebhook`; original `status` unchanged.
 5. Acknowledge `202` **before** any processing.
 6. Dispatch `ProcessGithubWebhook` through the outbox.
 

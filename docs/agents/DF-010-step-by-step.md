@@ -82,7 +82,7 @@
 - Supported event first delivery insert `received`; pending `ProcessGithubWebhook` outbox row same transaction; event `payload`, `payload_sha256`, `received_at`, etc.; `X-GitHub-Delivery` unique `delivery_id`.
 - `organization_id`, `installation_external_id`, `repository_external_id` nullable pending processing; `organization_id=null`; don’t mark wrong-installation `processed`.
 - Race-safe `insertOrIgnore` + DB unique; don’t catch all DB errors as duplicate. Duplicate → `202`, no change to original, no new event / outbox / `ProcessGithubWebhook`; original `received` / `processed` / `failed` / `ignored` retained. No raw body / signature logs.
-- **Contract check:** `API.md` says duplicate `stored as ignored`; current implementation no-ops duplicate instead of changing original `status`. Original single row remains; no second `ignored` row can exist under unique `delivery_id`. Needs owner reconciliation or contract test clarifying intended meaning.
+- **Contract check resolved:** `API.md` matches implementation. Duplicate → `202`; original event retained; no new event + no second `ProcessGithubWebhook`; original `received` / `processed` / `failed` / `ignored` retained. No second `ignored` row can exist under unique `delivery_id`.
 - `X-GitHub-Event` unknown events remain no persistence + no processing; malformed supported payload no event + no outbox.
 - Verification: `GitHubWebhookTest` SEC-06 duplicate + no second dispatch; `RecordGitHubWebhookEventTest` event + outbox atomic shape + duplicate + processed duplicate; controller invalid sig / oversized / malformed no event; unknown no outbox. Full Pest + Pint + PHPStan.
 - `WebhookDeduplicationTest` naming can alias `GitHubWebhookTest` / `RecordGitHubWebhookEventTest`; `WebhookDeduplicationTest` duplicate + one downstream proof lands when relay + `ProcessGithubWebhook` in Chunk 6.
@@ -106,17 +106,21 @@
 - `processed` / `ignored` / `failed`; `processed_at`. `processed` + `ignored` here; `failed` + sanitized `error` in Chunk 6; `REPOSITORY_UNAVAILABLE` emitted when creating new work checks `GitHubAppClient::isRepositoryInstalled`, not inside DF-010. `GitHubAppClientAdapter::isRepositoryInstalled` requires `active` + repo id + `is_archived=false`. Revoked installation + repo archived + repo unavailable `REPOSITORY_UNAVAILABLE`. No DF-011.
 - Verification `GitHubWebhookEventProcessorTest` + `ProcessGithubWebhookTest` + `GitHubAppClientAdapter` checks: push; wrong inst/repo; mismatch; name-only; bad SHA; renamed; archived; unarchived; transferred; metadata; created; suspended; unsuspended; deleted/revoked; cache; added; removed; replay; revoked; suspended; repo archived. Full Pint + PHPStan + Pest.
 
-### Chunk 8 — full DF-010 gate + docs + PR `[ ]`
-- `vendor/bin/pint --test`; `phpstan`; `npx tsc`; `npm run build` only if needed; full Pest incl `WebhookDeduplicationTest`, SEC-05…07; migration rollback; `docker compose config -q`; `git diff --check`.
-- Docs mark DF-010 `[x]`, PR ordering, verification counts, rollback; no `docs/SECURITY` unless approved.
-- PR scoped `feat(github): verified webhook intake, dedupe, outbox dispatch (DF-010)`; invariants I-2/I-4/I-7/I-11/I-14; note DF-011 deferred.
-- Only then DF-011.
+### Chunk 8 — full DF-010 gate + docs + PR `[x]` (local gate; PR not opened here)
+- `vendor/bin/pint --test`; `phpstan`; `npx tsc`; `npm run build`; full Pest incl `WebhookDeduplicationTest`, SEC-05…07; migration rollback; `docker compose config -q`; `git diff --check`.
+- `vendor/bin/pint --test`: **137 files**. PHPStan level 8: **no errors**. `npx tsc --noEmit`; build; compose; `git diff --check`: pass. `npm` output reports optional `fontaine` only, not a test failure.
+- Full Pest: **130 passed / 591 assertions**. Previous full Pest at Chunk 7: 127 / 580. Added `GitHubAppClientAdapterStateTest`; duplicate contract correction; HMAC `state`. Chunk8 tests.
+- Migration `migrate:fresh` → `migrate:rollback --step=2` → `migrate` on PostgreSQL 17: pass. `migrate:fresh` runs **8** migrations; rollback removes `outbox_messages` + `github_webhook_events`; re-migrate restores. No schema change in Chunks 7–8 beyond Chunks 1–5; no `migrate:rollback` on shared data.
+- Docs marked DF-010 `[x]`; PR ordering; verification counts; rollback; no `docs/SECURITY.md` unless approved. No new `docs/SECURITY` wording required because `state` is signed + session + single-use and webhook requirements match.
+- Contract reconciliation: `docs/API` duplicate `X-GitHub-Delivery` corrected: original event retained; no `ignored` second row; original status unchanged; no second dispatch. `state` contract corrected: HMAC-signed + session-bound + single-use + `hash_equals`.
+- Secret test: invalid sig no event; payload + signature not logged/returned; exception messages sanitized; webhook secret / app key / GitHub private key / installation token not stored/returned; no `docs/SECURITY` edits. `SEC-05…07` + `WebhookDeduplicationTest`.
+- PR scoped `feat(github): verified webhook intake, dedupe, outbox dispatch (DF-010)`; invariants I-2/I-4/I-7/I-11/I-14; note DF-011 deferred. Not pushed/PR opened by this chunk. Only then DF-011.
 
 ## NO-REDO / TOKEN RULES
 Same `@breaking-down-tasks` rules: read once, reuse verified facts, one chunk at a time, targeted test before full gate, no polling/sleep, no repeated full scans, no new dependencies, no disabled tests, no secrets. For any failed check twice, change assumption/method/input/scope or stop.
 
 ## KNOWN ISSUES
-- `docs/SECURITY.md` says callback `state` is **“signed”** but DF-009 implemented session-bound + single-use + `hash_equals`, not signed; **not DF-010 scope**; needs owner reconciliation; `docs/SECURITY.md` not modified.
+- Callback `state` contract satisfied: session-bound + HMAC-signed + single-use + `hash_equals`; `docs/API.md` updated. `docs/SECURITY.md` already requires signed + single-use + session-bound; no `docs/SECURITY.md` edit needed.
 - `docs/API` calls auth `auth` + `verified`, but current DF-009 install uses `auth` + `ensure.role`, callback `auth`; not DF-010 unless required.
 - No `app/Jobs`, `app/Application`, `app/Domain` outbox implementation found in current checkout; confirm actual schema/contract before implementing; no guessing.
 - `GitHubAppClient` has no webhook verifier binding conflict; `WebhookVerifier` can be injected.

@@ -42,9 +42,9 @@ final class GitHubIntegrationController extends Controller
     /**
      * Handle the GitHub App installation callback.
      *
-     * The `state` is an unguessable, single-use value kept server-side in the
-     * session and compared with `hash_equals` before anything is stored
-     * (docs/API.md §4). It is session-bound; it is not a signed URL.
+     * The `state` is an unguessable, HMAC-signed, single-use value kept
+     * server-side in the session and compared with `hash_equals` before anything
+     * is stored (docs/API.md §4). It is session-bound.
      */
     public function callback(Request $request): RedirectResponse
     {
