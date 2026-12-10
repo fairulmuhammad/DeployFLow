@@ -114,7 +114,7 @@
 - Docs marked DF-010 `[x]`; PR ordering; verification counts; rollback; no `docs/SECURITY.md` unless approved. No new `docs/SECURITY` wording required because `state` is signed + session + single-use and webhook requirements match.
 - Contract reconciliation: `docs/API` duplicate `X-GitHub-Delivery` corrected: original event retained; no `ignored` second row; original status unchanged; no second dispatch. `state` contract corrected: HMAC-signed + session-bound + single-use + `hash_equals`.
 - Secret test: invalid sig no event; payload + signature not logged/returned; exception messages sanitized; webhook secret / app key / GitHub private key / installation token not stored/returned; no `docs/SECURITY` edits. `SEC-05…07` + `WebhookDeduplicationTest`.
-- PR scoped `feat(github): verified webhook intake, dedupe, outbox dispatch (DF-010)`; invariants I-2/I-4/I-7/I-11/I-14; note DF-011 deferred. Pushed `feat/DF-010-github-webhooks`. **PR #6 OPEN:** `https://github.com/fairulmuhammad/DeployFLow/pull/6`, base `main`, `mergeable=MERGEABLE`, `mergeStateStatus=BLOCKED`; CI pending; no review recorded. Only merge DF-010 after CI + review, then DF-011.
+- PR scoped `feat(github): verified webhook intake, dedupe, outbox dispatch (DF-010)`; invariants I-2/I-4/I-7/I-11/I-14; note DF-011 deferred. Pushed `feat/DF-010-github-webhooks`. **PR #6 OPEN:** `https://github.com/fairulmuhammad/DeployFLow/pull/6`, base `main`, `mergeable=MERGEABLE`, `mergeStateStatus=BLOCKED`. **Dependency audit FAIL:** 2 Laravel advisories `PKSA-4hy6-m98j-dz9f` / CVE-2026-114508 + `PKSA-8qx3-n5y5-vvnd` / CVE-2025-27515; all other checks pass; no review recorded. Guzzle + HTTP dependencies updated (`guzzlehttp/guzzle` 8.6.4, promises 3.2.0, psr7 3.6.1); Dependency audit **7 → 2**. Only merge DF-010 after external advisory reconciliation + checks + review, then DF-011. Full standalone handoff: `notes.md`.
 
 ## NO-REDO / TOKEN RULES
 Same `@breaking-down-tasks` rules: read once, reuse verified facts, one chunk at a time, targeted test before full gate, no polling/sleep, no repeated full scans, no new dependencies, no disabled tests, no secrets. For any failed check twice, change assumption/method/input/scope or stop.
@@ -122,6 +122,6 @@ Same `@breaking-down-tasks` rules: read once, reuse verified facts, one chunk at
 ## KNOWN ISSUES
 - Callback `state` contract satisfied: session-bound + HMAC-signed + single-use + `hash_equals`; `docs/API.md` updated. `docs/SECURITY.md` already requires signed + single-use + session-bound; no `docs/SECURITY.md` edit needed.
 - `docs/API` calls auth `auth` + `verified`, but current DF-009 install uses `auth` + `ensure.role`, callback `auth`; not DF-010 unless required.
-- No `app/Jobs`, `app/Application`, `app/Domain` outbox implementation found in current checkout; confirm actual schema/contract before implementing; no guessing.
+- `app/Jobs`, `app/Domain/GitHub/Actions`, `app/Infrastructure/Queue` now contain `ProcessGithubWebhook`, `GitHubWebhookEventProcessor`, `OutboxRelay`, `RecordGitHubWebhookEvent`; no second dispatch.
 - `GitHubAppClient` has no webhook verifier binding conflict; `WebhookVerifier` can be injected.
 - Remote CI for DF-009 passed merge; DF-009 PR #5 merged.

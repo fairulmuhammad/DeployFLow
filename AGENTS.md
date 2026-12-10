@@ -230,7 +230,10 @@ From blueprint §14, plus local additions:
   `GitHubWebhookEventProcessor`, `push`, `repository`, `installation`, `installation_repositories`, ID revalidation,
   lifecycle + cache invalidation + `processed` / `ignored`, full DF-010 gate + SEC-05…07 checklist + `WebhookDeduplicationTest`;
   DF-010 verification: Pest **130 / 591**, Pint, PHPStan, TS/build, migration rollback. Handoff:
-  `docs/agents/DF-010-step-by-step.md`. Next after DF-010: DF-011 repository management.
+  `docs/agents/DF-010-step-by-step.md`. PR #6 `mergeable=MERGEABLE`; `mergeStateStatus=BLOCKED`. **Dependency audit**:
+  Guzzle + PSR7 + promises patched; **7 → 2**; remaining Laravel `PKSA-4hy6-m98j-dz9f` / CVE-2026-114508 +
+  `PKSA-8qx3-n5y5-vvnd` / CVE-2025-27515; other checks + Trivy pass; no CI checks disabled. Standalone: `notes.md`.
+  Next after DF-010: DF-011 repository management.
 - Verification: `pint --test`, `phpstan` level 8, `tsc --noEmit`, `npm run build`, and Pest (90 passed, 392
   assertions) are green; the new migrations pass `migrate:fresh` + `migrate:rollback --step=2` + `migrate`;
   `docker compose config` is valid. `/healthz` returns 503 with `{"status":"degraded","checks":{"database":false,"redis":false}}` on this WSL
