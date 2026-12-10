@@ -21,7 +21,7 @@ Then read this note. Do not re-read/re-call tools for facts already marked verif
 - App code was clean after app commits. Handoff + `breaking-down-tasks` skill are docs-only.
 - **Pushed** `feat/DF-009-github-app`; `gh auth status` passes (`fairulmuhammad`, `repo`).
 - **PR #5 OPEN:** `https://github.com/fairulmuhammad/DeployFLow/pull/5`, base `main`, head `feat/DF-009-github-app`, title `feat(github): installation token lifecycle, scoped routes, install tests (DF-009)`.
-- PR `mergeable=MERGEABLE`; `mergeStateStatus=BLOCKED`; checks: `Compose configuration` pass, `Dependency audit`, `Frontend`, `PHP`, `Trivy` pending at last check; no review recorded.
+- PR `mergeable=MERGEABLE`; `mergeStateStatus=BLOCKED`; CI checks pending at last check; no review recorded. Inspect checks once when ready; no sleep/poll loops.
 - PR body: `C:\Users\muham\AppData\Local\Temp\opencode\df-009-pr-body.md`.
 
 ### DF-008 (present on branch)
