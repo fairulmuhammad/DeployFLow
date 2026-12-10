@@ -39,7 +39,7 @@
   - PostgreSQL 17 temp DB: `migrate` → `migrate:rollback --step=1` → `migrate`: pass. `migrate:fresh` + targeted test: pass. Full Pint + PHPStan: green.
 
 ## NOT IMPLEMENTED / DEFERRED `[ ]`
-- `POST /webhooks/github`; CSRF exemption; raw-body read; 2 MiB; headers; response codes.
+- `X-GitHub-Event` header consumption + event classification; `X-GitHub-Delivery` + persistence. Request intake + size + raw-body HMAC done in Chunk 3.
 - Event classification + `X-GitHub-Event` / `X-GitHub-Delivery`; action extraction; payload sha; payload normalization.
 - Organization + `GitHubInstallation.installation_id` resolution; repository validation; tenant context.
 - `ProcessGithubWebhook`; outbox row + relay; async processing; `processed` / `ignored` / `failed`; sanitized error; `processed_at`.
@@ -60,13 +60,14 @@
 - `BelongsToOrganization`; callers querying tenant events must set `TenantContext`; org-less webhook events retain `organization_id=null`; no accidental cross-tenant reads.
 - Verification: targeted `GitHubWebhookEventTest` + `migrate:fresh`; PostgreSQL `migrate` → `migrate:rollback --step=1` → `migrate`; Pint + PHPStan.
 
-### Chunk 3 — request gate + raw body + 2 MiB `[ ]`
-- Objective: public `POST /webhooks/github`; CSRF exempt; raw body; no auth mutation before verification.
-- Register route; exempt only `/webhooks/github`; read `$request->getContent()` raw; reject `Content-Length` + actual raw length > `2 * 1024 * 1024` `413`; enforce cap **before HMAC + JSON parse + persistence**.
-- `X-Hub-Signature-256`; missing/invalid → `401 SIGNATURE_INVALID`; no row; no secrets/body/signature logs.
-- Return `202`, not `200`, for accepted + duplicate + ignored; `413`; `401`. JSON error envelope per API.
-- Verification: tests valid raw body unchanged; invalid sig no row; `>2 MiB`; exactly 2 MiB; CSRF exempt; no raw body logs. Targeted feature test.
-- Docs `API.md` actual route if shape changes; update note.
+### Chunk 3 — request gate + raw body + 2 MiB `[x]`
+- Added public `POST /webhooks/github` `webhooks.github`; **only `/webhooks/github`** CSRF-exempt; session/CSRF auth not used.
+- `GitHubWebhookController` reads `$request->getContent()` raw after `Content-Length` pre-check; actual raw `strlen` check; limit `2 * 1024 * 1024`; `413 PAYLOAD_TOO_LARGE`.
+- Enforce cap before HMAC + JSON parse + persistence. No JSON parsing in this chunk.
+- `X-Hub-Signature-256`; missing/invalid → `401 SIGNATURE_INVALID`; no event row; no secrets/body/signature logs.
+- Authenticated `202`. Error envelope `error.code`, `error.message`, `meta.request_id`. `413`, `401`, `202`. Duplicate + ignored `202` land with persistence chunks.
+- `tests/Feature/GitHub/GitHubWebhookTest`: CSRF; valid raw body; invalid + missing signature + no row; raw mutation; `413` actual + `Content-Length`; exactly 2 MiB; invalid sig no row. **6 tests / 16 assertions.**
+- Full Pint + PHPStan + targeted test: green. Docs API already lists `POST /webhooks/github`; update note.
 
 ### Chunk 4 — `X-GitHub-Event` + `X-GitHub-Delivery` + payload normalization `[ ]`
 - Require delivery id length safe `varchar(64)`; event type; `action`; `installation.id`; `repository.id`; `payload_sha256 = hash('sha256', rawBody)`; `received_at`.
