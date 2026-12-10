@@ -1,0 +1,107 @@
+# DF-010 handoff + step-by-step
+
+**Use skill:** `@breaking-down-tasks`.  
+**Branch:** `feat/DF-010-github-webhooks`, created from updated `origin/main` after **DF-009 PR #5 merged** (`749da34`).  
+**Goal:** implement **DF-010 only**, in small verified chunks. No DF-011 repository UI. No `docs/SECURITY.md` / ADR / invariant edits without owner approval. No new production dependencies.
+
+## READ FIRST
+`AGENTS.md` → `docs/GLOSSARY.md` → `docs/ARCHITECTURE.md` → `docs/agents/M2.md` → `docs/API.md` §4 webhook → `docs/DATA-MODEL.md` `github_webhook_events` + `outbox_messages` → `docs/SECURITY.md` §6 → `docs/TESTING.md` SEC-05…07 + failure matrix → `docs/ERROR-CODES.md` → ADR-005 + ADR-011. Reuse verified facts; don’t re-call tools.
+
+## Requirements / contracts
+- Route: `POST /webhooks/github`, `webhooks.github`, **CSRF-exempt**, **public but HMAC-verified**, size cap before reading/processing full body.
+- Reject bodies **> 2 MiB** `413`.
+- `X-Hub-Signature-256`: HMAC-SHA256 over **raw body**; `hash_equals`; expected `sha256=<hex>`; **401 `SIGNATURE_INVALID`**; no row on invalid signature.
+- `X-GitHub-Event` + `X-GitHub-Delivery`; supported v1 events `push`, `installation`, `installation_repositories`, `repository` (archived/renamed/transferred); unknown event → `202`, no processing; `pull_request` ignored.
+- Delivery id unique `X-GitHub-Delivery`; duplicate → `202`, stored `ignored`; duplicate → no second `ProcessGithubWebhook`, no second deployment (deployment paths land later; test processing counter/outbox now).
+- Persist `github_webhook_events` then `202`; process asynchronously; transaction + outbox `ProcessGithubWebhook`; consumers idempotent on outbox id; no synchronous GitHub calls in webhook.
+- Store `delivery_id`, `event_type`, `action`, `organization_id`, `installation_external_id`, `repository_external_id`, `payload`, `payload_sha256`, `status` `received|processed|ignored|failed`, `error`, `received_at`, `processed_at`.
+- `payload` validated + size-capped; raw body never logged; signature headers never logged; errors sanitized; no secrets.
+- `installation.id` + `repository.id` must belong to organization’s installation; **never trust repo name**; wrong installation/repo → `ignored`, no deployment (SEC-07); other-org data untouched; `TenantContext` explicitly set after org resolution.
+- `installation` / `installation_repositories`: update/revoke access; revoked installation immediately blocks new deployments `REPOSITORY_UNAVAILABLE`; invalidate cached token + cached repo list. `revoke` / `suspend` already exist in DF-009; wire events here.
+- `repository`: archived/renamed/transferred update repo metadata / availability; `repository` events not trusting name.
+- `push`: persist event; processing later must revalidate installation + repository IDs + commit SHA; don’t create deployments in DF-010 unless contract says; `WebhookDeduplicationTest` duplicate → one row + max one downstream.
+- API rate limit `200/min per installation`.
+- `docs/ERROR-CODES.md` codes; no new failure codes without checking.
+
+## IMPLEMENTED `[x]`
+- Branch created from `origin/main`; DF-009 merged; no inherited uncommitted work.
+- **Chunk 1:** `app/Infrastructure/GitHub/WebhookVerifier.php`.
+  - `verify(string $rawBody, ?string $signature): bool`.
+  - `sha256=` + `hash_hmac('sha256', $rawBody, webhook_secret)`.
+  - `hash_equals`; fail closed on missing secret / missing malformed signature / raw-body mismatch.
+- `tests/Unit/GitHub/WebhookVerifierTest.php`: valid; invalid/missing/malformed/stale; raw mutation; no secret. **3 tests / 8 assertions.**
+- Targeted Pint + PHPStan + test: green.
+- No schema/controller/outbox/lifecycle changes yet; no docs contract changes required for verifier-only patch except this handoff.
+
+## NOT IMPLEMENTED / DEFERRED `[ ]`
+- `POST /webhooks/github`; CSRF exemption; raw-body read; 2 MiB; headers; response codes.
+- `github_webhook_events` migration/model/factory.
+- Event classification + `X-GitHub-Event` / `X-GitHub-Delivery`; action extraction; payload sha; payload normalization.
+- Organization + `GitHubInstallation.installation_id` resolution; repository validation; tenant context.
+- `ProcessGithubWebhook`; outbox row + relay; async processing; `processed` / `ignored` / `failed`; sanitized error; `processed_at`.
+- `installation` + `installation_repositories` + `repository` + `push` processing; lifecycle; revoked token invalidation.
+- SEC-05 invalid sig; SEC-06 duplicate; SEC-07 wrong installation/repo; `WebhookDeduplicationTest`; valid fixtures; invalid/duplicate/wrong-installation; 413; unknown event; CSRF; raw-body logs; secret test.
+- DF-011 deferred; no repository list/sync UI.
+
+## NEXT — small verified chunks
+
+### Chunk 1 — webhook verifier `[x]`
+- Done. No need to redo; only change if tests expose issue.
+
+### Chunk 2 — `github_webhook_events` migration + model `[ ]`
+- Objective: add reversible tenant-aware event storage; no changes to existing tables.
+- Files: `database/migrations/..._create_github_webhook_events_table.php`, `app/Domain/GitHub/Models/GitHubWebhookEvent.php`.
+- Schema from `DATA-MODEL.md`; `delivery_id` unique; `organization_id` nullable FK `organizations` `nullOnDelete`; `payload jsonb`; `payload_sha256`; indexes `(status,received_at)`, `(organization_id,received_at)`; PostgreSQL 17; migration `migrate` + `migrate:rollback` + `migrate`.
+- Model casts `payload array`, timestamps `received_at/processed_at`; `BelongsToOrganization` **only if queries always set context**; `organization_id` nullable means tests must explicitly scope; no accidental cross-tenant reads.
+- Verification: `migrate:fresh` → `migrate:rollback` → `migrate`; targeted model test if added. Docs `DATA-MODEL` no change (contract already lists table); update this note.
+- Stop if: schema mismatch; existing table change.
+
+### Chunk 3 — request gate + raw body + 2 MiB `[ ]`
+- Objective: public `POST /webhooks/github`; CSRF exempt; raw body; no auth mutation before verification.
+- Register route; exempt only `/webhooks/github`; read `$request->getContent()` raw; reject `Content-Length` + actual raw length > `2 * 1024 * 1024` `413`; enforce cap **before HMAC + JSON parse + persistence**.
+- `X-Hub-Signature-256`; missing/invalid → `401 SIGNATURE_INVALID`; no row; no secrets/body/signature logs.
+- Return `202`, not `200`, for accepted + duplicate + ignored; `413`; `401`. JSON error envelope per API.
+- Verification: tests valid raw body unchanged; invalid sig no row; `>2 MiB`; exactly 2 MiB; CSRF exempt; no raw body logs. Targeted feature test.
+- Docs `API.md` actual route if shape changes; update note.
+
+### Chunk 4 — `X-GitHub-Event` + `X-GitHub-Delivery` + payload normalization `[ ]`
+- Require delivery id length safe `varchar(64)`; event type; `action`; `installation.id`; `repository.id`; `payload_sha256 = hash('sha256', rawBody)`; `received_at`.
+- Unknown events → `202`, no processing. `pull_request` ignored. Supported events only.
+- Verification: fixture per supported event; unknown; duplicate header; payload shape safe; `action`; wrong/missing IDs ignored. No raw payload output.
+
+### Chunk 5 — persist + dedupe + `202` `[ ]`
+- Objective: first delivery insert `received`; insert + outbox same transaction; duplicate `X-GitHub-Delivery` → `202`, `ignored`, no new outbox; respond `202`; process async.
+- Race-safe `unique(delivery_id)`; `insertOrIgnore` / `createOrFirst` / lock; don’t catch all DB errors as duplicate; `SQLSTATE 23505` only unique violation if needed.
+- `organization_id`, `installation_external_id`, `repository_external_id` nullable pending processing; don’t mark wrong-installation `processed`.
+- Verification `WebhookDeduplicationTest`: same delivery twice → one `github_webhook_events`, max one `outbox_messages` / `ProcessGithubWebhook`, one downstream; no raw body in logs. Check both duplicate before and concurrent duplicate.
+- Docs `DATA-MODEL` `status`; API status.
+
+### Chunk 6 — `ProcessGithubWebhook` + outbox `[ ]`
+- Objective: implement transactional outbox dispatch if absent; `app/Jobs/ProcessGithubWebhook.php`; `app/Domain/.../Outbox...`; outbox migration **already in DATA-MODEL; check actual schema**; no second dispatch mechanism.
+- Dispatch id = webhook event id / outbox id; replay-safe; processing claims atomically; `processed` / `ignored` / `failed`; `processed_at`; sanitized `error`; no payload in exception message; no GitHub calls during webhook request.
+- Since M1/M2 checked no `ShouldQueue`/`Outbox`, implement **minimum** outbox row + dispatch path required by I-7; stop and re-check contract before schema. Do not invent parallel queue.
+- Verification: transaction rollback no outbox; committed event + outbox atomic; duplicate; replay no duplicate side effects; relay test. Docs `ARCHITECTURE`, `DATA-MODEL`, `M2`, `API`.
+
+### Chunk 7 — installation + repository lifecycle `[ ]`
+- `installation`: `created` / `deleted` / `suspended` / `unsuspended` etc per GitHub event; `created` → `installWithData` if org known; `deleted` → `revoke`; `suspended` → `suspend`; `unsuspended` → active + clear timestamps; invalidate token + repo cache.
+- `installation_repositories`: `repositories_added` / `repositories_removed` etc; add/update/remove `repositories`; `installation.id`; `repository.id`; no name trust; active/revoked.
+- `repository`: `archived` / `unarchived`, `renamed`, `transferred`, metadata; `full_name`, `default_branch`, `is_archived`; org match by `installation.id` + `repository.id`.
+- `push`: verify installation + repo before any downstream deployment; commit SHA immutable; don’t build in DF-010 unless separately scoped.
+- Wrong installation/repo → `ignored`, no deployment; revoked installation → `REPOSITORY_UNAVAILABLE` for new deployments; other org unaffected.
+- Verification SEC-07; revoked; suspended; wrong installation/repo; renamed; archived; replay. Update `docs/API`, `docs/DATA-MODEL`, `docs/SECURITY` not without approval; `docs/agents/M2`, `AGENTS`.
+
+### Chunk 8 — full DF-010 gate + docs + PR `[ ]`
+- `vendor/bin/pint --test`; `phpstan`; `npx tsc`; `npm run build` only if needed; full Pest incl `WebhookDeduplicationTest`, SEC-05…07; migration rollback; `docker compose config -q`; `git diff --check`.
+- Docs mark DF-010 `[x]`, PR ordering, verification counts, rollback; no `docs/SECURITY` unless approved.
+- PR scoped `feat(github): verified webhook intake, dedupe, outbox dispatch (DF-010)`; invariants I-2/I-4/I-7/I-11/I-14; note DF-011 deferred.
+- Only then DF-011.
+
+## NO-REDO / TOKEN RULES
+Same `@breaking-down-tasks` rules: read once, reuse verified facts, one chunk at a time, targeted test before full gate, no polling/sleep, no repeated full scans, no new dependencies, no disabled tests, no secrets. For any failed check twice, change assumption/method/input/scope or stop.
+
+## KNOWN ISSUES
+- `docs/SECURITY.md` says callback `state` is **“signed”** but DF-009 implemented session-bound + single-use + `hash_equals`, not signed; **not DF-010 scope**; needs owner reconciliation; `docs/SECURITY.md` not modified.
+- `docs/API` calls auth `auth` + `verified`, but current DF-009 install uses `auth` + `ensure.role`, callback `auth`; not DF-010 unless required.
+- No `app/Jobs`, `app/Application`, `app/Domain` outbox implementation found in current checkout; confirm actual schema/contract before implementing; no guessing.
+- `GitHubAppClient` has no webhook verifier binding conflict; `WebhookVerifier` can be injected.
+- Remote CI for DF-009 passed merge; DF-009 PR #5 merged.
