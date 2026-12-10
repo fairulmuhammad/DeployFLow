@@ -13,11 +13,16 @@ Then read this note. Do not re-read/re-call tools for facts already marked verif
 ## IMPLEMENTED `[x]`
 
 ### Branch / commits
-- Branch `feat/DF-009-github-app`; HEAD `197ce40`.
+- Branch `feat/DF-009-github-app`.
+- App code HEAD `197ce40`.
 - `5dacaa1 feat(github): installation token lifecycle, scoped routes, install tests (DF-009)`.
 - `197ce40 fix(github): use app JWT for installation metadata (DF-009)`.
-- App code was clean after those commits. This note + `breaking-down-tasks` skill are docs-only additions.
-- Not pushed. No PR. `gh auth status` fails: keyring token for `fairulmuhammad` invalid.
+- `5fafe3d docs(agents): add handoff notes and task-breakdown skill (DF-009)`.
+- App code was clean after app commits. Handoff + `breaking-down-tasks` skill are docs-only.
+- **Pushed** `feat/DF-009-github-app`; `gh auth status` passes (`fairulmuhammad`, `repo`).
+- **PR #5 OPEN:** `https://github.com/fairulmuhammad/DeployFLow/pull/5`, base `main`, head `feat/DF-009-github-app`, title `feat(github): installation token lifecycle, scoped routes, install tests (DF-009)`.
+- PR `mergeable=MERGEABLE`; `mergeStateStatus=BLOCKED`; checks: `Compose configuration` pass, `Dependency audit`, `Frontend`, `PHP`, `Trivy` pending at last check; no review recorded.
+- PR body: `C:\Users\muham\AppData\Local\Temp\opencode\df-009-pr-body.md`.
 
 ### DF-008 (present on branch)
 - `TenantContext`, `BelongsToOrganization`, `BelongsToOrganizationScope`, tenant route binding.
@@ -54,56 +59,42 @@ Then read this note. Do not re-read/re-call tools for facts already marked verif
 - **DF-011** repository management UI/actions: `repositories.index`; `repositories.sync`; repo list/selection; `Repositories/Index`; register/archive; revoked handling; `REPOSITORY_UNAVAILABLE`. `syncRepositories()` stays because callback uses it.
 - No live GitHub E2E; tests use `FakeGitHubAppClient`.
 - `docs/SECURITY.md` wording not changed.
-- Not pushed; PR not opened; DF-008 not merged to `main`; DF-010 not started.
+- **DF-008 not merged to `main`**; DF-009 PR #5 remains stacked on `feat/DF-008-tenant-isolation` / PR #4; DF-010 not started.
 
 ---
 
 ## NEXT — small verified chunks
 
-### Chunk 1 — confirm no drift
-- Objective: start from known state once.
-- Action: `git diff --check; git status --porcelain=v1 -b; git log -1 --oneline`.
-- Expected: HEAD `197ce40`; only this note + `.opencode/skills/breaking-down-tasks/SKILL.md` uncommitted.
-- Docs: none.
-- Stop if: app changes appeared; inspect before proceeding.
+### Chunk 1 — confirm no drift `[x]`
+- Verified read-only status + `git diff --check`. No unexpected app changes.
+- Recommended starting point was HEAD `197ce40`; docs commits followed.
 
-### Chunk 2 — commit handoff + skill (docs-only)
-- Objective: preserve handoff for another agent.
-- Action: `git add docs/agents/DF-009-step-by-step.md .opencode/skills/breaking-down-tasks/SKILL.md && git commit -m "docs(agents): add handoff notes and task-breakdown skill (DF-009)"`.
-- Verification: `git diff --check`. **No full gate for docs-only.**
-- Docs: this note + skill.
-- Stop if: unexpected files.
+### Chunk 2 — commit handoff + skill (docs-only) `[x]`
+- `5fafe3d docs(agents): add handoff notes and task-breakdown skill (DF-009)`.
+- Committed `docs/agents/DF-009-step-by-step.md`, `docs/agents/M2.md`, `.opencode/skills/breaking-down-tasks/SKILL.md`.
+- **No full gate for docs-only.**
 
-### Chunk 3 — authenticate `gh` (human/auth blocker)
-- Objective: unblock push/PR.
-- Action: `gh auth login -h github.com`; then once `gh auth status`.
-- Expected: exit 0. No secrets printed.
-- Stop if: still invalid; do not loop or ask for token in chat.
+### Chunk 3 — authenticate `gh` `[x]`
+- `gh auth status` passes; account `fairulmuhammad`; `repo`, `workflow`, `read:org`, `gist`. No secrets printed.
 
-### Chunk 4 — push
-- Action: `git push origin feat/DF-009-github-app`.
-- No force-push; no push `main`.
-- Stop if: remote rejects; report exact error once.
+### Chunk 4 — push `[x]`
+- Pushed `origin/feat/DF-009-github-app`. No force-push; no push `main`.
+- Local/remote branch match at last check.
 
-### Chunk 5 — PR body once
-- Write `C:\Users\muham\AppData\Local\Temp\opencode\df-009-pr-body.md`. No WSL `/mnt/c`.
-- Required: task ID DF-009; invariants I-2, I-3, I-4, I-14; tests; docs; rollback; stacking; scope; no `docs/SECURITY.md`.
-- Rollback: revert commits; `migrate:rollback --step=2` drops `repositories` then `github_installations`; no existing-table changes; no secrets.
+### Chunk 5 — PR body once `[x]`
+- Wrote `C:\Users\muham\AppData\Local\Temp\opencode\df-009-pr-body.md`. No WSL `/mnt/c`.
+- Included DF-009; I-1/I-2/I-3/I-4/I-14; tests; docs; rollback; stacking; scope; no `docs/SECURITY.md`.
 
-### Chunk 6 — open PR
-```powershell
-gh pr create `
-  --base main `
-  --head feat/DF-009-github-app `
-  --title "feat(github): installation token lifecycle, scoped routes, install tests (DF-009)" `
-  --body-file "C:\Users\muham\AppData\Local\Temp\opencode\df-009-pr-body.md"
-```
+### Chunk 6 — open PR `[x]`
+- Created **PR #5**: `https://github.com/fairulmuhammad/DeployFLow/pull/5`.
+- Base `main`; head `feat/DF-009-github-app`; not draft.
+- `mergeable=MERGEABLE`; `mergeStateStatus=BLOCKED`; CI pending; no review recorded.
 
-### Chunk 7 — merge order
-1. Merge **DF-008** `feat/DF-008-tenant-isolation` → `main`.
-2. Rebase/refresh **DF-009** on `main`; diff becomes GitHub-only.
-3. Re-run only affected checks.
-4. Merge **DF-009**.
+### Chunk 7 — merge order `[ ]` **next**
+1. Merge **DF-008** `feat/DF-008-tenant-isolation` PR #4 → `main`. Check DF-008 status first; last check was OPEN / not merged.
+2. Rebase/refresh **DF-009** PR #5 on `main`; diff becomes GitHub-only.
+3. Re-run only affected checks; inspect CI once (no sleep/poll loops).
+4. Merge **DF-009** PR #5.
 5. Only then branch **DF-010** `feat/DF-010-github-webhooks`.
 
 ---
@@ -121,7 +112,8 @@ Last full green gate on app code at `197ce40` (not re-run for this docs-only not
 - Temp PostgreSQL 17: `migrate:fresh` → `migrate:rollback --step=2` → `migrate`, `DB_CONNECTION=pgsql`: pass.
 - `docker compose config -q`: pass.
 - `git diff --check`: clean.
-- Not checked: live GitHub API; push/PR; DF-010; DF-011.
+- Push/PR checked: `gh auth status`; pushed; PR #5 opened; `mergeable=MERGEABLE`; `mergeStateStatus=BLOCKED`; CI pending at last check.
+- Not checked: live GitHub API E2E; DF-010; DF-011; DF-008 merged.
 
 ---
 
@@ -129,7 +121,7 @@ Last full green gate on app code at `197ce40` (not re-run for this docs-only not
 
 - `docs/SECURITY.md` §6 says `state` is **“signed, single-use, bound to the user session.”** Implementation is unguessable, session-bound, single-use, `hash_equals`, but **not signed**. Documented in `docs/API.md`. `docs/SECURITY.md` not modified per `AGENTS.md`. Needs owner reconciliation or separate signed-state change.
 - `revoke` / `suspend` implemented + tested; HTTP caller waits for DF-010.
-- `gh` keyring auth invalid; blocks push/PR only.
+- PR #5 merge blocked until CI passes + DF-008 merges first + review requirements satisfied.
 - `docs/SECURITY.md`, `docs/adr/`, ADRs, invariants: off-limits without explicit owner approval.
 
 ---
