@@ -1,7 +1,7 @@
 # DF-010 handoff + step-by-step
 
-**Use skill:** `@breaking-down-tasks`.  
-**Branch:** `feat/DF-010-github-webhooks`, created from updated `origin/main` after **DF-009 PR #5 merged** (`749da34`).  
+**Use skill:** `@breaking-down-tasks`.
+**Branch:** `feat/DF-010-github-webhooks`, created from updated `origin/main` after **DF-009 PR #5 merged** (`749da34`).
 **Goal:** implement **DF-010 only**, in small verified chunks. No DF-011 repository UI. No `docs/SECURITY.md` / ADR / invariant edits without owner approval. No new production dependencies.
 
 ## READ FIRST
