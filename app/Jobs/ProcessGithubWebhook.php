@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
+use App\Domain\GitHub\Actions\GitHubWebhookEventProcessor;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Carbon;
@@ -14,15 +15,13 @@ use Illuminate\Support\Facades\DB;
  *
  * Dispatch id / replay key is `$outboxId`. Consumer claims `received` events
  * atomically with `SELECT ... FOR UPDATE`, then checks terminal states; safe
- * to retry replay. Event-type processing + revalidation hooks land in DF-010
- * Chunk 7. No raw body / signature payload is added to exception messages.
+ * to retry replay. `GitHubWebhookEventProcessor` revalidates + processes event
+ * type + installation/repository IDs + lifecycle. No raw body / signature payload
+ * or unsanitized exception message is added to exception output.
  */
 final class ProcessGithubWebhook implements ShouldQueue
 {
     use Queueable;
-
-    /** @var array<int, string> */
-    private const array TERMINAL_STATUSES = ['processed', 'ignored', 'failed'];
 
     public int $tries = 5;
 
@@ -33,32 +32,15 @@ final class ProcessGithubWebhook implements ShouldQueue
         public readonly ?string $outboxId = null,
     ) {}
 
-    public function handle(): void
+    public function handle(GitHubWebhookEventProcessor $processor): void
     {
-        DB::transaction(function (): void {
-            $event = DB::table('github_webhook_events')
-                ->where('id', $this->eventId)
-                ->lock('for update')
-                ->first(['id', 'event_type', 'status']);
-
-            if ($event === null) {
-                return; // unknown replay; no side effects
-            }
-
-            $status = (string) $event->status;
-
-            if (in_array($status, self::TERMINAL_STATUSES, true)) {
-                return; // replay-safe
-            }
-
-            if ($status !== 'received') {
-                return;
-            }
-
-            // Event-type processing + installation/repository validation are
-            // applied by Chunk 7. Claim/lock + replay checks are in place; this
-            // chunk adds transport relay, not silently marking work processed.
-        });
+        try {
+            $processor->process($this->eventId);
+        } catch (\Throwable $exception) {
+            // Never propagate raw GitHub payload / DB values / secrets in
+            // exception messages. `failed()` stores only sanitized class name.
+            throw new \RuntimeException('Processing failed: '.$exception::class);
+        }
     }
 
     public function failed(?\Throwable $exception): void

@@ -95,7 +95,9 @@ final class GitHubAppClientAdapter implements GitHubAppClient
         return GitHubInstallation::query()
             ->where('installation_id', $installationId)
             ->where('status', 'active')
-            ->whereHas('repositories', fn ($query) => $query->where('external_id', $repoExternalId))
+            ->whereHas('repositories', fn ($query) => $query
+                ->where('external_id', $repoExternalId)
+                ->where('is_archived', false))
             ->exists();
     }
 

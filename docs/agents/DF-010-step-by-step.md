@@ -40,7 +40,7 @@
 
 ## NOT IMPLEMENTED / DEFERRED `[ ]`
 - Organization + `GitHubInstallation.installation_id` resolution; repository validation; `TenantContext`. Event persistence + `X-GitHub-Delivery` dedupe + transactional `ProcessGithubWebhook` outbox insertion in Chunk 5; event classification + payload normalization in Chunk 4; request intake + size + raw-body HMAC in Chunk 3.
-- Event-type processing; `processed` / `ignored`; `processed_at` application in Chunk 7. `ProcessGithubWebhook` + outbox relay + replay + `failed` + sanitized `error` in Chunk 6; pending row creation in Chunk 5.
+- Deployment triggering itself; `REPOSITORY_UNAVAILABLE` responses when creating new work; DF-011 repository selection. `ProcessGithubWebhook` + outbox relay + replay + `failed` + sanitized `error` in Chunk 6; pending row creation in Chunk 5; event-type processing + `processed` / `ignored` + `processed_at` + lifecycle in Chunk 7.
 - `installation` + `installation_repositories` + `repository` + `push` processing; lifecycle; revoked token invalidation.
 - SEC-05 invalid sig; SEC-06 duplicate; SEC-07 wrong installation/repo; `WebhookDeduplicationTest`; valid fixtures; invalid/duplicate/wrong-installation; 413; unknown event; CSRF; raw-body logs; secret test. SEC-05 + SEC-06 + invalid/malformed + unknown + CSRF partial checks already in Chunks 1–5.
 - DF-011 deferred; no repository list/sync UI.
@@ -96,13 +96,15 @@
 - `ProcessGithubWebhookTest`: relay event/outbox ids + dispatched; duplicate/already dispatched/failed; consumer replay + unknown; sanitized failed. **4 tests / 18 assertions.**
 - `schedule:list`; full Pest + Pint + PHPStan + migration not re-run because no schema change.
 
-### Chunk 7 — installation + repository lifecycle `[ ]`
-- `installation`: `created` / `deleted` / `suspended` / `unsuspended` etc per GitHub event; `created` → `installWithData` if org known; `deleted` → `revoke`; `suspended` → `suspend`; `unsuspended` → active + clear timestamps; invalidate token + repo cache.
-- `installation_repositories`: `repositories_added` / `repositories_removed` etc; add/update/remove `repositories`; `installation.id`; `repository.id`; no name trust; active/revoked.
-- `repository`: `archived` / `unarchived`, `renamed`, `transferred`, metadata; `full_name`, `default_branch`, `is_archived`; org match by `installation.id` + `repository.id`.
-- `push`: verify installation + repo before any downstream deployment; commit SHA immutable; don’t build in DF-010 unless separately scoped.
-- Wrong installation/repo → `ignored`, no deployment; revoked installation → `REPOSITORY_UNAVAILABLE` for new deployments; other org unaffected.
-- Verification SEC-07; revoked; suspended; wrong installation/repo; renamed; archived; replay. Update `docs/API`, `docs/DATA-MODEL`, `docs/SECURITY` not without approval; `docs/agents/M2`, `AGENTS`.
+### Chunk 7 — installation + repository lifecycle `[x]`
+- Added `GitHubWebhookEventProcessor`; `ProcessGithubWebhook::handle` delegates. Atomic `FOR UPDATE`; terminal replay no side effects.
+- `push`: active installation; `installation.id`; `repository.id`; event + payload IDs cross-check; no name trust; safe `full_name`, `default_branch`, `is_private`, `is_archived` metadata refresh; `organization_id`. Commit `after` / `head_commit.id`, when present + non-empty, must match full 40-char hex SHA; no rewriting; no deployment in DF-010. Commit SHA remains immutable downstream; no mutable tag.
+- `repository`: `archived` / `unarchived`, `renamed`, `transferred`, `edited`, `privatized`, `publicized`; `full_name`, `default_branch`, `is_private`, `is_archived`. Match numeric repo id + installation id; name can’t rescue wrong id.
+- `installation`: `created` / `deleted` / `revoked`, `suspended` / `unsuspended`, `new_permissions_accepted`, other; `revoke`, `suspend`, `syncRepositories`. `created` requires known organization + installation; `deleted` + `revoked` → revoke; `suspended` → suspended; `unsuspended` → active + clear `suspended_at`, keep `revoked_at`; `created` → active + clear timestamps. `invalidate` cached installation token + repo list. No org inference from GitHub name.
+- `installation_repositories`: `added` → invalidate + `syncRepositories`; `removed` → invalidate + delete matching repo by `repositories_removed[].id`; `repositories_added` / `repositories_removed`; installation id; no name trust; active required. No repo list creation from untrusted event fields.
+- Wrong installation/repo → `ignored`; no mutation; revoked/suspended/missing → no access; `organization_id` unchanged on ignored; other org unaffected.
+- `processed` / `ignored` / `failed`; `processed_at`. `processed` + `ignored` here; `failed` + sanitized `error` in Chunk 6; `REPOSITORY_UNAVAILABLE` emitted when creating new work checks `GitHubAppClient::isRepositoryInstalled`, not inside DF-010. `GitHubAppClientAdapter::isRepositoryInstalled` requires `active` + repo id + `is_archived=false`. Revoked installation + repo archived + repo unavailable `REPOSITORY_UNAVAILABLE`. No DF-011.
+- Verification `GitHubWebhookEventProcessorTest` + `ProcessGithubWebhookTest` + `GitHubAppClientAdapter` checks: push; wrong inst/repo; mismatch; name-only; bad SHA; renamed; archived; unarchived; transferred; metadata; created; suspended; unsuspended; deleted/revoked; cache; added; removed; replay; revoked; suspended; repo archived. Full Pint + PHPStan + Pest.
 
 ### Chunk 8 — full DF-010 gate + docs + PR `[ ]`
 - `vendor/bin/pint --test`; `phpstan`; `npx tsc`; `npm run build` only if needed; full Pest incl `WebhookDeduplicationTest`, SEC-05…07; migration rollback; `docker compose config -q`; `git diff --check`.

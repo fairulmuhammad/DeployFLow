@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Application\DTOs\GitHub\GitHubWebhookEventData;
+use App\Domain\GitHub\Actions\GitHubWebhookEventProcessor;
 use App\Domain\GitHub\Actions\RecordGitHubWebhookEvent;
 use App\Infrastructure\Queue\OutboxRelay;
 use App\Jobs\ProcessGithubWebhook;
@@ -85,7 +86,7 @@ it('consumer is replay safe for terminal and unknown events', function (): void 
     $eventId = (string) Str::uuid7();
     $job = new ProcessGithubWebhook($eventId, (string) Str::uuid7());
 
-    $job->handle(); // unknown; no side effects
+    $job->handle(app(GitHubWebhookEventProcessor::class)); // unknown; no side effects
 
     DB::table('github_webhook_events')->insert([
         'id' => $eventId,
@@ -98,7 +99,7 @@ it('consumer is replay safe for terminal and unknown events', function (): void 
         'processed_at' => Carbon::now(),
     ]);
 
-    $job->handle(); // terminal replay; no side effects
+    $job->handle(app(GitHubWebhookEventProcessor::class)); // terminal replay; no side effects
 
     expect(DB::table('github_webhook_events')->where('id', $eventId)->value('status'))->toBe('processed')
         ->and(DB::table('github_webhook_events')->count())->toBe(1);
