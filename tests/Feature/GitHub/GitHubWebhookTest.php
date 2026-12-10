@@ -170,6 +170,29 @@ it('accepts unknown event types without requiring payload or delivery processing
     ]);
 
     $response->assertStatus(202);
+
+    expect(DB::table('github_webhook_events')->count())->toBe(0)
+        ->and(DB::table('outbox_messages')->count())->toBe(0);
+});
+
+it('deduplicates X-GitHub-Delivery with one event row and one dispatch SEC-06', function (): void {
+    config(['deployflow.github.webhook_secret' => 'webhook-secret']);
+
+    $rawBody = '{"repository":{"id":9001},"installation":{"id":4242}}';
+    $server = [
+        'HTTP_X_GITHUB_EVENT' => 'push',
+        'HTTP_X_GITHUB_DELIVERY' => 'delivery-123',
+    ];
+
+    $first = postGithubWebhook($rawBody, githubWebhookSignature($rawBody), $server);
+    $duplicate = postGithubWebhook($rawBody, githubWebhookSignature($rawBody), $server);
+
+    $first->assertStatus(202);
+    $duplicate->assertStatus(202);
+
+    expect(DB::table('github_webhook_events')->where('delivery_id', 'delivery-123')->count())->toBe(1)
+        ->and(DB::table('github_webhook_events')->count())->toBe(1)
+        ->and(DB::table('outbox_messages')->count())->toBe(1);
 });
 
 it('accepts ping or other unknown event types with 202 no processing', function (): void {

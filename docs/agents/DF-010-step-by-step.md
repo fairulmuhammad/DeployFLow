@@ -39,12 +39,10 @@
   - PostgreSQL 17 temp DB: `migrate` → `migrate:rollback --step=1` → `migrate`: pass. `migrate:fresh` + targeted test: pass. Full Pint + PHPStan: green.
 
 ## NOT IMPLEMENTED / DEFERRED `[ ]`
-- `X-GitHub-Delivery` persistence + duplicate handling; organization + repository validation. Event type/delivery + payload normalization done in Chunk 4; request intake + size + raw-body HMAC in Chunk 3.
-- Event classification + `X-GitHub-Event` / `X-GitHub-Delivery`; action extraction; payload sha; payload normalization.
-- Organization + `GitHubInstallation.installation_id` resolution; repository validation; tenant context.
-- `ProcessGithubWebhook`; outbox row + relay; async processing; `processed` / `ignored` / `failed`; sanitized error; `processed_at`.
+- Organization + `GitHubInstallation.installation_id` resolution; repository validation; `TenantContext`. Event persistence + `X-GitHub-Delivery` dedupe + transactional `ProcessGithubWebhook` outbox insertion in Chunk 5; event classification + payload normalization in Chunk 4; request intake + size + raw-body HMAC in Chunk 3.
+- `ProcessGithubWebhook`; outbox relay; async processing; `processed` / `ignored` / `failed`; sanitized `error`; `processed_at`. Pending outbox row creation in Chunk 5.
 - `installation` + `installation_repositories` + `repository` + `push` processing; lifecycle; revoked token invalidation.
-- SEC-05 invalid sig; SEC-06 duplicate; SEC-07 wrong installation/repo; `WebhookDeduplicationTest`; valid fixtures; invalid/duplicate/wrong-installation; 413; unknown event; CSRF; raw-body logs; secret test.
+- SEC-05 invalid sig; SEC-06 duplicate; SEC-07 wrong installation/repo; `WebhookDeduplicationTest`; valid fixtures; invalid/duplicate/wrong-installation; 413; unknown event; CSRF; raw-body logs; secret test. SEC-05 + SEC-06 + invalid/malformed + unknown + CSRF partial checks already in Chunks 1–5.
 - DF-011 deferred; no repository list/sync UI.
 
 ## NEXT — small verified chunks
@@ -79,17 +77,20 @@
 - Known event missing/malformed `X-GitHub-Delivery` → `422 VALIDATION_FAILED`; malformed supported payload → `422`. Unknown events don’t require payload/delivery processing.
 - Verification: unit per supported event; unknown; `pull_request`; invalid JSON; JSON list; `action`; IDs; SHA; raw mutation covered in verifier; controller event + delivery + size + CSRF + auth tests. **16 targeted tests / 59 assertions.** Full Pint + PHPStan + targeted test.
 
-### Chunk 5 — persist + dedupe + `202` `[ ]`
-- Objective: first delivery insert `received`; insert + outbox same transaction; duplicate `X-GitHub-Delivery` → `202`, `ignored`, no new outbox; respond `202`; process async.
-- Race-safe `unique(delivery_id)`; `insertOrIgnore` / `createOrFirst` / lock; don’t catch all DB errors as duplicate; `SQLSTATE 23505` only unique violation if needed.
-- `organization_id`, `installation_external_id`, `repository_external_id` nullable pending processing; don’t mark wrong-installation `processed`.
-- Verification `WebhookDeduplicationTest`: same delivery twice → one `github_webhook_events`, max one `outbox_messages` / `ProcessGithubWebhook`, one downstream; no raw body in logs. Check both duplicate before and concurrent duplicate.
-- Docs `DATA-MODEL` `status`; API status.
+### Chunk 5 — persist + dedupe + `202` `[x]`
+- Added reversible `outbox_messages` migration per `DATA-MODEL`; `RecordGitHubWebhookEvent`.
+- Supported event first delivery insert `received`; pending `ProcessGithubWebhook` outbox row same transaction; event `payload`, `payload_sha256`, `received_at`, etc.; `X-GitHub-Delivery` unique `delivery_id`.
+- `organization_id`, `installation_external_id`, `repository_external_id` nullable pending processing; `organization_id=null`; don’t mark wrong-installation `processed`.
+- Race-safe `insertOrIgnore` + DB unique; don’t catch all DB errors as duplicate. Duplicate → `202`, no change to original, no new event / outbox / `ProcessGithubWebhook`; original `received` / `processed` / `failed` / `ignored` retained. No raw body / signature logs.
+- **Contract check:** `API.md` says duplicate `stored as ignored`; current implementation no-ops duplicate instead of changing original `status`. Original single row remains; no second `ignored` row can exist under unique `delivery_id`. Needs owner reconciliation or contract test clarifying intended meaning.
+- `X-GitHub-Event` unknown events remain no persistence + no processing; malformed supported payload no event + no outbox.
+- Verification: `GitHubWebhookTest` SEC-06 duplicate + no second dispatch; `RecordGitHubWebhookEventTest` event + outbox atomic shape + duplicate + processed duplicate; controller invalid sig / oversized / malformed no event; unknown no outbox. Full Pest + Pint + PHPStan.
+- `WebhookDeduplicationTest` naming can alias `GitHubWebhookTest` / `RecordGitHubWebhookEventTest`; `WebhookDeduplicationTest` duplicate + one downstream proof lands when relay + `ProcessGithubWebhook` in Chunk 6.
 
 ### Chunk 6 — `ProcessGithubWebhook` + outbox `[ ]`
-- Objective: implement transactional outbox dispatch if absent; `app/Jobs/ProcessGithubWebhook.php`; `app/Domain/.../Outbox...`; outbox migration **already in DATA-MODEL; check actual schema**; no second dispatch mechanism.
-- Dispatch id = webhook event id / outbox id; replay-safe; processing claims atomically; `processed` / `ignored` / `failed`; `processed_at`; sanitized `error`; no payload in exception message; no GitHub calls during webhook request.
-- Since M1/M2 checked no `ShouldQueue`/`Outbox`, implement **minimum** outbox row + dispatch path required by I-7; stop and re-check contract before schema. Do not invent parallel queue.
+- Objective: dispatch pending `outbox_messages` through **existing** outbox contract; add `app/Jobs/ProcessGithubWebhook.php`; implement relay if still absent; no second dispatch mechanism.
+- Chunk 5 added `outbox_messages` + pending `ProcessGithubWebhook` row; event + outbox atomicity tested. Outbox schema matches `DATA-MODEL`; no need for a second schema.
+- Dispatch id = webhook event id / outbox id; replay-safe; processing claims atomically `SELECT ... FOR UPDATE SKIP LOCKED`; `processed` / `ignored` / `failed`; `processed_at`; sanitized `error`; no payload in exception message; no GitHub calls during webhook request; `ProcessGithubWebhook` revalidates.
 - Verification: transaction rollback no outbox; committed event + outbox atomic; duplicate; replay no duplicate side effects; relay test. Docs `ARCHITECTURE`, `DATA-MODEL`, `M2`, `API`.
 
 ### Chunk 7 — installation + repository lifecycle `[ ]`

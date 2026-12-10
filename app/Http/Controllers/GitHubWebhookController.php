@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Domain\GitHub\Actions\RecordGitHubWebhookEvent;
 use App\Infrastructure\GitHub\WebhookEventClassifier;
 use App\Infrastructure\GitHub\WebhookVerifier;
 use Illuminate\Http\JsonResponse;
@@ -15,8 +16,8 @@ use JsonException;
  *
  * Authentication for this public route is GitHub HMAC over the exact raw body;
  * it is deliberately separate from session/CSRF authentication. Raw bodies and
- * signature headers are never logged or returned. Persistence + async dispatch
- * are added in a later DF-010 chunk.
+ * signature headers are never logged or returned. Supported events persist +
+ * create transactional outbox rows; async relay/processing land separately.
  */
 final class GitHubWebhookController extends Controller
 {
@@ -25,6 +26,7 @@ final class GitHubWebhookController extends Controller
     public function __construct(
         private readonly WebhookVerifier $verifier,
         private readonly WebhookEventClassifier $classifier,
+        private readonly RecordGitHubWebhookEvent $recorder,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -69,9 +71,17 @@ final class GitHubWebhookController extends Controller
         }
 
         try {
-            // Normalize + validate supported event payloads. Persistence uses this
-            // data in a later chunk; payload remains untrusted data, never instructions.
-            $this->classifier->classify($rawBody, $eventType, $deliveryId);
+            // Normalize + validate supported event payloads. Payload remains
+            // untrusted data, never instructions.
+            $event = $this->classifier->classify($rawBody, $eventType, $deliveryId);
+
+            if ($event === null) {
+                return $this->accepted($request); // unreachable; supports() was checked
+            }
+
+            // Unique `delivery_id` + pending `ProcessGithubWebhook` outbox row
+            // commit in one transaction. Duplicate deliveries get 202 + no second dispatch.
+            $this->recorder->execute($event);
         } catch (JsonException) {
             return $this->error($request, 'VALIDATION_FAILED', 'Webhook payload must be a JSON object.', 422);
         }
