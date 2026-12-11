@@ -28,6 +28,7 @@ Never invent a code at the call site. Add it here first (I-14), then use it.
 | `ROLLBACK_TARGET_INVALID` | 422 | Release not restorable (wrong env, inactive for too long, digest missing) | Pick another release |
 | `APPLICATION_ARCHIVED` | 409 | Application is archived | Unarchive first |
 | `REPOSITORY_UNAVAILABLE` | 422 | Installation revoked, repo archived/deleted | Reconnect GitHub |
+| `INTEGRATION_NOT_CONFIGURED` | 422 | GitHub App credentials absent or invalid | Configure `GITHUB_APP_*` and mount the private key |
 | `BUILD_CONFIGURATION_INVALID` | 422 | Missing/invalid Dockerfile path, context, port | Fix build config |
 | `REGISTRY_NOT_ALLOWED` | 422 | Image registry not in allowlist | Use the configured registry |
 | `IMAGE_REFERENCE_INVALID` | 422 | Malformed tag/digest | Fix reference |
