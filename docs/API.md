@@ -85,8 +85,42 @@ organization is selected by the session-bound `state`. The controller starts `Te
 the caller's current membership and `update_organization` permission before writing `github_installations` /
 `repositories` (I-2, I-3).
 
-Not yet implemented (later M2 tasks): `repositories.index` and `repositories.sync` (DF-011), and
-`integrations.github.destroy` / `webhooks.github` (DF-010). See `TASKS.md`.
+`integrations.github.destroy` is not implemented. GitHub webhooks are implemented at `webhooks.github`.
+Repository management is implemented in DF-011; see **Repositories**.
+
+### Repositories (DF-011)
+
+| Method | Path | Name | Permission |
+|---|---|---|---|
+| GET | `/organizations/{organization:slug}/repositories` | `repositories.index` | viewer+ (`view_organization`) |
+| POST | `/organizations/{organization:slug}/repositories/sync` | `repositories.sync` | owner/admin (`update_organization`) |
+
+Rules:
+- Organization-scoped; caller membership + `RepositoryPolicy` are re-checked; wrong role → `403`; other tenant /
+  unknown organization → `404`; invalid optional `github_installation_id` UUID → `422`.
+- `repositories.sync` accepts optional `github_installation_id`; without it, every active installation for the
+  organization is synced. Revoked, suspended, and unselected installations are not called; their cached token +
+  repository list entries are invalidated. `github_installation_id` is scoped to the current organization; no name
+  matching.
+- Sync refreshes `full_name`, `default_branch`, `is_private`, `is_archived`, and repo metadata for existing + newly
+  accessible repositories. Existing repositories match by `(github_installation_id, external_id)` numeric GitHub repo
+  id; renames are safe; `full_name` is never identity. Cached `github_installation_token_*` +
+  `github_installation_*_repositories` entries are forgotten.
+- `repositories.index` returns known repositories, including unavailable ones. `RepositorySummary` safe fields:
+  `id`, `external_id`, `full_name`, `default_branch`, `is_private`, `is_archived`, `github_installation_id`,
+  `installation_account_login`, `installation_status`, `available`, `failure_code`, `unavailable_reason`.
+  `failure_code=REPOSITORY_UNAVAILABLE` + `unavailable_reason` is set when installation is revoked / suspended /
+  inactive / missing or repository `is_archived=true`. No installation token, private key, webhook secret, raw GitHub
+  payload, or secret value is returned.
+- Repository registration is created by GitHub installation sync; repository records are not created from untrusted
+  names. Archived repositories remain listed + unavailable; no separate local archive endpoint. Archived or revoked
+  repositories cannot create new work; revoked / suspended installations cannot create new work.
+- `REPOSITORY_UNAVAILABLE` (422 per `docs/ERROR-CODES.md`): `RepositoryAvailability::assertAvailable()` throws
+  `RepositoryUnavailable`; `RepositoryUnavailable` renders `error.code=REPOSITORY_UNAVAILABLE` +
+  `error.message` + `error.details.reason` + `meta.request_id` for JSON; `failure_code` is exposed for repository
+  selection. Actual emission on deployment creation requires the DF-012 caller; no deployment endpoint exists in
+  DF-011. `GitHubAppClient::isRepositoryInstalled()` also returns `false` for revoked / suspended / archived / missing
+  repositories, scoped to current organization.
 
 ### Callback state
 

@@ -6,6 +6,8 @@ namespace App\Providers;
 
 use App\Domain\Audit\Models\AuditLog;
 use App\Domain\Audit\Policies\AuditLogPolicy;
+use App\Domain\GitHub\Models\Repository;
+use App\Domain\GitHub\Policies\RepositoryPolicy;
 use App\Domain\Identity\Models\User;
 use App\Domain\Identity\Policies\UserPolicy;
 use App\Domain\Organizations\Models\Organization;
@@ -80,6 +82,7 @@ class AppServiceProvider extends ServiceProvider
         $gate->policy(Organization::class, OrganizationPolicy::class);
         $gate->policy(OrganizationInvitation::class, OrganizationInvitationPolicy::class);
         $gate->policy(OrganizationMember::class, OrganizationMemberPolicy::class);
+        $gate->policy(Repository::class, RepositoryPolicy::class);
         $gate->policy(User::class, UserPolicy::class);
         $gate->policy(AuditLog::class, AuditLogPolicy::class);
     }

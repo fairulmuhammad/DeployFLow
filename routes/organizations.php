@@ -7,6 +7,7 @@ use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\MemberController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\OrganizationTransferController;
+use App\Http\Controllers\RepositoryController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth'])->group(function (): void {
@@ -52,8 +53,14 @@ Route::middleware(['auth'])->group(function (): void {
         ->middleware('ensure.role:revoke_invitation')
         ->name('invitations.destroy');
 
-    // GitHub App install (DF-009). Repository listing/sync routes land with
-    // DF-011 once webhook-driven repository state exists (DF-010).
+    // Repository management (DF-011). Policies are re-checked in the controller.
+    Route::get('/organizations/{organization:slug}/repositories', [RepositoryController::class, 'index'])
+        ->name('repositories.index');
+
+    Route::post('/organizations/{organization:slug}/repositories/sync', [RepositoryController::class, 'sync'])
+        ->name('repositories.sync');
+
+    // GitHub App install (DF-009).
     Route::get('/organizations/{organization:slug}/integrations/github/install', [GitHubIntegrationController::class, 'install'])
         ->middleware('ensure.role:update_organization')
         ->name('integrations.github.install');

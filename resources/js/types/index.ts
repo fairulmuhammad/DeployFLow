@@ -42,6 +42,21 @@ export interface Invitation {
     created_at: string | null;
 }
 
+export interface RepositorySummary {
+    id: string;
+    external_id: number;
+    full_name: string;
+    default_branch: string;
+    is_private: boolean;
+    is_archived: boolean;
+    github_installation_id: string;
+    installation_account_login: string;
+    installation_status: string;
+    available: boolean;
+    failure_code: 'REPOSITORY_UNAVAILABLE' | null;
+    unavailable_reason: string | null;
+}
+
 export interface SharedProps {
     auth: {
         user: User | null;
