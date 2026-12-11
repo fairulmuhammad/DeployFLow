@@ -83,7 +83,9 @@ Text always accompanies color (WCAG AA).
 ### 5.2 Applications list
 
 Columns: name, repository, environments, last deployment, status. Primary action: **New application**.
-Empty state explains the GitHub prerequisite and links to integrations.
+Empty state explains the GitHub prerequisite and links to integrations. Active + archived applications; slug + name
+shown; no secrets. **Archive** requires confirmation; **Restore** shown for archived + available repository.
+DF-012 currently implements name, repository, status, list/create/update/archive/restore, not environments/last deployment.
 
 ### 5.3 Application detail
 
@@ -91,16 +93,21 @@ Tabs: Overview, Environments, Deployments, Settings.
 - Overview: repo, default branch, health path, last release per environment.
 - Environments: cards with active release, digest (short), public host, **Deploy** action, auto-deploy toggle.
 - Settings: name, description, build configuration (Dockerfile path, context, port), archive.
+- DF-012 implements Settings subset: name, slug, description, framework, repository-relative Dockerfile path, context,
+  container port, health check path + port, archive/restore; editing disabled when archived; no secret fields.
+- `REPOSITORY_UNAVAILABLE` + `APPLICATION_ARCHIVED` shown as actionable errors; revoked / archived repositories cannot
+  create new work.
 
 ### 5.4 New application wizard
 
-1. Select repository (installation-scoped, searchable).
+1. Select repository (installation-scoped, searchable; only `available` + unarchived; `REPOSITORY_UNAVAILABLE` shown).
 2. Name + slug (auto-suggested, collision-checked).
 3. Build config (Dockerfile path, context, container port, health path).
-4. Create staging environment (branch defaults to repo default, public host preview).
+4. Create staging environment (branch defaults to repo default, public host preview). **DF-013+; not in DF-012.**
 5. Review → Create.
 
-Validation is server-side; the wizard shows field errors inline.
+Validation is server-side; the wizard shows field errors inline. DF-012 implements an application creation form, not the
+full multi-step wizard or environment creation.
 
 ### 5.5 Environment / deploy dialog
 

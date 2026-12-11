@@ -51,6 +51,7 @@ class HandleInertiaRequests extends Middleware
                 ]),
             ],
             'status' => fn (): ?string => $request->session()->get('status'),
+            'error' => fn (): ?string => $request->session()->get('error'),
             'organizations' => fn (): array => $request->user() === null
                 ? []
                 : $this->organizationList($request->user()),

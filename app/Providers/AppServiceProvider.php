@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Domain\Applications\Models\Application as ApplicationModel;
+use App\Domain\Applications\Policies\ApplicationPolicy;
 use App\Domain\Audit\Models\AuditLog;
 use App\Domain\Audit\Policies\AuditLogPolicy;
 use App\Domain\GitHub\Models\Repository;
@@ -17,6 +19,7 @@ use App\Domain\Organizations\Policies\OrganizationInvitationPolicy;
 use App\Domain\Organizations\Policies\OrganizationMemberPolicy;
 use App\Domain\Organizations\Policies\OrganizationPolicy;
 use App\Domain\Tenancy\TenantContext;
+use App\Http\RouteBinding\ApplicationRouteBinding;
 use App\Http\RouteBinding\OrganizationRouteBinding;
 use App\Http\RouteBinding\TenantRouteBinding;
 use App\Infrastructure\Audit\AuditRecorder;
@@ -79,6 +82,7 @@ class AppServiceProvider extends ServiceProvider
         /** @var GateContract $gate */
         $gate = $this->app->make(GateContract::class);
 
+        $gate->policy(ApplicationModel::class, ApplicationPolicy::class);
         $gate->policy(Organization::class, OrganizationPolicy::class);
         $gate->policy(OrganizationInvitation::class, OrganizationInvitationPolicy::class);
         $gate->policy(OrganizationMember::class, OrganizationMemberPolicy::class);
@@ -89,6 +93,7 @@ class AppServiceProvider extends ServiceProvider
 
     private function bindRouteParameters(): void
     {
+        (new ApplicationRouteBinding)->register();
         (new OrganizationRouteBinding)->register();
         (new TenantRouteBinding)->register();
     }

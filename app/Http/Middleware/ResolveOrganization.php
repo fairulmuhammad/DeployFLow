@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
+use App\Domain\Applications\Models\Application;
 use App\Domain\Organizations\Models\Organization;
 use App\Domain\Tenancy\TenantContext;
 use Closure;
@@ -20,7 +21,8 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * Requests without an organization (the organization list, invitation
  * acceptance) clear the context first, so a previous request in the same
- * process cannot leak its tenant. Those paths either use the unscoped
+ * process cannot leak its tenant. Application routes retain the tenant selected
+ * by `ApplicationRouteBinding`. Those paths either use the unscoped
  * `organizations` aggregate or establish the tenant explicitly once it is known.
  *
  * Downstream code (e.g., `EnsureRole`) still denies when the organization is
@@ -36,9 +38,13 @@ final class ResolveOrganization
     {
         $organization = $request->route('organization');
 
+        $application = $request->route('application');
+
         if ($organization instanceof Organization) {
             $request->attributes->set('organization', $organization);
             $this->tenant->for($organization->getKey());
+        } elseif ($application instanceof Application) {
+            $this->tenant->for((string) $application->organization_id);
         } else {
             $this->tenant->clear();
         }
