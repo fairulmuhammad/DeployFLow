@@ -29,7 +29,10 @@
         <env name="DB_CONNECTION" value="pgsql"/>
         <env name="DB_HOST" value="127.0.0.1"/>
         <env name="DB_PORT" value="5432"/>
-        <env name="DB_DATABASE" value="deployflow"/>
+        <env name="DB_DATABASE" value="deployflow_test" force="true"/>
+        <!-- Laravel's Env repository reads $_SERVER before putenv, so the test
+             database must also be forced there to win over .env/compose. -->
+        <server name="DB_DATABASE" value="deployflow_test"/>
         <env name="DB_USERNAME" value="deployflow_app"/>
         <env name="DB_PASSWORD" value="deployflow"/>
         <env name="MAIL_MAILER" value="array"/>

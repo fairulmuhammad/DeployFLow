@@ -1,4 +1,4 @@
-.PHONY: help env setup up infra down logs compose-config dev dev-host migrate test lint analyse typecheck check fresh
+.PHONY: help env setup up infra down logs compose-config dev dev-host migrate test lint analyse typecheck check fresh demo
 
 help:
 	@printf "%s\n" \
@@ -15,7 +15,8 @@ help:
 		"analyse        PHPStan (level 8)" \
 		"typecheck      TypeScript noEmit" \
 		"check          lint + analyse + test (the CI gate)" \
-		"fresh          migrate:fresh --seed (local only)"
+		"fresh          migrate:fresh --seed (local only)" \
+		"demo           seed the local demo org, application, and environments (stack must be up)"
 
 env:
 	@test -f .env || (cp .env.example .env && php artisan key:generate --ansi)
@@ -69,3 +70,6 @@ check: lint analyse test
 
 fresh:
 	php artisan migrate:fresh --seed
+
+demo:
+	docker compose exec -T app php artisan db:seed --class=DemoSeeder

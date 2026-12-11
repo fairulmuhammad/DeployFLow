@@ -126,11 +126,16 @@ make analyse        # phpstan (level 8)
 make typecheck      # tsc --noEmit
 make check          # lint + analyse + test  (the gate CI runs)
 make fresh          # migrate:fresh --seed (local only)
+make demo           # seed the local demo org/user/application (stack must be running)
 make worker-build   # run build worker against local control plane (M4)
 make deploy-agent   # run deployment agent against local docker (M5)
 ```
 
 `make worker-build` and `make deploy-agent` arrive with the workers (M4/M5).
+
+`make demo` runs `DemoSeeder`, which is idempotent and local-only: one owner (`demo@deployflow.test`), one organization,
+one fake installation/repository, one application, and three environments. Pest runs against a separate
+`deployflow_test` database forced by `phpunit.xml`, so tests never truncate the local stack's data.
 
 Never commit `.env`, credentials, dumps, or generated build output.
 
@@ -263,8 +268,15 @@ From blueprint §14, plus local additions:
   `GitHubIntegrationController@install` (empty App slug). Installation token request failures now map to
   `REPOSITORY_UNAVAILABLE` with reason `installation_token_failed` instead of a bare 500. `bootstrap/app.php` renders the
   new exception centrally, so `repositories.sync` needs no `try/catch`. Tests: `tests/Feature/GitHub/GitHubSyncGuardTest`.
-- Verification: `pint --test`, `phpstan` level 8, `tsc --noEmit`, `npm run build`, and Pest (243 passed, 1110
-  assertions) are green; the new migrations pass `migrate:fresh` + `migrate:rollback --step=2` + `migrate`;
+  **PR #10 merged** (`8f87f5b`).
+- Local tooling. `DemoSeeder` + `make demo` seed a local-only owner (`demo@deployflow.test`), organization,
+  fake installation/repository, application, and three environments; idempotent, covered by
+  `tests/Feature/DemoSeederTest`. Pest now runs against `deployflow_test`: `phpunit.xml` forces both the `<env>` and
+  `<server>` value (Laravel reads `$_SERVER` first), the local stack creates the database in
+  `infrastructure/compose/postgres/init/02-testing-database.sh`, and the CI PHP job creates it before the test step, so
+  `RefreshDatabase` no longer truncates the development database. Documented in `docs/TESTING.md` §1.
+- Verification: `pint --test` **188 files**, `phpstan` level 8, `tsc --noEmit`, `npm run build`, and Pest (244 passed,
+  1121 assertions) are green; the new migrations pass `migrate:fresh` + `migrate:rollback --step=2` + `migrate`;
   `docker compose config` is valid. `/healthz` returns 503 with `{"status":"degraded","checks":{"database":false,"redis":false}}` on this WSL
   host because `pdo_pgsql`/`redis` are absent, and 200 inside the compose stack.
 - Local toolchain caveat: this WSL install is PHP 8.3.6 without `pdo_pgsql`, `pdo_sqlite`, or `redis`, and Docker WSL

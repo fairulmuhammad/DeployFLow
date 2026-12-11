@@ -79,6 +79,17 @@ jobs:
       - name: Verify migrations
         run: php artisan migrate --force
 
+      - name: Create test database
+        run: |
+          php -r '
+          $pdo = new PDO("pgsql:host=127.0.0.1;port=5432;dbname=deployflow", "deployflow_app", "deployflow");
+          $statement = $pdo->prepare("SELECT 1 FROM pg_database WHERE datname = ?");
+          $statement->execute(["deployflow_test"]);
+          if ($statement->fetchColumn() === false) {
+              $pdo->exec("CREATE DATABASE deployflow_test");
+          }
+          '
+
       - name: Lint (Pint)
         run: vendor/bin/pint --test
 

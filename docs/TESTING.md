@@ -20,6 +20,11 @@ tests/
 Test naming: `it('rejects a health-check failure before activating the release')`. Every test name states the expected
 behavior, not the method name.
 
+Tests run against a dedicated `deployflow_test` database (`phpunit.xml` forces `DB_DATABASE`, so it wins over `.env`
+and compose). `RefreshDatabase` truncates it, so Pest never touches the development database seeded by `make up`/`make
+demo`. The local stack creates the database on first start
+(`infrastructure/compose/postgres/init/02-testing-database.sh`); CI creates it in the PHP job.
+
 ---
 
 ## 2. Test pyramid
