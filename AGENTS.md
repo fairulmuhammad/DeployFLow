@@ -234,7 +234,7 @@ From blueprint §14, plus local additions:
   `git diff --check`. No deployment caller yet; repository registration / local archive actions are not separate
   endpoints; actual `REPOSITORY_UNAVAILABLE` emission on deployment creation lands with DF-012 caller. Separate
   register/archive + complete acceptance pending.
-- M3 in progress. DF-012 application management on `feat/DF-012-application-management`. Additive `applications`
+- M3 in progress. DF-012 application management. **PR #8 merged** (`7d51162`). Additive `applications`
   migration + `repositories(organization_id,id)` unique; `Application`, `ApplicationPolicy`, `ListApplications`,
   `CreateApplication`, `UpdateApplication`, `ArchiveApplication`, `RestoreApplication`, `ApplicationDeploymentGate`,
   `ApplicationBuildConfiguration`, `HealthCheckPath`; `ApplicationArchived` `APPLICATION_ARCHIVED`, repository
@@ -245,7 +245,7 @@ From blueprint §14, plus local additions:
   Targeted `ApplicationManagementTest` **52 / 219**; full Pest **203 / 974**; Pint **164**; PHPStan; typecheck; build;
   migration `migrate:fresh` → rollback → migrate; `git diff --check`. No environments / variables / worker dispatch /
   actual deployment caller. Handoff `docs/agents/DF-012-step-by-step.md`.
-- M3 in progress. DF-013 environment management on `feat/DF-013-environments` (stacked on DF-012). Additive
+- M3 in progress. DF-013 environment management. **PR #9 merged** (`83d0fd4`). Additive
   `environments` migration + composite tenant FK `(organization_id, application_id)`; `Environment`,
   `EnvironmentStatus`, `DeploymentStrategy` (fixed `blue_green`), `EnvironmentPolicy`, `ListEnvironments`,
   `CreateEnvironment`, `UpdateEnvironment`, `EnvironmentDeploymentGate`, `EnvironmentName` / `EnvironmentBranch` /
@@ -257,7 +257,13 @@ From blueprint §14, plus local additions:
   Targeted `EnvironmentManagementTest` **34 / 115**; full Pest **237 / 1089**; Pint **184**; PHPStan; typecheck; build;
   migration `migrate:fresh` → `migrate:rollback --step=2` → `migrate`; `git diff --check`. No variables / deployment
   execution / worker dispatch / release display. Handoff `docs/agents/DF-013-step-by-step.md`.
-- Verification: `pint --test`, `phpstan` level 8, `tsc --noEmit`, `npm run build`, and Pest (90 passed, 392
+- M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
+  `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
+  `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by
+  `GitHubIntegrationController@install` (empty App slug). Installation token request failures now map to
+  `REPOSITORY_UNAVAILABLE` with reason `installation_token_failed` instead of a bare 500. `bootstrap/app.php` renders the
+  new exception centrally, so `repositories.sync` needs no `try/catch`. Tests: `tests/Feature/GitHub/GitHubSyncGuardTest`.
+- Verification: `pint --test`, `phpstan` level 8, `tsc --noEmit`, `npm run build`, and Pest (243 passed, 1110
   assertions) are green; the new migrations pass `migrate:fresh` + `migrate:rollback --step=2` + `migrate`;
   `docker compose config` is valid. `/healthz` returns 503 with `{"status":"degraded","checks":{"database":false,"redis":false}}` on this WSL
   host because `pdo_pgsql`/`redis` are absent, and 200 inside the compose stack.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Domain\GitHub\Actions\InstallationActions;
+use App\Domain\GitHub\Exceptions\IntegrationNotConfigured;
 use App\Domain\Organizations\Models\Organization;
 use App\Domain\Tenancy\TenantContext;
 use App\Infrastructure\GitHub\GitHubAppClient;
@@ -25,12 +26,16 @@ final class GitHubIntegrationController extends Controller
      */
     public function install(Request $request, Organization $organization): RedirectResponse
     {
+        $slug = trim((string) config('deployflow.github.slug', ''));
+
+        if ($slug === '') {
+            throw new IntegrationNotConfigured;
+        }
+
         $state = $this->github->generateState();
 
         $request->session()->put('github_installation_state', $state);
         $request->session()->put('github_installation_organization', $organization->slug);
-
-        $slug = (string) config('deployflow.github.slug', '');
 
         $url = "https://github.com/apps/{$slug}/installations/new?".http_build_query([
             'state' => $state,

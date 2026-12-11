@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace App\Infrastructure\GitHub;
 
+use App\Domain\GitHub\Exceptions\IntegrationNotConfigured;
+use App\Domain\GitHub\Exceptions\RepositoryUnavailable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
-use RuntimeException;
 
 /**
  * Produces short-lived GitHub App installation tokens (ADR-005).
@@ -32,6 +33,18 @@ final class InstallationTokenProvider
         $this->privateKeyPath = (string) config('deployflow.github.private_key_path', '/run/secrets/github_app.pem');
         $this->apiUrl = (string) config('deployflow.github.api_url', 'https://api.github.com');
         $this->tokenTtl = (int) config('deployflow.github.token_cache_ttl', 3000);
+    }
+
+    /**
+     * Fail fast when the App id or the mounted private key is missing.
+     *
+     * @throws IntegrationNotConfigured
+     */
+    public function assertConfigured(): void
+    {
+        if ($this->appId === '' || ! is_readable($this->privateKeyPath)) {
+            throw new IntegrationNotConfigured;
+        }
     }
 
     public function tokenFor(int $installationId): string
@@ -61,9 +74,7 @@ final class InstallationTokenProvider
         ])->post("{$this->apiUrl}/app/installations/{$installationId}/access_tokens");
 
         if ($response->failed()) {
-            throw new RuntimeException(
-                "GitHub installation token request failed: {$response->status()}",
-            );
+            throw new RepositoryUnavailable('installation_token_failed');
         }
 
         return (string) $response->json('token');
@@ -76,10 +87,12 @@ final class InstallationTokenProvider
      */
     public function appJwt(): string
     {
+        $this->assertConfigured();
+
         $privateKey = @file_get_contents($this->privateKeyPath);
 
         if ($privateKey === false) {
-            throw new RuntimeException('GitHub App private key not found.');
+            throw new IntegrationNotConfigured;
         }
 
         $now = time();
@@ -92,7 +105,10 @@ final class InstallationTokenProvider
 
         $signingInput = $header.'.'.$payload;
         $signature = '';
-        openssl_sign($signingInput, $signature, $privateKey, OPENSSL_ALGO_SHA256);
+
+        if (openssl_sign($signingInput, $signature, $privateKey, OPENSSL_ALGO_SHA256) !== true) {
+            throw new IntegrationNotConfigured;
+        }
 
         return $signingInput.'.'.$this->base64Url($signature);
     }
