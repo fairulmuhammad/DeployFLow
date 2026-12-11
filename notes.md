@@ -1,13 +1,11 @@
 # DeployFlow working notes / handoff
 
-**Updated:** Thu Dec 10 2026
-**Branch:** `feat/DF-010-github-webhooks`
-**PR:** [#6](https://github.com/fairulmuhammad/DeployFLow/pull/6) — `feat(github): verified webhook intake, dedupe, outbox dispatch (DF-010)`
-**Base:** `main`
-**Last pushed app/security commit:** `0596679`
-**Docs handoff commit:** `27064bc`
-**Prior merged PRs:** DF-008 PR #4; DF-009 PR #5
-**Scope:** DF-010; **DF-011 deferred**; no deployment triggering in DF-010
+**Updated:** Fri Dec 11 2026
+**Branch:** `feat/DF-011-repository-management`
+**DF-010 PR:** [#6](https://github.com/fairulmuhammad/DeployFLow/pull/6) — merged
+**Base:** `main`, refreshed `origin/main` at `b27eb9a`
+**Scope:** **DF-011 in progress**; DF-010 complete; no deployment triggering yet
+**DF-011 handoff:** `docs/agents/DF-011-step-by-step.md`
 **Skill:** `@breaking-down-tasks` (`.opencode/skills/breaking-down-tasks/SKILL.md`)
 
 ---
@@ -15,27 +13,18 @@
 ## 1. Current condition
 
 ### Git
-- Working tree was clean before creating `notes.md`.
-- Branch tracks `origin/feat/DF-010-github-webhooks`.
-- **PR #6 OPEN**, not merged.
-- PR `mergeable=MERGEABLE`.
-- PR `mergeStateStatus=BLOCKED`.
-- No review recorded.
-- Current PR blocker: **Dependency audit**; all other checks listed below currently pass.
+- DF-010 PR #6 is **MERGED**; no open DF-010 PR remained. DF-010 remote checks, including Dependency audit, passed.
+- DF-011 branch created from refreshed `origin/main`.
+- DF-011 changes are committed on this branch; working tree is clean before push.
+- A pre-checkout stash `DF-010 local doc reconciliation before DF-011` exists; relevant stale DF-010 references are corrected on this branch; stash was not popped or dropped.
 - No secrets in notes. No raw webhook bodies / signatures / private keys / installation tokens.
 
-### PR checks
-Latest verified PR check output:
-
-| Check | Status |
-|---|---|
-| Dependency audit | **FAIL** — only remaining blocker; two Laravel advisories |
-| Compose configuration | PASS |
-| Frontend (types, build) | PASS |
-| PHP (lint, analyse, test) | PASS |
-| Trivy filesystem scan | PASS |
-
-**Dependency audit progression:** originally **7 advisories / 2 packages** → **2 advisories / 1 package** after Guzzle + HTTP dependency update. **No checks disabled; no security ignore added.**
+### PR checks / current verification
+- DF-010 PR #6 remote checks all passed: Dependency audit, PHP, Frontend, Compose, Trivy. Dependency audit progression **7 → 2 → currently clean**; no checks disabled; no audit ignore.
+- DF-011 targeted `RepositoryManagementTest`: **21 passed / 164 assertions**.
+- DF-011 full Pest: **151 passed / 755 assertions**.
+- Pint **145 files**; PHPStan level 8; `npx tsc --noEmit`; `npm run build`; `git diff --check`. Vite optional `fontaine`; known non-fatal Windows Blade `touch()` logs.
+- Full repository checks are green; DF-011 acceptance is **not complete**: separate register/archive and actual deployment `REPOSITORY_UNAVAILABLE` trigger are not implemented; DF-012 caller + owner scope pending. No migration added.
 
 ### Full local verification
 Last full local app verification before latest docs-only note:
@@ -205,41 +194,17 @@ Last full local app verification before latest docs-only note:
 
 ## 3. Remaining problems
 
-### A. Dependency audit blocker (must resolve before merge)
-
-**Laravel `v13.46.0`.** Two advisories still reported by `composer audit --locked` + CI.
-
-#### 1. `PKSA-4hy6-m98j-dz9f`
-- **CVE:** `CVE-2026-114508`
-- **Title:** Unauthorized Data Destruction
-- **Severity:** medium
-- **GitHub:** `GHSA-5wcm-3v2w-8362`
-- **URL:** https://github.com/laravel/framework/security/advisories/GHSA-5wcm-3v2w-8362
-- **Composer `affectedVersions`:** `>=12.45.0|<13.27.0`
-- **GitHub affected:** `>=12.45.0 <13.27.0`
-- **Patched versions per GitHub:** `>=12.68.0`, `>=13.27.0`
-- **Installed:** `laravel/framework v13.46.0`, which appears already patched.
-- **No higher `laravel/framework` version shown by `composer show -a`.**
-- Needs owner/upstream reconciliation of Packagist `affectedVersions` metadata, or explicitly documented `composer audit` ignore. **Do not silently disable CI.**
-
-#### 2. `PKSA-8qx3-n5y5-vvnd`
-- **CVE:** `CVE-2025-27515`
-- **Title:** File Validation Bypass
-- **Severity:** medium
-- **GitHub:** `GHSA-78fx-h6xr-vch4`
-- **URL:** https://github.com/laravel/framework/security/advisories/GHSA-78fx-h6xr-vch4
-- **Composer `affectedVersions`:** `<11.44.1|>=12|<12.1.1`
-- **GitHub affected:** `<11.44.1`, `>=12 <12.1.1`
-- **Patched per GitHub:** `12.1.1`, `11.44.1`
-- **Installed:** `v13.46.0`, which appears already patched.
-- No safe in-repo version bump known.
-- Needs owner/upstream reconciliation; can’t invent ignore.
+### A. Dependency audit — resolved on merged DF-010 head
+- `composer audit --locked --no-interaction` + npm audit pass; no security vulnerability advisories; no checks disabled; no audit ignore.
+- Previously reported `PKSA-4hy6-m98j-dz9f` / `CVE-2026-114508`, `PKSA-8qx3-n5y5-vvnd` / `CVE-2025-27515`, and five Guzzle advisories no longer reported.
+- Guzzle + HTTP dependency update patched; no new dependency added for DF-011.
 
 ### B. Other known issues
-- **PR checks:** only Dependency audit failing; others pass; merge requires checks + review.
-- **DF-011 deferred:** repository list/sync UI/actions; repo register/archive; repo selection; revoked handling at app level; no `repositories.index`; no `repositories.sync`; no `Repositories/Index`.
-- **DF-012+ deferred:** no applications/deployments; `REPOSITORY_UNAVAILABLE` response at actual deployment creation not wired because no deployment caller in DF-010.
-- **Push deployment triggering not in DF-010.**
+- **PR checks:** DF-010 merged; all remote checks passed. DF-011 full repository checks passed locally; uncommitted; not PR-merged.
+- **DF-011 in progress:** `repositories.index`, `repositories.sync`, `Repositories/Index`, repository selection, sync, availability, revoked/suspended/archived handling, `REPOSITORY_UNAVAILABLE`, tests + docs.
+- **DF-011 not implemented:** separate local register/archive endpoint; no schema/contract approval; archived repositories are synced + shown unavailable; registration comes from GitHub installation sync; removals come from webhook.
+- **DF-012+ deferred:** no applications/deployments; actual `REPOSITORY_UNAVAILABLE` emission on deployment creation needs DF-012 caller; `RepositoryAvailability::assertAvailable`, `RepositoryUnavailable`, `GitHubAppClient::isRepositoryInstalled` ready.
+- **Push deployment triggering not in DF-010 / DF-011.**
 - No live GitHub E2E; tests use `FakeGitHubAppClient`, `Bus::fake`, fake verifier inputs; real webhook test recommended in staging.
 - No actual `processing` for DF-010 other than event status + lifecycle; no builds/deployments.
 - No `docs/SECURITY` changes per `AGENTS`; no ADR changes.
@@ -253,20 +218,16 @@ Last full local app verification before latest docs-only note:
 
 ## 4. What comes next
 
-### Immediate
-1. **Resolve Dependency audit** external issue for two Laravel advisories; re-run CI. Do not add `composer audit` ignore / disable checks unless explicitly owner-approved.
-2. Get required review; ensure `mergeStateStatus=CLEAN`.
-3. **Merge DF-010 PR #6.**
-4. Pull/refresh `main`.
-
-### Then DF-011 `feat/DF-011-repository-management`
-1. `repositories.index` list accessible repos, tenant + installation active + revoked handling.
-2. `repositories.sync` refresh metadata; match numeric ids; safe repo rename; invalidate cache; policy `update_organization` or correct repo permission per `RolePermission`.
-3. `Repositories/Index` page + shared components per `docs/UI-SPEC`; no ad-hoc buttons/tables.
-4. Repository selection; register/archive; repo archived / revoked `REPOSITORY_UNAVAILABLE`.
-5. Policy tests per role + cross-tenant; endpoint `200` / `403` / `404` / `422`; other-tenant `404`; sync metadata; `REPOSITORY_UNAVAILABLE`.
-6. Docs `docs/API`, `docs/UI-SPEC`, `docs/agents/M2`, `AGENTS`, roadmap; no invariants without owner.
-7. Full `make check`; migration checks if schema; `git diff --check`; PR scoped `feat(repositories): repository list sync + selection (DF-011)`; invariants I-2 / I-3 / I-4 / I-14.
+### Current DF-011
+1. [x] `repositories.index` list known repos, tenant + active / revoked / suspended / archived / missing availability.
+2. [x] `repositories.sync` refresh metadata; match numeric ids; safe repo rename; invalidate cache; `update_organization`.
+3. [x] `Repositories/Index` + shared `DataTable` + `PrimaryButton`; repository selection; no ad-hoc new button/table components.
+4. [x] `REPOSITORY_UNAVAILABLE` output + `RepositoryUnavailable`; `RepositoryAvailability::assertAvailable`; actual deploy trigger DF-012.
+5. [x] Policy tests per role + cross-tenant; `200` / `403` / `404` / `422`; sync metadata; `REPOSITORY_UNAVAILABLE`.
+6. [x] Docs `docs/API`, `docs/UI-SPEC`, `docs/agents/M2`, `docs/agents/DF-011-step-by-step`, `AGENTS`, roadmap; no invariants.
+7. [x] Full Pest + Pint + PHPStan + typecheck + build + `git diff --check`; no migration.
+8. [ ] Separate register/archive; actual deployment `REPOSITORY_UNAVAILABLE`; owner approval + DF-012 caller.
+9. [ ] Commit + push + PR scoped `feat(repositories): repository list sync + selection (DF-011)`; invariants I-2 / I-3 / I-4 / I-14.
 
 ### Handoff commands
 ```powershell

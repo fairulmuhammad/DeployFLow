@@ -140,6 +140,17 @@ Lease table shows deployment, age, expiry.
 
 List with unread state; failure notifications link to the deployment.
 
+### 5.12 Repositories `/organizations/{organization:slug}/repositories`
+
+Page component `Repositories/Index`. Server-driven `repositories`, `organization`, `can_sync`.
+- Searchable repository selection; only `available` repositories are selectable; `REPOSITORY_UNAVAILABLE` + reason shown
+  for revoked / suspended / archived / missing / inactive repositories.
+- Table columns: repository, branch, installation, status, failure. Empty / filtered-empty / forbidden states; no secrets.
+- `Sync repositories` action shown only when `can_sync`; calls `repositories.sync`; preserve scroll; server-side policy.
+- Repository name, branch, numeric id, installation id are safe display data. Never render tokens / keys / raw payloads.
+- No local register/archive controls in DF-011; repository registration comes from GitHub installation sync; archived
+  repositories remain visible + unavailable.
+
 ---
 
 ## 6. States

@@ -20,6 +20,9 @@ final class FakeGitHubAppClient implements GitHubAppClient
     /** @var array<int, array<int, array{external_id: int, full_name: string, default_branch: string, is_private: bool, is_archived: bool}>> */
     public array $repositories = [];
 
+    /** @var array<int, int> */
+    public array $listRepositoriesCalls = [];
+
     public string $state = 'test-state';
 
     /**
@@ -55,6 +58,8 @@ final class FakeGitHubAppClient implements GitHubAppClient
      */
     public function listRepositories(int $installationId): array
     {
+        $this->listRepositoriesCalls[] = $installationId;
+
         return $this->repositories[$installationId] ?? [];
     }
 

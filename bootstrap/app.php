@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Domain\GitHub\Exceptions\RepositoryUnavailable;
 use App\Http\Middleware\AssignRequestId;
 use App\Http\Middleware\EnsureRole;
 use App\Http\Middleware\HandleInertiaRequests;
@@ -43,6 +44,21 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        $exceptions->render(function (RepositoryUnavailable $exception, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'error' => [
+                        'code' => $exception->failureCode(),
+                        'message' => $exception->getMessage(),
+                        'details' => ['reason' => $exception->reason],
+                    ],
+                    'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+                ], 422);
+            }
+
+            return back()->with('error', $exception->getMessage());
+        });
 
         // JSON error envelope from docs/API.md §1 and docs/ERROR-CODES.md.
         $exceptions->render(function (ValidationException $exception, Request $request) {

@@ -1,5 +1,5 @@
 import type { FormEvent } from 'react';
-import { Head, useForm } from '@inertiajs/react';
+import { Head, Link, useForm } from '@inertiajs/react';
 import FormField from '../../Components/FormField';
 import PrimaryButton from '../../Components/PrimaryButton';
 import TextInput from '../../Components/TextInput';
@@ -133,6 +133,15 @@ export default function OrganizationShow({
                                 : 'unknown'}
                         </time>
                     </p>
+
+                    <div className="mt-4 border-t border-slate-100 pt-4">
+                        <Link
+                            href={`/organizations/${organization.slug}/repositories`}
+                            className="text-sm font-medium text-slate-700 underline-offset-4 hover:underline"
+                        >
+                            View repositories
+                        </Link>
+                    </div>
 
                     {isOwner && (
                         <div className="mt-6 border-t border-slate-100 pt-4">
