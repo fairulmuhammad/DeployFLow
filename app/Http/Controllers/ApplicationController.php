@@ -12,6 +12,8 @@ use App\Domain\Applications\Actions\ListApplications;
 use App\Domain\Applications\Actions\RestoreApplication;
 use App\Domain\Applications\Actions\UpdateApplication;
 use App\Domain\Applications\Models\Application;
+use App\Domain\Environments\Actions\ListEnvironments;
+use App\Domain\Environments\Models\Environment;
 use App\Domain\GitHub\Actions\ListRepositories;
 use App\Domain\Identity\Models\User;
 use App\Domain\Organizations\Models\Organization;
@@ -27,6 +29,7 @@ final class ApplicationController extends Controller
 {
     public function __construct(
         private readonly ListApplications $listApplications,
+        private readonly ListEnvironments $listEnvironments,
         private readonly ListRepositories $listRepositories,
         private readonly CreateApplication $createApplication,
         private readonly UpdateApplication $updateApplication,
@@ -51,16 +54,19 @@ final class ApplicationController extends Controller
     {
         $this->authorize('view', $application);
 
-        $application->load('repository');
+        $application->load('repository')->loadCount('environments');
         $organization = $this->organizationFor($application);
         $summary = $this->listApplications->summary($application);
 
         return Inertia::render('Applications/Show', [
             'organization' => $this->organizationSummary($organization, $request),
             'application' => $summary,
+            'environments' => $this->listEnvironments->execute($application),
             'can_update' => Gate::forUser($request->user())->allows('update', $application),
             'can_archive' => Gate::forUser($request->user())->allows('archive', $application),
             'can_restore' => Gate::forUser($request->user())->allows('restore', $application),
+            'can_manage_environments' => ! $application->isArchived()
+                && Gate::forUser($request->user())->allows('create', [Environment::class, $application]),
         ]);
     }
 

@@ -245,6 +245,18 @@ From blueprint §14, plus local additions:
   Targeted `ApplicationManagementTest` **52 / 219**; full Pest **203 / 974**; Pint **164**; PHPStan; typecheck; build;
   migration `migrate:fresh` → rollback → migrate; `git diff --check`. No environments / variables / worker dispatch /
   actual deployment caller. Handoff `docs/agents/DF-012-step-by-step.md`.
+- M3 in progress. DF-013 environment management on `feat/DF-013-environments` (stacked on DF-012). Additive
+  `environments` migration + composite tenant FK `(organization_id, application_id)`; `Environment`,
+  `EnvironmentStatus`, `DeploymentStrategy` (fixed `blue_green`), `EnvironmentPolicy`, `ListEnvironments`,
+  `CreateEnvironment`, `UpdateEnvironment`, `EnvironmentDeploymentGate`, `EnvironmentName` / `EnvironmentBranch` /
+  `PublicHost` value objects, `EnvironmentDisabled` `ENVIRONMENT_DISABLED`. Routes `environments.index/store/show/update`
+  (no delete/archive); `name` unique per application; `public_host` unique + lowercase DNS under `DEPLOY_BASE_DOMAIN`,
+  derived as `<name>.<app>.<base>`; archived app → `APPLICATION_ARCHIVED`; disabled env blocks new work via the gate.
+  `EnvironmentRouteBinding` + `ResolveOrganization` environment branch; central 409 renderer; environment count on
+  `Applications/Index`, environments section on `Applications/Show`, `Environments/Index` + `Environments/Show`.
+  Targeted `EnvironmentManagementTest` **34 / 115**; full Pest **237 / 1089**; Pint **184**; PHPStan; typecheck; build;
+  migration `migrate:fresh` → `migrate:rollback --step=2` → `migrate`; `git diff --check`. No variables / deployment
+  execution / worker dispatch / release display. Handoff `docs/agents/DF-013-step-by-step.md`.
 - Verification: `pint --test`, `phpstan` level 8, `tsc --noEmit`, `npm run build`, and Pest (90 passed, 392
   assertions) are green; the new migrations pass `migrate:fresh` + `migrate:rollback --step=2` + `migrate`;
   `docker compose config` is valid. `/healthz` returns 503 with `{"status":"degraded","checks":{"database":false,"redis":false}}` on this WSL

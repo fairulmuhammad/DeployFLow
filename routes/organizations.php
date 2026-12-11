@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\ApplicationController;
+use App\Http\Controllers\EnvironmentController;
 use App\Http\Controllers\GitHubIntegrationController;
 use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\MemberController;
@@ -86,6 +87,19 @@ Route::middleware(['auth'])->group(function (): void {
 
     Route::post('/applications/{application}/restore', [ApplicationController::class, 'restore'])
         ->name('applications.restore');
+
+    // Environments (DF-013). Policies are re-checked in the controller.
+    Route::get('/applications/{application}/environments', [EnvironmentController::class, 'index'])
+        ->name('environments.index');
+
+    Route::post('/applications/{application}/environments', [EnvironmentController::class, 'store'])
+        ->name('environments.store');
+
+    Route::get('/environments/{environment}', [EnvironmentController::class, 'show'])
+        ->name('environments.show');
+
+    Route::patch('/environments/{environment}', [EnvironmentController::class, 'update'])
+        ->name('environments.update');
 });
 
 Route::get('/invitations/{token}', [InvitationController::class, 'accept'])

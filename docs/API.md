@@ -203,6 +203,28 @@ repository in the current organization; unknown ids → `404`; malformed ids →
 - Application `status` is `active` / `archived`; archived apps remain listed; no hard delete. No environment,
   deployment, worker, build, repository register/archive local action, or secret handling in DF-012.
 
+### Environments (DF-013)
+
+Environments are organization-scoped children of an application with a denormalized `organization_id` (I-2). Route-model
+binding is tenant-aware: other-tenant, malformed, and missing ids all yield `404`.
+
+- `environments.index` / `environments.show`: safe environment metadata (`name`, `branch`, `is_auto_deploy`, `status`,
+  `deployment_strategy`, `health_check_path`, `health_check_port`, `public_host`); no secrets, no releases in DF-013.
+- `environments.store`: create. Fields `name`, `branch`, optional `is_auto_deploy`, `public_host`, `health_check_path`,
+  `health_check_port`. Created `active`; `deployment_strategy` is fixed `blue_green` and is not caller-controlled.
+  Duplicate `name` per application and duplicate `public_host` → `VALIDATION_FAILED`; archived application →
+  `APPLICATION_ARCHIVED` (409).
+- `environments.update`: partial update for `name`, `branch`, `is_auto_deploy`, `status`, `public_host`,
+  `health_check_path`, `health_check_port`. An omitted `public_host` keeps the current value. `status` is `active` or
+  `disabled`; a disabled environment is kept but blocks new deployments.
+- `name` uses lowercase `^[a-z][a-z0-9-]*$`, max 40. `branch` is a valid git ref. `public_host` is a lowercase DNS name
+  under `DEPLOY_BASE_DOMAIN`, derived as `<name>.<application.slug>.<base>` when omitted.
+- Policy `EnvironmentPolicy`: viewer+ read; `manage_environments` (developer+) create/update. Wrong role `403`; other
+  tenant `404`.
+- `EnvironmentDeploymentGate::assertCanCreateWork()` runs the application gate first (`APPLICATION_ARCHIVED`,
+  `REPOSITORY_UNAVAILABLE`) then raises `ENVIRONMENT_DISABLED` (409). No deployment caller yet; wiring lands with the
+  deployment task.
+
 ### Trigger a deployment
 
 ```http

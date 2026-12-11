@@ -89,7 +89,25 @@ export interface ApplicationSummary {
     updated_at: string | null;
     archived_at: string | null;
     status: 'active' | 'archived';
+    environments_count: number;
     repository: ApplicationRepository | Record<string, never>;
+}
+
+export interface EnvironmentSummary {
+    id: string;
+    organization_id: string;
+    application_id: string;
+    name: string;
+    branch: string;
+    is_auto_deploy: boolean;
+    status: 'active' | 'disabled';
+    is_disabled: boolean;
+    deployment_strategy: 'blue_green';
+    health_check_path: string | null;
+    health_check_port: number | null;
+    public_host: string | null;
+    created_at: string | null;
+    updated_at: string | null;
 }
 
 export interface SharedProps {

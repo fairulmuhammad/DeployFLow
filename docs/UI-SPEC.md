@@ -85,7 +85,8 @@ Text always accompanies color (WCAG AA).
 Columns: name, repository, environments, last deployment, status. Primary action: **New application**.
 Empty state explains the GitHub prerequisite and links to integrations. Active + archived applications; slug + name
 shown; no secrets. **Archive** requires confirmation; **Restore** shown for archived + available repository.
-DF-012 currently implements name, repository, status, list/create/update/archive/restore, not environments/last deployment.
+DF-012 implements name, repository, status, list/create/update/archive/restore. DF-013 adds the environment count; last
+deployment stays pending.
 
 ### 5.3 Application detail
 
@@ -95,6 +96,9 @@ Tabs: Overview, Environments, Deployments, Settings.
 - Settings: name, description, build configuration (Dockerfile path, context, port), archive.
 - DF-012 implements Settings subset: name, slug, description, framework, repository-relative Dockerfile path, context,
   container port, health check path + port, archive/restore; editing disabled when archived; no secret fields.
+- DF-013 implements Environments as a section on this page plus dedicated `Environments/Index` and `Environments/Show`
+  pages: name, branch, auto-deploy toggle, `blue_green` strategy, active/disabled status, public host, health overrides.
+  Active release, digest, and the **Deploy** action stay pending with the deployment task.
 - `REPOSITORY_UNAVAILABLE` + `APPLICATION_ARCHIVED` shown as actionable errors; revoked / archived repositories cannot
   create new work.
 
