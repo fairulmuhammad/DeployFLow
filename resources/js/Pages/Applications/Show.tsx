@@ -1,10 +1,11 @@
 import type { FormEvent } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
+import DataTable from '../../Components/DataTable';
 import FormField from '../../Components/FormField';
 import PrimaryButton from '../../Components/PrimaryButton';
 import TextInput from '../../Components/TextInput';
 import AppLayout from '../../Layouts/AppLayout';
-import type { ApplicationSummary, MemberRole } from '../../types';
+import type { ApplicationSummary, EnvironmentSummary, MemberRole } from '../../types';
 
 interface OrganizationSummary {
     id: string;
@@ -16,9 +17,11 @@ interface OrganizationSummary {
 interface ShowProps {
     organization: OrganizationSummary;
     application: ApplicationSummary;
+    environments: EnvironmentSummary[];
     can_update: boolean;
     can_archive: boolean;
     can_restore: boolean;
+    can_manage_environments: boolean;
 }
 
 function repositoryName(application: ApplicationSummary): string {
@@ -32,9 +35,11 @@ function repositoryName(application: ApplicationSummary): string {
 export default function ApplicationsShow({
     organization,
     application,
+    environments,
     can_update,
     can_archive,
     can_restore,
+    can_manage_environments,
 }: ShowProps) {
     const form = useForm({
         name: application.name,
@@ -103,6 +108,53 @@ export default function ApplicationsShow({
                             </button>
                         )}
                     </div>
+                </section>
+
+                <section className="rounded-xl border border-slate-200 bg-white p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                        <h2 className="text-base font-semibold text-slate-900">Environments</h2>
+                        {can_manage_environments && (
+                            <Link
+                                href={`/applications/${application.id}/environments`}
+                                className="text-sm font-medium text-slate-700 hover:underline"
+                            >
+                                Manage environments
+                            </Link>
+                        )}
+                    </div>
+
+                    {environments.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-600">
+                            No environments yet.{' '}
+                            {can_manage_environments
+                                ? 'Create one to configure a branch and public host.'
+                                : 'A developer or admin can create one.'}
+                        </p>
+                    ) : (
+                        <div className="mt-4">
+                            <DataTable
+                                caption="Environments"
+                                headings={['Name', 'Branch', 'Auto-deploy', 'Status', 'Public host']}
+                            >
+                                {environments.map((environment) => (
+                                    <tr key={environment.id} className="border-b border-slate-100 last:border-none">
+                                        <td className="py-2 pr-4">
+                                            <Link
+                                                href={`/environments/${environment.id}`}
+                                                className="font-medium text-slate-900 hover:underline"
+                                            >
+                                                {environment.name}
+                                            </Link>
+                                        </td>
+                                        <td className="py-2 pr-4 text-slate-600">{environment.branch}</td>
+                                        <td className="py-2 pr-4 text-slate-600">{environment.is_auto_deploy ? 'On' : 'Off'}</td>
+                                        <td className="py-2 pr-4 text-slate-600">{environment.status}</td>
+                                        <td className="py-2 text-slate-600">{environment.public_host ?? '—'}</td>
+                                    </tr>
+                                ))}
+                            </DataTable>
+                        </div>
+                    )}
                 </section>
 
                 {can_update && !isArchived ? (

@@ -27,6 +27,7 @@ final class ListApplications
         /** @var Collection<int, Application> $applications */
         $applications = Application::query()
             ->with('repository')
+            ->withCount('environments')
             ->where('organization_id', $organization->getKey())
             ->orderBy('name')
             ->get();
@@ -75,7 +76,15 @@ final class ListApplications
             'updated_at' => $application->updated_at?->toIso8601String(),
             'archived_at' => $application->archived_at?->toIso8601String(),
             'status' => $application->isArchived() ? 'archived' : 'active',
+            'environments_count' => $this->environmentsCount($application),
             'repository' => $repositorySummary,
         ];
+    }
+
+    private function environmentsCount(Application $application): int
+    {
+        $count = $application->getAttribute('environments_count');
+
+        return is_numeric($count) ? (int) $count : $application->environments()->count();
     }
 }

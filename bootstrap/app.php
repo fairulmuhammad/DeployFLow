@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Domain\Applications\Exceptions\ApplicationArchived;
+use App\Domain\Environments\Exceptions\EnvironmentDisabled;
 use App\Domain\GitHub\Exceptions\RepositoryUnavailable;
 use App\Http\Middleware\AssignRequestId;
 use App\Http\Middleware\EnsureRole;
@@ -70,6 +71,20 @@ return Application::configure(basePath: dirname(__DIR__))
                     ],
                     'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
                 ], 422);
+            }
+
+            return back()->with('error', $exception->failureCode().' — '.$exception->getMessage());
+        });
+
+        $exceptions->render(function (EnvironmentDisabled $exception, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'error' => [
+                        'code' => $exception->failureCode(),
+                        'message' => $exception->getMessage(),
+                    ],
+                    'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+                ], 409);
             }
 
             return back()->with('error', $exception->failureCode().' — '.$exception->getMessage());

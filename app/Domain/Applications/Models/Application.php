@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domain\Applications\Models;
 
+use App\Domain\Environments\Models\Environment;
 use App\Domain\GitHub\Models\Repository;
 use App\Domain\Identity\Models\User;
 use App\Domain\Organizations\Models\Organization;
@@ -12,6 +13,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
@@ -76,6 +78,14 @@ final class Application extends Model
     public function repository(): BelongsTo
     {
         return $this->belongsTo(Repository::class);
+    }
+
+    /**
+     * @return HasMany<Environment, $this>
+     */
+    public function environments(): HasMany
+    {
+        return $this->hasMany(Environment::class);
     }
 
     /**

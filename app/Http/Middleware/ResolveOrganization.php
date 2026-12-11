@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Domain\Applications\Models\Application;
+use App\Domain\Environments\Models\Environment;
 use App\Domain\Organizations\Models\Organization;
 use App\Domain\Tenancy\TenantContext;
 use Closure;
@@ -40,11 +41,15 @@ final class ResolveOrganization
 
         $application = $request->route('application');
 
+        $environment = $request->route('environment');
+
         if ($organization instanceof Organization) {
             $request->attributes->set('organization', $organization);
             $this->tenant->for($organization->getKey());
         } elseif ($application instanceof Application) {
             $this->tenant->for((string) $application->organization_id);
+        } elseif ($environment instanceof Environment) {
+            $this->tenant->for((string) $environment->organization_id);
         } else {
             $this->tenant->clear();
         }

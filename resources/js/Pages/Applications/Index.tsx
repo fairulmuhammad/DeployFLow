@@ -100,7 +100,7 @@ export default function ApplicationsIndex({ organization, applications, reposito
                         </p>
                     ) : (
                         <div className="mt-4">
-                            <DataTable caption="Active applications" headings={['Name', 'Repository', 'Status', 'Actions']}>
+                            <DataTable caption="Active applications" headings={['Name', 'Repository', 'Environments', 'Status', 'Actions']}>
                                 {activeApplications.map((application) => (
                                     <tr key={application.id} className="border-b border-slate-100 last:border-none">
                                         <td className="py-2 pr-4">
@@ -113,6 +113,7 @@ export default function ApplicationsIndex({ organization, applications, reposito
                                             <span className="ml-2 text-xs text-slate-500">{application.slug}</span>
                                         </td>
                                         <td className="py-2 pr-4 text-slate-600">{repositoryName(application)}</td>
+                                        <td className="py-2 pr-4 text-slate-600">{application.environments_count}</td>
                                         <td className="py-2 pr-4 text-slate-600">{application.status}</td>
                                         <td className="py-2">
                                             {form.processing ? null : (
@@ -136,11 +137,12 @@ export default function ApplicationsIndex({ organization, applications, reposito
                     <section className="rounded-xl border border-slate-200 bg-white p-6">
                         <h2 className="text-base font-semibold text-slate-900">Archived applications</h2>
                         <div className="mt-4">
-                            <DataTable caption="Archived applications" headings={['Name', 'Repository', 'Actions']}>
+                            <DataTable caption="Archived applications" headings={['Name', 'Repository', 'Environments', 'Actions']}>
                                 {archivedApplications.map((application) => (
                                     <tr key={application.id} className="border-b border-slate-100 last:border-none">
                                         <td className="py-2 pr-4 font-medium text-slate-900">{application.name}</td>
                                         <td className="py-2 pr-4 text-slate-600">{repositoryName(application)}</td>
+                                        <td className="py-2 pr-4 text-slate-600">{application.environments_count}</td>
                                         <td className="py-2">
                                             <button
                                                 type="button"
