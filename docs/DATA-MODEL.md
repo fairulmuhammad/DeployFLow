@@ -188,7 +188,7 @@ The GitHub App private key and webhook secret are **not** stored here; they come
 | slug | varchar(80) | not null, `^[a-z0-9-]+$` |
 | description | text | nullable |
 | framework | varchar(40) | nullable, informational only |
-| build_configuration | jsonb | not null default `{}` (schema in `WORKER-CONTRACTS.md` §3) |
+| build_configuration | jsonb | not null default `{}` (schema in `WORKER-CONTRACTS.md` §5 Application build configuration) |
 | health_check_path | varchar(255) | not null default `/health` |
 | health_check_port | integer | nullable (defaults to container port) |
 | created_by | uuid | not null FK users restrict |

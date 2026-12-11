@@ -234,6 +234,17 @@ From blueprint §14, plus local additions:
   `git diff --check`. No deployment caller yet; repository registration / local archive actions are not separate
   endpoints; actual `REPOSITORY_UNAVAILABLE` emission on deployment creation lands with DF-012 caller. Separate
   register/archive + complete acceptance pending.
+- M3 in progress. DF-012 application management on `feat/DF-012-application-management`. Additive `applications`
+  migration + `repositories(organization_id,id)` unique; `Application`, `ApplicationPolicy`, `ListApplications`,
+  `CreateApplication`, `UpdateApplication`, `ArchiveApplication`, `RestoreApplication`, `ApplicationDeploymentGate`,
+  `ApplicationBuildConfiguration`, `HealthCheckPath`; `ApplicationArchived` `APPLICATION_ARCHIVED`, repository
+  `REPOSITORY_UNAVAILABLE`. CRUD = list/show/create/update + archive/restore; slug
+  uniqueness per org + auto-suggest/collision; repository in current org + available + unarchived + active installation;
+  safe repository-relative `dockerfile_path` + `context`; `container_port`; `health_check_path` + `health_check_port`;
+  no `build_args` / secrets / env-derived build args; `Applications/Index`, `Applications/Show`. `RepositoryUnavailable`.
+  Targeted `ApplicationManagementTest` **52 / 219**; full Pest **203 / 974**; Pint **164**; PHPStan; typecheck; build;
+  migration `migrate:fresh` → rollback → migrate; `git diff --check`. No environments / variables / worker dispatch /
+  actual deployment caller. Handoff `docs/agents/DF-012-step-by-step.md`.
 - Verification: `pint --test`, `phpstan` level 8, `tsc --noEmit`, `npm run build`, and Pest (90 passed, 392
   assertions) are green; the new migrations pass `migrate:fresh` + `migrate:rollback --step=2` + `migrate`;
   `docker compose config` is valid. `/healthz` returns 503 with `{"status":"degraded","checks":{"database":false,"redis":false}}` on this WSL

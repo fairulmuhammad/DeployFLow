@@ -130,6 +130,27 @@ POST /internal/jobs/claim
 
 ## 5. Build job payload
 
+### Application build configuration
+
+Application `build_configuration` stores only safe repository build fields. Unknown keys are rejected; no `build_args`,
+secrets, environment-derived values, shell snippets, absolute paths, parent traversal, or backslash path separators.
+
+```json
+{
+  "dockerfile_path": "Dockerfile",
+  "context": ".",
+  "container_port": 8080
+}
+```
+
+- `dockerfile_path` (optional): non-empty repository-relative Dockerfile path; `.` and parent traversal are rejected.
+- `context` (optional): repository-relative build context; `.` is allowed; `..`, absolute paths, and traversal are rejected.
+- `container_port` (optional): integer `1..65535`; application `health_check_port` can override health port.
+  Deployment runtime `container_port` is emitted separately when a worker job is created.
+- Empty `{}` remains allowed; no environment variable substitution or build-arg injection occurs at configuration time.
+
+### Build job payload
+
 ```json
 {
   "job_id": "0192f1...",

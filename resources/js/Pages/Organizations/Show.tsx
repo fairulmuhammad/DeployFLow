@@ -141,6 +141,12 @@ export default function OrganizationShow({
                         >
                             View repositories
                         </Link>
+                        <Link
+                            href={`/organizations/${organization.slug}/applications`}
+                            className="mt-2 block text-sm font-medium text-slate-700 underline-offset-4 hover:underline"
+                        >
+                            View applications
+                        </Link>
                     </div>
 
                     {isOwner && (

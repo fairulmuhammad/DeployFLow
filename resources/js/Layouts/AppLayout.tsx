@@ -10,7 +10,7 @@ interface AppLayoutProps {
 }
 
 export default function AppLayout({ title, description, children }: AppLayoutProps) {
-    const { auth, status, organizations } = usePage<SharedProps>().props;
+    const { auth, status, error, organizations } = usePage<SharedProps>().props;
 
     return (
         <div className="min-h-full">
@@ -67,6 +67,12 @@ export default function AppLayout({ title, description, children }: AppLayoutPro
                 {status && (
                     <div className="mb-6">
                         <Alert>{status}</Alert>
+                    </div>
+                )}
+
+                {error && (
+                    <div className="mb-6">
+                        <Alert>{error}</Alert>
                     </div>
                 )}
 

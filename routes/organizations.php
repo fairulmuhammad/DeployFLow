@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\ApplicationController;
 use App\Http\Controllers\GitHubIntegrationController;
 use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\MemberController;
@@ -60,10 +61,31 @@ Route::middleware(['auth'])->group(function (): void {
     Route::post('/organizations/{organization:slug}/repositories/sync', [RepositoryController::class, 'sync'])
         ->name('repositories.sync');
 
+    // Applications (DF-012).
+    Route::get('/organizations/{organization:slug}/applications', [ApplicationController::class, 'index'])
+        ->name('applications.index');
+
+    Route::post('/organizations/{organization:slug}/applications', [ApplicationController::class, 'store'])
+        ->name('applications.store');
+
     // GitHub App install (DF-009).
     Route::get('/organizations/{organization:slug}/integrations/github/install', [GitHubIntegrationController::class, 'install'])
         ->middleware('ensure.role:update_organization')
         ->name('integrations.github.install');
+});
+
+Route::middleware(['auth'])->group(function (): void {
+    Route::get('/applications/{application}', [ApplicationController::class, 'show'])
+        ->name('applications.show');
+
+    Route::patch('/applications/{application}', [ApplicationController::class, 'update'])
+        ->name('applications.update');
+
+    Route::delete('/applications/{application}', [ApplicationController::class, 'archive'])
+        ->name('applications.archive');
+
+    Route::post('/applications/{application}/restore', [ApplicationController::class, 'restore'])
+        ->name('applications.restore');
 });
 
 Route::get('/invitations/{token}', [InvitationController::class, 'accept'])

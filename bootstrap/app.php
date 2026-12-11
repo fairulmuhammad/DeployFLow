@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Domain\Applications\Exceptions\ApplicationArchived;
 use App\Domain\GitHub\Exceptions\RepositoryUnavailable;
 use App\Http\Middleware\AssignRequestId;
 use App\Http\Middleware\EnsureRole;
@@ -45,6 +46,20 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
 
+        $exceptions->render(function (ApplicationArchived $exception, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'error' => [
+                        'code' => $exception->failureCode(),
+                        'message' => $exception->getMessage(),
+                    ],
+                    'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+                ], 409);
+            }
+
+            return back()->with('error', $exception->failureCode().' — '.$exception->getMessage());
+        });
+
         $exceptions->render(function (RepositoryUnavailable $exception, Request $request) {
             if ($request->expectsJson()) {
                 return response()->json([
@@ -57,7 +72,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 ], 422);
             }
 
-            return back()->with('error', $exception->getMessage());
+            return back()->with('error', $exception->failureCode().' — '.$exception->getMessage());
         });
 
         // JSON error envelope from docs/API.md §1 and docs/ERROR-CODES.md.

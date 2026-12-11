@@ -57,11 +57,47 @@ export interface RepositorySummary {
     unavailable_reason: string | null;
 }
 
+export interface ApplicationBuildConfiguration {
+    dockerfile_path?: string;
+    context?: string;
+    container_port?: number;
+}
+
+export interface ApplicationRepository {
+    id: string;
+    full_name: string;
+    default_branch: string;
+    is_archived: boolean;
+    available: boolean;
+    failure_code: 'REPOSITORY_UNAVAILABLE' | null;
+    unavailable_reason: string | null;
+}
+
+export interface ApplicationSummary {
+    id: string;
+    organization_id: string;
+    repository_id: string;
+    name: string;
+    slug: string;
+    description: string | null;
+    framework: string | null;
+    build_configuration: ApplicationBuildConfiguration;
+    health_check_path: string;
+    health_check_port: number | null;
+    created_by: string;
+    created_at: string | null;
+    updated_at: string | null;
+    archived_at: string | null;
+    status: 'active' | 'archived';
+    repository: ApplicationRepository | Record<string, never>;
+}
+
 export interface SharedProps {
     auth: {
         user: User | null;
     };
     status: string | null;
+    error: string | null;
     organizations: OrganizationSummary[];
     [key: string]: unknown;
 }

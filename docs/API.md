@@ -172,6 +172,37 @@ Supported events in v1: `push`, `installation`, `installation_repositories`, `re
 
 Route-model binding is tenant-aware: a model outside the active organization yields `404`, never `403`.
 
+### Applications (DF-012)
+
+Applications are organization-scoped, bound to exactly one repository, and slug-unique per organization. Created-by,
+repository id, organization id, and repository relation are immutable. `repository_id` must reference an available
+repository in the current organization; unknown ids → `404`; malformed ids → `422`; other-tenant → `404`.
+
+- `applications.index` / `applications.show`: safe application + repository metadata + availability; no secrets.
+- `applications.store`: create. Fields `repository_id`, `name`, optional `slug`, `description`, `framework`,
+  `build_configuration`, `health_check_path`, `health_check_port`. `slug` uses lowercase `^[a-z0-9-]+$`, max 80;
+  omitted slugs are auto-suggested + collision-resolved; duplicate per organization → `VALIDATION_FAILED`.
+- `applications.update`: partial update for `name`, `slug`, `description`, `framework`, `build_configuration`,
+  `health_check_path`, `health_check_port`. Duplicate slug → `VALIDATION_FAILED`; invalid → `422`; archived app →
+  `APPLICATION_ARCHIVED` (409); repository + created_by cannot be reassigned.
+- `applications.archive`: set `archived_at`; preserve repository + history; block new work; `APPLICATION_ARCHIVED`
+  for new work. Idempotent. **Destructive confirmation in UI.** `applications.restore`: clear `archived_at` only when
+  repository availability checks pass; `REPOSITORY_UNAVAILABLE` when repository is archived / deleted / inactive /
+  revoked / suspended.
+- `applications.store` checks repository availability; revoked / suspended / inactive / missing / archived repository
+  or revoked repository installation → `REPOSITORY_UNAVAILABLE`. `RepositoryAvailability::assertAvailable()` +
+  `GitHubAppClient::isRepositoryInstalled()` are reusable new-work checks. `ApplicationDeploymentGate::assertCanCreateWork()`
+  checks `APPLICATION_ARCHIVED` first + `REPOSITORY_UNAVAILABLE`; actual deployment creation wiring is DF-013+ /
+  deployment work, not implemented in DF-012.
+- `build_configuration` safe shape documented in `docs/WORKER-CONTRACTS.md` §5 Application build configuration. No
+  `build_args`, secrets, environment-derived values, absolute paths, parent traversal, backslash separators, or shell
+  snippets. `health_check_path` must be a safe absolute URL path starting `/`, no `..`, query, fragment, whitespace,
+  backslash, or controls. `health_check_port` 1..65535 or null.
+- Policy `ApplicationPolicy`; organization membership; `view_organization` list/show; `manage_applications`
+  create/update; admin+ `applications.archive` / `applications.restore`; wrong role `403`; other tenant `404`.
+- Application `status` is `active` / `archived`; archived apps remain listed; no hard delete. No environment,
+  deployment, worker, build, repository register/archive local action, or secret handling in DF-012.
+
 ### Trigger a deployment
 
 ```http
