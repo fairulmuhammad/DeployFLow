@@ -3,15 +3,16 @@
 Execution order and exit criteria. Task-level detail lives in `docs/TASKS.md`.
 Estimates assume one developer with full context; the blueprint's original part-time estimate was 13–16 weeks.
 
-Status: M0 is implemented and green locally; M1 is complete; M2 is in progress (DF-009 + DF-010 complete; DF-011
-in progress). Update this table as work lands.
+Status: M0 and M1 are complete; M2 is complete (DF-009…DF-011 plus the `INTEGRATION_NOT_CONFIGURED` fail-closed fix);
+M3 is in progress (DF-012 applications and DF-013 environments merged, DF-014 variables is next). Task-level status,
+carry-over notes, and every known gap live in `docs/TASKS.md` §3.
 
 | M | Milestone | Est. | Status | Outcome |
 |---|---|---:|---|---|
-| M0 | Foundation | 1 w | Complete locally (CI pending first PR) | Clean boot + green CI |
+| M0 | Foundation | 1 w | Complete (CI green since PR #5) | Clean boot + green CI |
 | M1 | Identity & tenancy | 1–2 w | Complete (DF-005…DF-008) | Isolated organizations with tested roles |
-| M2 | GitHub integration | 1–2 w | In progress (DF-009 + DF-010 complete; DF-011 in progress) | Repository connected; webhooks safe |
-| M3 | Applications | 1 w | In progress (DF-012 application CRUD + validation) | Configurable apps without deploys |
+| M2 | GitHub integration | 1–2 w | Complete (DF-009…DF-011, PR #5–#7, #10) | Repository connected; webhooks safe |
+| M3 | Applications | 1 w | In progress (DF-012 + DF-013 done; DF-014 next) | Configurable apps without deploys |
 | M4 | Build pipeline | 2–3 w | Not started | Isolated build → verified digest |
 | M5 | Deployment engine | 2–3 w | Not started | Blue-green with a health gate |
 | M6 | Logs & rollback | 1–2 w | Not started | Investigate failures, restore releases |

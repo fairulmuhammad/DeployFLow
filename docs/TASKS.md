@@ -96,7 +96,80 @@ flowchart LR
 
 ---
 
-## 3. Detailed tasks
+## 3. Current position (2026-12-11)
+
+M0–M2 complete, M3 in progress. Everything below is merged on `main`; the handoff doc for each task holds the
+implementation detail.
+
+| Task | Status | PR / commit | Handoff |
+|---|---|---|---|
+| DF-009 GitHub App | Merged | #5 | `docs/agents/DF-009-step-by-step.md` |
+| DF-010 Webhooks | Merged | #6 | `docs/agents/DF-010-step-by-step.md` |
+| DF-011 Repositories | Merged | #7 | `docs/agents/DF-011-step-by-step.md` |
+| DF-011 fix — fail closed when the App is unconfigured | Merged | #10 | `AGENTS.md` §11 |
+| DF-012 Applications | Merged | #8 | `docs/agents/DF-012-step-by-step.md` |
+| DF-013 Environments | Merged | #9 | `docs/agents/DF-013-step-by-step.md` |
+| Dev tooling — test database + demo seeder | Merged | #11 | `docs/TESTING.md` §1, `AGENTS.md` §6 |
+
+**Next task: DF-014 — encrypted environment variables.** It is the last M3 task and unblocks M4 (worker contract
+needs the variable contract). Do not start DF-015 before DF-014 lands.
+
+### 3.1 Carry-over notes
+
+These are deliberate gaps, not bugs. Each names the task that owns it so nothing silently disappears.
+
+**DF-011 — repositories**
+- Repository *registration* and *archive* are not separate endpoints: selection happens through `repositories.sync`
+  and the selected repository is bound to an application. Revisit only if a task needs independent lifecycle control.
+- Nothing emits `REPOSITORY_UNAVAILABLE` on deployment creation yet because no deployment caller exists. The exception
+  and its renderer are in place; the caller (DF-023 / DF-025) must invoke `RepositoryAvailability` first.
+- `installation_token_failed` is mapped to `REPOSITORY_UNAVAILABLE`; there is no retry/backoff around token requests
+  yet because sync is user-triggered, not queued.
+
+**DF-012 — applications**
+- Build configuration is validated against `WORKER-CONTRACTS.md` §5 but never sent to a worker (no dispatch until M4).
+- No variables, no deployment caller. `ApplicationDeploymentGate` is written and tested but has no HTTP caller.
+
+**DF-013 — environments**
+- No delete/archive by design: `status = disabled` is the off switch, and disabling blocks new work with
+  `ENVIRONMENT_DISABLED` (409). If an environment ever needs hard removal, that is a new task plus an ADR.
+- `is_auto_deploy` is stored and displayed but nothing consumes it. The webhook → deployment path (M4/M5) must read it
+  and decide whether a `push` starts a deployment.
+- `public_host` is allocated and unique, but Traefik file-provider routing is not written until DF-025. Until then the
+  host is metadata only.
+- `EnvironmentDeploymentGate` has no production caller yet; DF-023/DF-025 must run it before creating a deployment.
+
+**DF-014 — variables (next)**
+- Owner of SEC-13/14 and `RedactionTest`. The encrypted cast, write-only API, reserved-key rejection, and key-only audit
+  entries are all still to build. Environment variables are the last thing M4 needs from M3.
+
+**Cross-cutting**
+- DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.
+- `DatabaseSeeder` still uses Faker (a dev-only dependency), so plain `php artisan db:seed` cannot run inside the
+  production image. Use `--class=DemoSeeder` for local fixtures; do not add Faker to production dependencies.
+
+### 3.2 Local development notes
+
+- **Tests use a separate database.** `phpunit.xml` forces `DB_DATABASE=deployflow_test` through both `<env>` and
+  `<server>` (Laravel reads `$_SERVER` first, so `<env force>` alone is not enough). `RefreshDatabase` therefore never
+  truncates the stack database. The local stack creates `deployflow_test` on first volume init; if your volume predates
+  `infrastructure/compose/postgres/init/02-testing-database.sh`, run that script once:
+  `docker compose exec -T postgres sh /docker-entrypoint-initdb.d/02-testing-database.sh`.
+  CI creates the same database in the PHP job before running Pest.
+- **Demo data is reproducible.** `make demo` (or `docker compose exec -T app php artisan db:seed --class=DemoSeeder`)
+  creates owner `demo@deployflow.test` / `DemoPassword123!`, organization `acme`, a fake installation + `acme/api`
+  repository, application `acme-api`, and environments `staging` (auto-deploy), `production`, `preview` (disabled). It is
+  idempotent and covered by `tests/Feature/DemoSeederTest`.
+- The seeder lives in the image, so rebuild after changing it: `docker compose build app` then
+  `docker compose up -d app queue horizon scheduler`.
+- "Sync repositories" against the fake installation is expected to answer `INTEGRATION_NOT_CONFIGURED` (HTTP 422 /
+  Inertia flash) until real App credentials are mounted. That is the fail-closed path from PR #10, not an error.
+- `make` is not installed on this Windows host and Docker integration for WSL is disabled, so run the underlying
+  `docker compose …` command directly; the Make targets still apply on a normal Linux/macOS setup.
+
+---
+
+## 4. Detailed tasks
 
 ### M0 — Foundation
 
@@ -271,7 +344,7 @@ flowchart LR
 
 ---
 
-## 4. Not in v1 (do not implement without an ADR)
+## 5. Not in v1 (do not implement without an ADR)
 
 DF-035+ candidates: buildpacks, custom domains/TLS, metrics dashboards per app, multi-host agents, public API tokens, SSO,
 2FA, billing, multi-region, PR previews, scheduled deploys, canary strategies.

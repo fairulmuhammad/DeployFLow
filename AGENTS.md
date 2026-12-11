@@ -283,4 +283,6 @@ From blueprint §14, plus local additions:
   integration is disabled — host-run DB work needs the extensions, and `docker compose up` needs Docker Desktop with
   WSL integration enabled. Tests run inside `deployflow/control-plane:dev` on the `deployflow` network.
 - Do not scaffold ad-hoc; follow `docs/TASKS.md` and `docs/agents/M1.md`.
+- Task status snapshot, carry-over gaps, and local development notes live in `docs/TASKS.md` §3; keep them current when a
+  task lands.
 - When a milestone starts or lands, move this section forward and keep the command table accurate.
