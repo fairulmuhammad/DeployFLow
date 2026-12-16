@@ -233,9 +233,10 @@ The GitHub App private key and webhook secret are **not** stored here; they come
 | created_at / updated_at | timestamptz | |
 
 - `unique (environment_id, key)`
+- `unique (organization_id, id)`
 - Composite FK `(organization_id, environment_id)` → `environments(organization_id, id)`
 - Reserved keys rejected: `PATH`, `PORT`, `HOME`, `HOSTNAME`, `LD_*`, `DYLD_*`.
-- Values are never selected into API resources; `is_secret` controls masking in the UI list.
+- Values are never selected into API resources; `is_secret` is displayed as Secret/Plain, and values are never rendered.
 
 ---
 

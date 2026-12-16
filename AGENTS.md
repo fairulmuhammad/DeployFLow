@@ -262,6 +262,16 @@ From blueprint §14, plus local additions:
   Targeted `EnvironmentManagementTest` **34 / 115**; full Pest **237 / 1089**; Pint **184**; PHPStan; typecheck; build;
   migration `migrate:fresh` → `migrate:rollback --step=2` → `migrate`; `git diff --check`. No variables / deployment
   execution / worker dispatch / release display. Handoff `docs/agents/DF-013-step-by-step.md`.
+- M3 in progress. DF-014 environment variables on `feat/DF-014-environment-variables` (PR pending). Additive
+  `environment_variables` migration + composite tenant FK; `EnvironmentVariable` encrypted cast + hidden payload;
+  `EnvironmentVariableKey`; `ListEnvironmentVariables`, `UpsertEnvironmentVariables`, `DeleteEnvironmentVariable`;
+  `EnvironmentVariablePolicy` (`ReadSecretNames` names-only reads, `WriteSecrets` writes); `variables.index/upsert/
+  destroy`; key-only audit actions; `Redactor` + `RedactionTest`; write-only variables table on `Environments/Show`.
+  `dontFlash(['variables'])` in `bootstrap/app.php` keeps submitted plaintext out of the session when validation
+  fails (proven by a negative-control test); `trimStrings(except: ['variables.*.value'])` keeps values byte-for-byte
+  as submitted. Targeted Pest **94 / 445**; full Pest **338 / 1566**; Pint **204 files**;
+  PHPStan L8; `tsc --noEmit`; `npm run build`; migration `migrate:fresh` → rollback → `migrate`;
+  `git diff --check`. Handoff: `docs/agents/DF-014-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

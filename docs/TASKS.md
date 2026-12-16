@@ -111,8 +111,8 @@ implementation detail.
 | DF-013 Environments | Merged | #9 | `docs/agents/DF-013-step-by-step.md` |
 | Dev tooling — test database + demo seeder | Merged | #11 | `docs/TESTING.md` §1, `AGENTS.md` §6 |
 
-**Next task: DF-014 — encrypted environment variables.** It is the last M3 task and unblocks M4 (worker contract
-needs the variable contract). Do not start DF-015 before DF-014 lands.
+**DF-014 — encrypted environment variables is implemented on `feat/DF-014-environment-variables` (PR pending).** It
+is the last M3 task and unblocks M4 (worker contract needs the variable contract). Do not start DF-015 before it merges.
 
 ### 3.1 Carry-over notes
 
@@ -139,9 +139,17 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   host is metadata only.
 - `EnvironmentDeploymentGate` has no production caller yet; DF-023/DF-025 must run it before creating a deployment.
 
-**DF-014 — variables (next)**
-- Owner of SEC-13/14 and `RedactionTest`. The encrypted cast, write-only API, reserved-key rejection, and key-only audit
-  entries are all still to build. Environment variables are the last thing M4 needs from M3.
+**DF-014 — variables (PR pending)**
+- Implemented on `feat/DF-014-environment-variables`: encrypted cast, write-only API, reserved-key rejection, key-only
+  audit rows, `RedactionTest`, and the `Environments/Show` variables table.
+- Gate: targeted Pest **94 / 445**, full Pest **338 / 1566**, Pint **204 files**, PHPStan L8, `tsc --noEmit`,
+  `npm run build`, migration rollback → migrate, `git diff --check`.
+- Remaining gap is deliberate: nothing delivers values to a deploy agent or writes them into a container until the
+  M4/M5 worker contract (`WORKER-CONTRACTS.md` §7) and the M6 log-viewer redaction land.
+- Contract note: the session-authenticated JSON variables endpoints in `API.md` §5 are the documented exception to
+  ADR-012's Inertia-first transport; reconcile in an ADR before broadening the public API.
+- Known gaps: `Redactor` has no production caller until M4/M6; variable lists are unpaginated; SEC-14 is a
+  configuration guard, not a runtime build-arg proof (DF-018).
 
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.
@@ -243,7 +251,7 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 
 **DF-014 — Variables**
 - Encrypted cast, write-only API, reserved key rejection, audit on write (keys only), UI masking.
-- Exit: SEC-13/14; value absent from response/log/audit.
+- Exit: SEC-13/14; value absent from response/log/exception-trace/audit.
 
 ### M4 — Build engine
 
