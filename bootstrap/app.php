@@ -39,11 +39,21 @@ return Application::configure(basePath: dirname(__DIR__))
             'webhooks/github',
         ]);
 
+        // Secret values are stored exactly as submitted (I-4). The global
+        // TrimStrings middleware would strip meaningful leading/trailing
+        // whitespace, e.g. a trailing newline on a PEM signing key.
+        // `except` entries are input-key patterns matched with `Str::is`.
+        $middleware->trimStrings(except: ['variables.*.value']);
+
         $middleware->alias([
             'ensure.role' => EnsureRole::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Environment variable values are write-only: never flash the submitted
+        // payload into the session (Redis) when validation fails.
+        $exceptions->dontFlash(['variables']);
+
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );

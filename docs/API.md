@@ -1,8 +1,9 @@
 # API and Routes
 
 **Transport decision:** the dashboard is Inertia (server-rendered pages, JSON props). There is no public REST API in v1
-(ADR-012). JSON endpoints exist only for GitHub webhooks and internal worker traffic. Internal shapes are specified in
-`docs/WORKER-CONTRACTS.md`.
+(ADR-012). JSON endpoints exist only for GitHub webhooks, internal worker traffic, and the session-authenticated
+environment-variable endpoints described in §5 (a documented exception awaiting ADR reconciliation). Internal shapes
+are specified in `docs/WORKER-CONTRACTS.md`.
 
 ---
 
@@ -159,7 +160,7 @@ Supported events in v1: `push`, `installation`, `installation_repositories`, `re
 | POST | `/applications/{application}/environments` | `environments.store` | developer+ |
 | GET | `/environments/{environment}` | `environments.show` | viewer+ |
 | PATCH | `/environments/{environment}` | `environments.update` | developer+ |
-| GET | `/environments/{environment}/variables` | `variables.index` | developer+ (names only) |
+| GET | `/environments/{environment}/variables` | `variables.index` | viewer+ (names only) |
 | PUT | `/environments/{environment}/variables` | `variables.upsert` | developer+ |
 | DELETE | `/environments/{environment}/variables/{key}` | `variables.destroy` | developer+ |
 | GET | `/applications/{application}/deployments` | `deployments.index` | viewer+ |
@@ -280,7 +281,20 @@ audit metadata, and Inertia props.
 {"data":[{"key":"DATABASE_URL","is_secret":true,"updated_at":"..."}],"meta":{"request_id":"..."}}
 ```
 
-`PUT` accepts `{"variables":[{"key":"APP_ENV","value":"staging","is_secret":false}]}` and is transactional per request.
+`PUT` accepts `{"variables":[{"key":"APP_ENV","value":"staging","is_secret":false}]}` (1–100 entries, values up to
+65535 characters). It is a per-key upsert inside one transaction: omitted keys are left unchanged, existing keys keep
+their identity, and an unchanged value + flag produces no audit row. Keys must match `^[A-Z_][A-Z0-9_]*$` and must not
+be reserved (`PATH`, `PORT`, `HOME`, `HOSTNAME`, `LD_*`, `DYLD_*`); duplicate keys in one request are rejected.
+
+`DELETE /environments/{environment}/variables/{key}` removes one key; unknown keys are `404`, malformed/reserved keys
+are `422`. Every write records `environment_variable.created|updated|deleted` with the key only (create/update also
+record `is_secret`) — never the value. Reads are viewer+ (names only); writes are developer+. Values are stored exactly
+as submitted (leading/trailing whitespace is preserved).
+
+These endpoints are session-authenticated. JSON clients must send `Accept: application/json`; Inertia visits always
+receive a redirect, and validation failures flash errors without the submitted values (the variable payload is never
+flashed). This session-authenticated JSON surface is the documented exception to ADR-012's Inertia-first transport and
+needs an ADR reconciliation before any broader public API work.
 
 ---
 

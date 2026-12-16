@@ -69,12 +69,12 @@ app/
 │   ├── Organizations/     Organization, Membership, Invitation, roles
 │   ├── Integrations/      GithubInstallation, Repository, webhook event model
 │   ├── Applications/      Application, build configuration value objects
-│   ├── Environments/      Environment, EnvironmentVariable
+│   ├── Environments/      Environment
+│   ├── Secrets/           EnvironmentVariable, key rules, variable actions, policy
 │   ├── Deployments/       Deployment, DeploymentStep, DeploymentEvent, Release,
 │   │                      DeploymentStateMachine, failure codes
 │   ├── Builds/            WorkerJob (build), build payload value objects
 │   ├── Workers/           Worker, WorkerCredential, lease policy
-│   ├── Secrets/           encryption, redaction services (interfaces)
 │   ├── Observability/     structured logging context, metrics contracts
 │   └── Audit/             AuditLog, AuditRecorder
 ├── Application/
@@ -87,6 +87,7 @@ app/
 │   ├── Registry/          RegistryGateway (local registry, GHCR)
 │   ├── Storage/           LogStore (S3), signed URL policy
 │   ├── Execution/         JobLeaseRepository, WorkerAuthenticator, HmacSigner
+│   ├── Secrets/           Redactor (control-plane log redaction)
 │   └── Queue/             outbox relay, job routing
 ├── Http/
 │   ├── Controllers/       Web (Inertia) + Internal (JSON)

@@ -23,4 +23,7 @@ enum AuditAction: string
     case InvitationAccepted = 'invitation.accepted';
     case GitHubInstallationCreated = 'github_installation.created';
     case GitHubInstallationRevoked = 'github_installation.revoked';
+    case EnvironmentVariableCreated = 'environment_variable.created';
+    case EnvironmentVariableUpdated = 'environment_variable.updated';
+    case EnvironmentVariableDeleted = 'environment_variable.deleted';
 }

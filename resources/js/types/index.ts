@@ -110,6 +110,13 @@ export interface EnvironmentSummary {
     updated_at: string | null;
 }
 
+export interface EnvironmentVariableSummary {
+    key: string;
+    is_secret: boolean;
+    created_at: string | null;
+    updated_at: string | null;
+}
+
 export interface SharedProps {
     auth: {
         user: User | null;

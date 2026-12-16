@@ -20,6 +20,8 @@ use App\Domain\Organizations\Models\OrganizationMember;
 use App\Domain\Organizations\Policies\OrganizationInvitationPolicy;
 use App\Domain\Organizations\Policies\OrganizationMemberPolicy;
 use App\Domain\Organizations\Policies\OrganizationPolicy;
+use App\Domain\Secrets\Models\EnvironmentVariable;
+use App\Domain\Secrets\Policies\EnvironmentVariablePolicy;
 use App\Domain\Tenancy\TenantContext;
 use App\Http\RouteBinding\ApplicationRouteBinding;
 use App\Http\RouteBinding\EnvironmentRouteBinding;
@@ -87,6 +89,7 @@ class AppServiceProvider extends ServiceProvider
 
         $gate->policy(ApplicationModel::class, ApplicationPolicy::class);
         $gate->policy(Environment::class, EnvironmentPolicy::class);
+        $gate->policy(EnvironmentVariable::class, EnvironmentVariablePolicy::class);
         $gate->policy(Organization::class, OrganizationPolicy::class);
         $gate->policy(OrganizationInvitation::class, OrganizationInvitationPolicy::class);
         $gate->policy(OrganizationMember::class, OrganizationMemberPolicy::class);
