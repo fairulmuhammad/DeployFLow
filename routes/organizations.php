@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Http\Controllers\ApplicationController;
 use App\Http\Controllers\EnvironmentController;
+use App\Http\Controllers\EnvironmentVariableController;
 use App\Http\Controllers\GitHubIntegrationController;
 use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\MemberController;
@@ -94,6 +95,15 @@ Route::middleware(['auth'])->group(function (): void {
 
     Route::post('/applications/{application}/environments', [EnvironmentController::class, 'store'])
         ->name('environments.store');
+
+    Route::get('/environments/{environment}/variables', [EnvironmentVariableController::class, 'index'])
+        ->name('variables.index');
+
+    Route::put('/environments/{environment}/variables', [EnvironmentVariableController::class, 'upsert'])
+        ->name('variables.upsert');
+
+    Route::delete('/environments/{environment}/variables/{key}', [EnvironmentVariableController::class, 'destroy'])
+        ->name('variables.destroy');
 
     Route::get('/environments/{environment}', [EnvironmentController::class, 'show'])
         ->name('environments.show');

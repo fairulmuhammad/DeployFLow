@@ -13,6 +13,8 @@ use App\Domain\Environments\Actions\ListEnvironments;
 use App\Domain\Environments\Actions\UpdateEnvironment;
 use App\Domain\Environments\Models\Environment;
 use App\Domain\Organizations\Models\Organization;
+use App\Domain\Secrets\Actions\ListEnvironmentVariables;
+use App\Domain\Secrets\Models\EnvironmentVariable;
 use App\Http\Requests\Environments\StoreEnvironmentRequest;
 use App\Http\Requests\Environments\UpdateEnvironmentRequest;
 use Illuminate\Http\RedirectResponse;
@@ -26,6 +28,7 @@ final class EnvironmentController extends Controller
     public function __construct(
         private readonly ListEnvironments $listEnvironments,
         private readonly ListApplications $listApplications,
+        private readonly ListEnvironmentVariables $listEnvironmentVariables,
         private readonly CreateEnvironment $createEnvironment,
         private readonly UpdateEnvironment $updateEnvironment,
     ) {}
@@ -77,11 +80,19 @@ final class EnvironmentController extends Controller
         $application = $environment->application()->firstOrFail();
         $application->load('repository')->loadCount('environments');
 
+        $canViewVariables = Gate::forUser($request->user())->allows(
+            'viewAny',
+            [EnvironmentVariable::class, $environment],
+        );
+
         return Inertia::render('Environments/Show', [
             'organization' => $this->organizationSummary($application, $request),
             'application' => $this->listApplications->summary($application),
             'environment' => $this->listEnvironments->summary($environment),
+            'variables' => $canViewVariables ? $this->listEnvironmentVariables->execute($environment) : [],
             'can_update' => Gate::forUser($request->user())->allows('update', $environment),
+            'can_manage_variables' => $canViewVariables
+                && Gate::forUser($request->user())->allows('upsert', [EnvironmentVariable::class, $environment]),
         ]);
     }
 

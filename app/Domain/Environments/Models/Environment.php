@@ -8,11 +8,13 @@ use App\Domain\Applications\Models\Application;
 use App\Domain\Environments\Enums\DeploymentStrategy;
 use App\Domain\Environments\Enums\EnvironmentStatus;
 use App\Domain\Organizations\Models\Organization;
+use App\Domain\Secrets\Models\EnvironmentVariable;
 use App\Domain\Tenancy\BelongsToOrganization;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
@@ -76,6 +78,14 @@ final class Environment extends Model
     public function application(): BelongsTo
     {
         return $this->belongsTo(Application::class);
+    }
+
+    /**
+     * @return HasMany<EnvironmentVariable, $this>
+     */
+    public function variables(): HasMany
+    {
+        return $this->hasMany(EnvironmentVariable::class);
     }
 
     public function isDisabled(): bool
