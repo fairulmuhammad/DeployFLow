@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/worker-heartbeat-response.schema.json",
+  "title": "Worker heartbeat response (WORKER-CONTRACTS §2, DF-016)",
+  "description": "Acknowledges liveness and returns the stored status after applying the heartbeat: offline workers return to online; draining workers stay draining.",
+  "type": "object",
+  "required": ["data", "meta"],
+  "properties": {
+    "data": {
+      "type": "object",
+      "required": ["worker_id", "status", "last_heartbeat_at"],
+      "properties": {
+        "worker_id": { "$ref": "common.schema.json#/$defs/uuid" },
+        "status": { "type": "string", "enum": ["online", "offline", "draining"] },
+        "last_heartbeat_at": { "$ref": "common.schema.json#/$defs/timestamp" }
+      },
+      "additionalProperties": false
+    },
+    "meta": { "$ref": "common.schema.json#/$defs/meta" }
+  },
+  "additionalProperties": false
+}

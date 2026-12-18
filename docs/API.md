@@ -15,7 +15,7 @@ are specified in `docs/WORKER-CONTRACTS.md`.
 | Auth (browser) | Laravel session, `auth` + `verified` middleware |
 | Auth (internal) | per-worker HMAC signature (`SECURITY.md` §Worker authentication) |
 | Auth (webhook) | `X-Hub-Signature-256` HMAC over the raw body |
-| CSRF | required for browser mutations; **exempt** only `/webhooks/github` |
+| CSRF | required for browser mutations; **exempt** only `/webhooks/github` and `/internal/*` (HMAC-authenticated) |
 | Identifiers | UUIDv7 in URLs and props; slugs only for organization scoping |
 | Response envelope (JSON errors) | `{"error":{"code","message","details?"},"meta":{"request_id"}}` |
 | Success envelope (JSON actions) | `{"data":{...},"meta":{"request_id"}}` |
@@ -309,6 +309,8 @@ needs an ADR reconciliation before any broader public API work.
 | Cancel/rollback | 10/min per deployment |
 | Webhook | 200/min per installation |
 | Internal worker API | 600/min per worker |
+| Worker registration | 5/min per IP |
+| Worker auth flood guard (pre-auth, signed endpoints) | 60/min per IP |
 | Log reads | 120/min per user |
 
 Responses include `Retry-After` and `429 RATE_LIMITED`.
@@ -322,6 +324,7 @@ Full request/response schemas: `docs/WORKER-CONTRACTS.md`. All require worker HM
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/internal/workers/register` | One-time registration with bootstrap token |
+| POST | `/internal/workers/heartbeat` | Worker liveness + capability refresh (DF-016) |
 | POST | `/internal/jobs/claim` | Atomically lease a job |
 | POST | `/internal/jobs/{job}/step` | Report step transition (addition to blueprint §4.8) |
 | GET | `/internal/jobs/{job}/config` | Fetch runtime env values + health rules (deploy only) |
@@ -330,10 +333,10 @@ Full request/response schemas: `docs/WORKER-CONTRACTS.md`. All require worker HM
 | POST | `/internal/jobs/{job}/complete` | Report success with artifact facts |
 | POST | `/internal/jobs/{job}/fail` | Report failure with a code |
 
-Worker endpoints return `204` for empty success, never redirect, and never render HTML. Worker liveness heartbeat
-(`POST /internal/workers/heartbeat`) and job-start acknowledgement (`POST /internal/jobs/{job}/start`) are
-intentionally absent from contract v1: they are specced by their implementing tasks (DF-016 registration/heartbeat,
-DF-017 leasing) rather than frozen here without payloads.
+Worker endpoints return `204` for empty success, never redirect, and never render HTML. Job-start acknowledgement
+(`POST /internal/jobs/{job}/start`) is intentionally absent from contract v1: it is specced by DF-017 (leasing)
+rather than frozen here without payloads. Worker liveness heartbeat was specced by DF-016
+(`worker-heartbeat-*.schema.json`).
 
 ---
 

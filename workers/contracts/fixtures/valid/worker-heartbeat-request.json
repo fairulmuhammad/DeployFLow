@@ -1,0 +1,6 @@
+{
+  "version": "0.2.0",
+  "capabilities": {"buildkit": "rootless", "platforms": ["linux/amd64", "linux/arm64"]},
+  "labels": {"host": "df-host-1", "zone": "local"},
+  "max_concurrency": 2
+}

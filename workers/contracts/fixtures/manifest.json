@@ -34,6 +34,11 @@
     {"fixture": "valid/heartbeat-response-cancel.json", "schema": "heartbeat-response.schema.json", "valid": true},
     {"fixture": "invalid/claim-build-absolute-dockerfile.json", "schema": "claim-response.schema.json", "valid": false},
     {"fixture": "invalid/claim-build-drive-dockerfile.json", "schema": "claim-response.schema.json", "valid": false},
-    {"fixture": "invalid/config-response-control-health-path.json", "schema": "config-response.schema.json", "valid": false}
+    {"fixture": "invalid/config-response-control-health-path.json", "schema": "config-response.schema.json", "valid": false},
+    {"fixture": "valid/worker-heartbeat-request.json", "schema": "worker-heartbeat-request.schema.json", "valid": true},
+    {"fixture": "valid/worker-heartbeat-request-empty.json", "schema": "worker-heartbeat-request.schema.json", "valid": true},
+    {"fixture": "valid/worker-heartbeat-response.json", "schema": "worker-heartbeat-response.schema.json", "valid": true},
+    {"fixture": "invalid/worker-heartbeat-request-unknown-field.json", "schema": "worker-heartbeat-request.schema.json", "valid": false},
+    {"fixture": "invalid/worker-heartbeat-request-zero-concurrency.json", "schema": "worker-heartbeat-request.schema.json", "valid": false}
   ]
 }
