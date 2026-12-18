@@ -1,0 +1,41 @@
+{
+  "data": {
+    "job_id": "0192f105-0015-4015-8015-000000000015",
+    "job_type": "rollback",
+    "contract_version": 1,
+    "lease_token": "0192f1ac-0016-4016-8016-000000000016",
+    "lease_expires_at": "2026-11-05T12:01:30Z",
+    "deployment_id": "0192f103-0007-4007-8007-000000000007",
+    "organization_id": "0192e000-0003-4003-8003-000000000003",
+    "attempt": 1,
+    "max_attempts": 2,
+    "environment": {
+      "id": "0192e100-0005-4005-8005-000000000005",
+      "name": "staging",
+      "public_host": "api.staging.apps.deployflow.test"
+    },
+    "image": {
+      "uri": "registry.local:5000/acme/api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "runtime": {
+      "container_port": 8080,
+      "env_keys": ["APP_ENV"],
+      "resources": {"cpu": 1.0, "memory_mb": 512, "pids": 256}
+    },
+    "health": {
+      "path": "/health",
+      "port": 8080,
+      "interval_seconds": 5,
+      "timeout_seconds": 2,
+      "retries": 12,
+      "startup_grace_seconds": 10,
+      "success_statuses": [200]
+    },
+    "strategy": {"type": "blue_green", "slots": ["blue", "green"]},
+    "callback": {"base_url": "https://deployflow.internal"}
+  },
+  "meta": {
+    "request_id": "0192f0c4-0020-4020-8020-000000000020"
+  }
+}

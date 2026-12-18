@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/fail.schema.json",
+  "title": "Job failure report (WORKER-CONTRACTS §10)",
+  "description": "POST /internal/jobs/{job}/fail. The code must exist in docs/ERROR-CODES.md and be valid for the step; unknown codes are replaced with INTERNAL_ERROR by the control plane. Existence/per-step validity is enforced by the contract harness and DF-017+, not by shape alone.",
+  "type": "object",
+  "required": ["lease_token", "code", "message", "step", "retriable"],
+  "properties": {
+    "lease_token": { "$ref": "common.schema.json#/$defs/leaseToken" },
+    "code": { "$ref": "common.schema.json#/$defs/failureCode" },
+    "message": {
+      "description": "Sanitized human sentence, no secrets or host paths (ERROR-CODES rule 2).",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "step": { "$ref": "common.schema.json#/$defs/stepName" },
+    "retriable": { "type": "boolean" }
+  },
+  "additionalProperties": false
+}

@@ -322,9 +322,7 @@ Full request/response schemas: `docs/WORKER-CONTRACTS.md`. All require worker HM
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/internal/workers/register` | One-time registration with bootstrap token |
-| POST | `/internal/workers/heartbeat` | Worker liveness + capabilities refresh |
 | POST | `/internal/jobs/claim` | Atomically lease a job |
-| POST | `/internal/jobs/{job}/start` | Acknowledge start |
 | POST | `/internal/jobs/{job}/step` | Report step transition (addition to blueprint §4.8) |
 | GET | `/internal/jobs/{job}/config` | Fetch runtime env values + health rules (deploy only) |
 | POST | `/internal/jobs/{job}/logs` | Upload a log chunk |
@@ -332,7 +330,10 @@ Full request/response schemas: `docs/WORKER-CONTRACTS.md`. All require worker HM
 | POST | `/internal/jobs/{job}/complete` | Report success with artifact facts |
 | POST | `/internal/jobs/{job}/fail` | Report failure with a code |
 
-Worker endpoints return `204` for empty success, never redirect, and never render HTML.
+Worker endpoints return `204` for empty success, never redirect, and never render HTML. Worker liveness heartbeat
+(`POST /internal/workers/heartbeat`) and job-start acknowledgement (`POST /internal/jobs/{job}/start`) are
+intentionally absent from contract v1: they are specced by their implementing tasks (DF-016 registration/heartbeat,
+DF-017 leasing) rather than frozen here without payloads.
 
 ---
 

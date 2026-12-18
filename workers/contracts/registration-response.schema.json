@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/registration-response.schema.json",
+  "title": "Worker registration response (WORKER-CONTRACTS §2)",
+  "description": "The worker_secret is returned exactly once and never retrievable again.",
+  "type": "object",
+  "required": ["data", "meta"],
+  "properties": {
+    "data": {
+      "type": "object",
+      "required": ["worker_id", "worker_secret", "expires_at"],
+      "properties": {
+        "worker_id": { "$ref": "common.schema.json#/$defs/uuid" },
+        "worker_secret": {
+          "type": "string",
+          "pattern": "^dfw_[A-Za-z0-9_-]+$"
+        },
+        "expires_at": { "$ref": "common.schema.json#/$defs/timestamp" }
+      },
+      "additionalProperties": false
+    },
+    "meta": { "$ref": "common.schema.json#/$defs/meta" }
+  },
+  "additionalProperties": false
+}

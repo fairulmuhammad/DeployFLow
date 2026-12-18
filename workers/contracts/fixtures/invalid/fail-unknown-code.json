@@ -1,0 +1,7 @@
+{
+  "lease_token": "0192f1ab-0013-4013-8013-000000000013",
+  "code": "NOPE_FAILED",
+  "message": "Something unexplained broke.",
+  "step": "health_check",
+  "retriable": false
+}

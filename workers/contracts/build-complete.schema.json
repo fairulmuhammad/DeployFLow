@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/build-complete.schema.json",
+  "title": "Build completion report (WORKER-CONTRACTS §5)",
+  "description": "POST /internal/jobs/{job}/complete for a build job. The deployable artifact is the digest (I-5); tags are never reported as the artifact. The control plane additionally verifies the digest belongs to the pushed manifest (DF-019). Completion reports success facts only — failed steps are reported via POST /internal/jobs/{job}/fail.",
+  "type": "object",
+  "required": ["lease_token", "image_uri", "image_digest", "steps"],
+  "properties": {
+    "lease_token": { "$ref": "common.schema.json#/$defs/leaseToken" },
+    "image_uri": { "$ref": "common.schema.json#/$defs/imageUri" },
+    "image_digest": { "$ref": "common.schema.json#/$defs/digest" },
+    "manifest_sha256": { "$ref": "common.schema.json#/$defs/digest" },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "status"],
+        "properties": {
+          "name": { "type": "string", "enum": ["clone", "build", "push"] },
+          "status": { "type": "string", "enum": ["succeeded"] }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

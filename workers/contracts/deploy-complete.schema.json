@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/deploy-complete.schema.json",
+  "title": "Deploy/rollback completion report (ARCHITECTURE §16 sequence, WORKER-CONTRACTS §6)",
+  "description": "POST /internal/jobs/{job}/complete for a deploy or rollback job: {slot, container_id, health}. Reported only after the route switch was verified (I-9); health.status is succeeded by construction — failures go through POST /internal/jobs/{job}/fail.",
+  "type": "object",
+  "required": ["lease_token", "slot", "container_id", "health"],
+  "properties": {
+    "lease_token": { "$ref": "common.schema.json#/$defs/leaseToken" },
+    "slot": { "type": "string", "enum": ["blue", "green"] },
+    "container_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "health": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "type": "string", "enum": ["succeeded"] },
+        "attempts": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

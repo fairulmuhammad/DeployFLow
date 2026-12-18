@@ -1,0 +1,35 @@
+{
+  "data": {
+    "job_id": "0192f100-0001-4001-8001-000000000001",
+    "job_type": "build",
+    "contract_version": 1,
+    "lease_token": "0192f1aa-0008-4008-8008-000000000008",
+    "lease_expires_at": "2026-11-05T12:01:30Z",
+    "deployment_id": "0192f101-0002-4002-8002-000000000002",
+    "organization_id": "0192e000-0003-4003-8003-000000000003",
+    "attempt": 1,
+    "max_attempts": 3,
+    "source": {
+      "provider": "github",
+      "installation_id": 12345678,
+      "repository": "acme/api",
+      "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+      "ref": "refs/heads/main"
+    },
+    "build": {
+      "dockerfile_path": "docker/v1..2/Dockerfile",
+      "context": "src/v1..2",
+      "platforms": ["linux/amd64"]
+    },
+    "image": {
+      "registry": "registry.local:5000",
+      "repository": "acme/api",
+      "tag": "df-0192f101-0123456"
+    },
+    "limits": {"cpu": 2, "memory_mb": 2048, "disk_mb": 10240, "timeout_seconds": 1200},
+    "callback": {"base_url": "https://deployflow.internal"}
+  },
+  "meta": {
+    "request_id": "0192f0c4-0025-4025-8025-000000000025"
+  }
+}

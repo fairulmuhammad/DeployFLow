@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/log-chunk.schema.json",
+  "title": "Log chunk upload (WORKER-CONTRACTS §9)",
+  "description": "POST /internal/jobs/{job}/logs. Note: maxLength counts characters; the 64 KiB wire limit is byte-based and enforced server-side (DF-020) — for ASCII log output they coincide.",
+  "type": "object",
+  "required": ["lease_token", "sequence", "step", "stream", "content", "truncated"],
+  "properties": {
+    "lease_token": { "$ref": "common.schema.json#/$defs/leaseToken" },
+    "sequence": { "type": "integer", "minimum": 0 },
+    "step": { "$ref": "common.schema.json#/$defs/stepName" },
+    "stream": { "type": "string", "enum": ["stdout", "stderr"] },
+    "content": { "type": "string", "maxLength": 65536 },
+    "truncated": { "type": "boolean" }
+  },
+  "additionalProperties": false
+}

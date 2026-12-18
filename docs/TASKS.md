@@ -96,10 +96,10 @@ flowchart LR
 
 ---
 
-## 3. Current position (2026-12-11)
+## 3. Current position (2026-12-17)
 
-M0–M2 complete, M3 in progress. Everything below is merged on `main`; the handoff doc for each task holds the
-implementation detail.
+M0–M3 complete, M4 in progress. Everything below the DF-015 entry is merged on `main`; the handoff doc for each task
+holds the implementation detail.
 
 | Task | Status | PR / commit | Handoff |
 |---|---|---|---|
@@ -111,8 +111,8 @@ implementation detail.
 | DF-013 Environments | Merged | #9 | `docs/agents/DF-013-step-by-step.md` |
 | Dev tooling — test database + demo seeder | Merged | #11 | `docs/TESTING.md` §1, `AGENTS.md` §6 |
 
-**DF-014 — encrypted environment variables is implemented on `feat/DF-014-environment-variables` (PR pending).** It
-is the last M3 task and unblocks M4 (worker contract needs the variable contract). Do not start DF-015 before it merges.
+**DF-014 — encrypted environment variables merged (PR #13).** It was the last M3 task and unblocked M4. DF-015
+(worker contract + schemas) is implemented on `feat/DF-015-worker-contracts`.
 
 ### 3.1 Carry-over notes
 
@@ -139,7 +139,7 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   host is metadata only.
 - `EnvironmentDeploymentGate` has no production caller yet; DF-023/DF-025 must run it before creating a deployment.
 
-**DF-014 — variables (PR pending)**
+**DF-014 — variables (merged, PR #13)**
 - Implemented on `feat/DF-014-environment-variables`: encrypted cast, write-only API, reserved-key rejection, key-only
   audit rows, `RedactionTest`, and the `Environments/Show` variables table.
 - Gate: targeted Pest **94 / 445**, full Pest **338 / 1566**, Pint **204 files**, PHPStan L8, `tsc --noEmit`,
@@ -150,6 +150,21 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   ADR-012's Inertia-first transport; reconcile in an ADR before broadening the public API.
 - Known gaps: `Redactor` has no production caller until M4/M6; variable lists are unpaginated; SEC-14 is a
   configuration guard, not a runtime build-arg proof (DF-018).
+
+**DF-015 — worker contract + schemas**
+- Implemented on `feat/DF-015-worker-contracts`: draft 2020-12 schemas in `workers/contracts/` (`common`,
+  registration, claim, build/deploy/rollback jobs, build/deploy complete, step, logs, job heartbeat, fail, config),
+  manifest fixtures (18 valid / 15 invalid, fake secrets only), `WorkerFailureCode` enum synced to `ERROR-CODES.md`
+  §2, Pest harness `tests/Unit/Workers/WorkerContractTest.php`, worker-side stub
+  `workers/contracts/bin/validate-fixtures.php` + CI step. `opis/json-schema` added dev-only (approved exception to
+  the pinned stack; `AGENTS.md` §5 updated). Also patched `guzzlehttp/guzzle` in `composer.lock` (Dec 17 advisory;
+  separable from DF-015).
+- Gate: targeted Pest **61 / 416**, full Pest **399 / 1982**, Pint **208 files**, PHPStan L8, `tsc --noEmit`,
+  `npm run build`, contract stub 33 cases / 0 mismatches, `composer audit` clean, `git diff --check`.
+- Deliberate gaps: no payload builders or internal endpoints yet (DF-016/017) — the harness validates manifest
+  fixtures in their place; `POST /internal/workers/heartbeat` and `POST /internal/jobs/{job}/start` were removed
+  from `API.md` §7 until DF-016/017 spec their payloads; the log `content` limit is character-based in schema
+  (byte limit enforced in DF-020); digest/uri cross-field equality is asserted by the harness, not schema.
 
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/step-report.schema.json",
+  "title": "Step report (WORKER-CONTRACTS §8)",
+  "description": "POST /internal/jobs/{job}/step. Ordering is validated server-side (409 STATE_CONFLICT); metadata must not contain secrets or host paths.",
+  "type": "object",
+  "required": ["lease_token", "step", "status", "attempt"],
+  "properties": {
+    "lease_token": { "$ref": "common.schema.json#/$defs/leaseToken" },
+    "step": { "$ref": "common.schema.json#/$defs/stepName" },
+    "status": { "$ref": "common.schema.json#/$defs/stepStatus" },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "error_code": {
+      "anyOf": [
+        { "type": "null" },
+        { "$ref": "common.schema.json#/$defs/failureCode" }
+      ]
+    },
+    "metadata": { "type": "object" }
+  },
+  "additionalProperties": false
+}
