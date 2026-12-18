@@ -98,7 +98,7 @@ Ownership rule: `workers/` must not import control-plane internals. They speak H
 | Routing | Traefik 3 | file-provider dynamic config for blue-green switching |
 | Registry | `registry:2` (dev) / GHCR (prod) | behind `RegistryGateway` |
 | Object storage | MinIO (dev) / S3-compatible (prod) | logs |
-| Tests | Pest 4, Larastan 3, Pint | CI gates |
+| Tests | Pest 4, Larastan 3, Pint, `opis/json-schema` (dev-only, DF-015 contract validation) | CI gates |
 | Scans | Trivy, Composer audit, `npm audit` | CI gates |
 
 Adding or bumping a major version requires an ADR note.
@@ -262,7 +262,7 @@ From blueprint §14, plus local additions:
   Targeted `EnvironmentManagementTest` **34 / 115**; full Pest **237 / 1089**; Pint **184**; PHPStan; typecheck; build;
   migration `migrate:fresh` → `migrate:rollback --step=2` → `migrate`; `git diff --check`. No variables / deployment
   execution / worker dispatch / release display. Handoff `docs/agents/DF-013-step-by-step.md`.
-- M3 in progress. DF-014 environment variables on `feat/DF-014-environment-variables` (PR pending). Additive
+- M3 complete. DF-014 environment variables merged (PR #13). Additive
   `environment_variables` migration + composite tenant FK; `EnvironmentVariable` encrypted cast + hidden payload;
   `EnvironmentVariableKey`; `ListEnvironmentVariables`, `UpsertEnvironmentVariables`, `DeleteEnvironmentVariable`;
   `EnvironmentVariablePolicy` (`ReadSecretNames` names-only reads, `WriteSecrets` writes); `variables.index/upsert/
@@ -272,6 +272,14 @@ From blueprint §14, plus local additions:
   as submitted. Targeted Pest **94 / 445**; full Pest **338 / 1566**; Pint **204 files**;
   PHPStan L8; `tsc --noEmit`; `npm run build`; migration `migrate:fresh` → rollback → `migrate`;
   `git diff --check`. Handoff: `docs/agents/DF-014-step-by-step.md`.
+- M4 in progress. DF-015 worker contract + schemas on `feat/DF-015-worker-contracts` (PR pending). Draft 2020-12
+  schemas in `workers/contracts/` (common defs, registration, claim, build/deploy/rollback jobs, build/deploy
+  complete, step, logs, job heartbeat, fail, config) + manifest fixtures (**18 valid / 15 invalid**, fake secrets
+  only); `WorkerFailureCode` enum as the single PHP source synced to `ERROR-CODES.md` §2; Pest harness
+  `tests/Unit/Workers/WorkerContractTest.php`; worker-side stub `workers/contracts/bin/validate-fixtures.php` + CI
+  step. `opis/json-schema` added dev-only (user-approved stack exception, AGENTS §5). Targeted Pest **61 / 416**;
+  full Pest **399 / 1982**; Pint **208 files**; PHPStan L8; `tsc --noEmit`; `npm run build`; `composer audit` clean.
+  No internal endpoints or payload builders yet (DF-016/017). Handoff: `docs/agents/DF-015-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

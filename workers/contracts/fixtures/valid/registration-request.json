@@ -1,0 +1,8 @@
+{
+  "name": "build-01",
+  "type": "build",
+  "version": "0.1.0",
+  "capabilities": {"buildkit": "rootless", "platforms": ["linux/amd64"]},
+  "labels": {"host": "df-host-1"},
+  "max_concurrency": 1
+}

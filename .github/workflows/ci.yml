@@ -99,6 +99,9 @@ jobs:
       - name: Tests (Pest)
         run: php artisan test
 
+      - name: Worker contract stub (DF-015)
+        run: php workers/contracts/bin/validate-fixtures.php
+
   frontend:
     name: Frontend (types, build)
     runs-on: ubuntu-latest

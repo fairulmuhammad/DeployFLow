@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/config-response.schema.json",
+  "title": "Runtime configuration fetch response (WORKER-CONTRACTS §7)",
+  "description": "GET /internal/jobs/{job}/config. The ONLY worker-contract payload that may contain secret values in env. Deploy/rollback jobs with a live lease only; Cache-Control: no-store; access is audited with keys only (DF-022). Fixtures use fake values only.",
+  "type": "object",
+  "required": ["data", "meta"],
+  "properties": {
+    "data": {
+      "type": "object",
+      "required": ["env", "health", "container_port"],
+      "properties": {
+        "env": {
+          "type": "object",
+          "propertyNames": { "$ref": "common.schema.json#/$defs/envKey" },
+          "additionalProperties": { "type": "string" }
+        },
+        "health": { "$ref": "common.schema.json#/$defs/health" },
+        "container_port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      },
+      "additionalProperties": false
+    },
+    "meta": { "$ref": "common.schema.json#/$defs/meta" }
+  },
+  "additionalProperties": false
+}

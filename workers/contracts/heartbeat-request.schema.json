@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/heartbeat-request.schema.json",
+  "title": "Job heartbeat request (WORKER-CONTRACTS §10)",
+  "description": "POST /internal/jobs/{job}/heartbeat. Renews the lease (90 s); the response carries the new expiry and any cancellation request.",
+  "type": "object",
+  "required": ["lease_token"],
+  "properties": {
+    "lease_token": { "$ref": "common.schema.json#/$defs/leaseToken" },
+    "progress": {
+      "type": "object",
+      "required": ["step", "percent"],
+      "properties": {
+        "step": { "$ref": "common.schema.json#/$defs/stepName" },
+        "percent": { "type": "number", "minimum": 0, "maximum": 100 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,22 @@
+{
+  "data": {
+    "env": {
+      "APP_ENV": "staging"
+    },
+    "health": {
+      "path": "/health\u0001check",
+      "port": 8080,
+      "interval_seconds": 5,
+      "timeout_seconds": 2,
+      "retries": 12,
+      "startup_grace_seconds": 10,
+      "success_statuses": [
+        200
+      ]
+    },
+    "container_port": 8080
+  },
+  "meta": {
+    "request_id": "0192f0c4-0030-4030-8030-000000000030"
+  }
+}

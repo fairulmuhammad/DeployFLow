@@ -1,0 +1,10 @@
+{
+  "data": {
+    "worker_id": "0192f0c4-0009-4009-8009-000000000009",
+    "worker_secret": "dfw_fixtureWorkerSecretValue00",
+    "expires_at": "2027-02-01T00:00:00Z"
+  },
+  "meta": {
+    "request_id": "0192f0c4-0010-4010-8010-000000000010"
+  }
+}

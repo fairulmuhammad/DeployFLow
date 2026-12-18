@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/build-job.schema.json",
+  "title": "Build job payload (WORKER-CONTRACTS §5)",
+  "description": "Job payload delivered inside the claim response when job_type is build. Contains NO runtime secret values (I-4); build_args never derive from environment_variables (SEC-14).",
+  "type": "object",
+  "required": ["job_id", "job_type", "contract_version", "lease_token", "lease_expires_at", "deployment_id", "organization_id", "attempt", "max_attempts", "source", "build", "image", "limits", "callback"],
+  "properties": {
+    "job_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "job_type": { "const": "build" },
+    "contract_version": { "const": 1 },
+    "lease_token": { "$ref": "common.schema.json#/$defs/leaseToken" },
+    "lease_expires_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "deployment_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "organization_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "max_attempts": { "type": "integer", "minimum": 1, "maximum": 10 },
+    "source": {
+      "type": "object",
+      "required": ["provider", "installation_id", "repository", "commit_sha", "ref"],
+      "properties": {
+        "provider": { "const": "github" },
+        "installation_id": { "type": "integer", "minimum": 1 },
+        "repository": {
+          "description": "Repository full name (owner/repo), never an internal UUID.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+        },
+        "commit_sha": { "$ref": "common.schema.json#/$defs/commitSha" },
+        "ref": {
+          "description": "Metadata only; the worker must check out commit_sha exactly.",
+          "type": "string",
+          "pattern": "^refs/[^\\s]+$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "build": {
+      "type": "object",
+      "required": ["dockerfile_path", "context", "platforms"],
+      "properties": {
+        "dockerfile_path": {
+          "description": "Repository-relative Dockerfile path mirroring ApplicationBuildConfiguration: not '.', no complete '..' segment ('..' inside a segment name is allowed), no leading /, ~ or drive letter, no backslash; interior spaces allowed. ASCII control characters are rejected — intentionally stricter than the VO (which rejects only NUL).",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!~)(?![A-Za-z]:)(?!\\.$)(?!(?:[^/]*/)*\\.\\.(?:/|$))(?=.*\\S)[^\\\\\\x00-\\x1F\\x7F]+$"
+        },
+        "context": {
+          "description": "Repository-relative build context mirroring ApplicationBuildConfiguration: '.' allowed; no complete '..' segment, leading /, ~ or drive letter, or backslash. ASCII control characters are rejected — intentionally stricter than the VO (which rejects only NUL).",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!~)(?![A-Za-z]:)(?!(?:[^/]*/)*\\.\\.(?:/|$))(?=.*\\S)[^\\\\\\x00-\\x1F\\x7F]+$"
+        },
+        "target": { "type": ["string", "null"] },
+        "platforms": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9]+/[a-z0-9_]+$" }
+        },
+        "build_args": {
+          "description": "Control-plane-injected build args only. Never derived from environment_variables (SEC-14). Values are plain strings here because they are build-time, non-secret configuration.",
+          "type": "object",
+          "propertyNames": { "$ref": "common.schema.json#/$defs/envKey" },
+          "additionalProperties": { "type": "string" }
+        },
+        "cache": {
+          "type": "object",
+          "required": ["enabled", "scope"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "scope": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "image": {
+      "type": "object",
+      "required": ["registry", "repository", "tag"],
+      "properties": {
+        "registry": {
+          "description": "Registry host[:port]. Allowlist membership is enforced by the control plane (DF-019), not by shape.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9.-]+(:[0-9]+)?$"
+        },
+        "repository": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._/-]*$" },
+        "tag": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$" }
+      },
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "required": ["cpu", "memory_mb", "disk_mb", "timeout_seconds"],
+      "properties": {
+        "cpu": { "type": "number", "exclusiveMinimum": 0 },
+        "memory_mb": { "type": "integer", "minimum": 1 },
+        "disk_mb": { "type": "integer", "minimum": 1 },
+        "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 3600 }
+      },
+      "additionalProperties": false
+    },
+    "callback": { "$ref": "common.schema.json#/$defs/callback" }
+  },
+  "additionalProperties": false
+}

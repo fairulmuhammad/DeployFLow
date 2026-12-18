@@ -1,0 +1,21 @@
+{
+  "data": {
+    "env": {
+      "APP_ENV": "staging",
+      "DATABASE_URL": "postgres://fixture-user:fixture-password@db.invalid:5432/fixture-db"
+    },
+    "health": {
+      "path": "/health",
+      "port": 8080,
+      "interval_seconds": 5,
+      "timeout_seconds": 2,
+      "retries": 12,
+      "startup_grace_seconds": 10,
+      "success_statuses": [200]
+    },
+    "container_port": 8080
+  },
+  "meta": {
+    "request_id": "0192f0c4-0019-4019-8019-000000000019"
+  }
+}

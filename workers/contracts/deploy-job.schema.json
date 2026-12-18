@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/deploy-job.schema.json",
+  "title": "Deploy job payload (WORKER-CONTRACTS §6)",
+  "description": "Job payload delivered inside the claim response when job_type is deploy. Carries env var NAMES only; values are fetched separately via GET /internal/jobs/{job}/config (§7, I-4).",
+  "type": "object",
+  "required": ["job_id", "job_type", "contract_version", "lease_token", "lease_expires_at", "deployment_id", "organization_id", "attempt", "max_attempts", "environment", "image", "runtime", "health", "strategy", "callback"],
+  "properties": {
+    "job_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "job_type": { "const": "deploy" },
+    "contract_version": { "const": 1 },
+    "lease_token": { "$ref": "common.schema.json#/$defs/leaseToken" },
+    "lease_expires_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "deployment_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "organization_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "max_attempts": { "type": "integer", "minimum": 1, "maximum": 10 },
+    "environment": {
+      "type": "object",
+      "required": ["id", "name", "public_host"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/uuid" },
+        "name": { "type": "string", "minLength": 1 },
+        "public_host": { "type": "string", "pattern": "^[A-Za-z0-9.-]+$" }
+      },
+      "additionalProperties": false
+    },
+    "image": {
+      "type": "object",
+      "required": ["uri", "digest"],
+      "properties": {
+        "uri": { "$ref": "common.schema.json#/$defs/imageUri" },
+        "digest": { "$ref": "common.schema.json#/$defs/digest" }
+      },
+      "additionalProperties": false
+    },
+    "runtime": {
+      "type": "object",
+      "required": ["container_port", "env_keys", "resources"],
+      "properties": {
+        "container_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "env_keys": {
+          "description": "Names only. Values arrive via the config fetch (§7).",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "common.schema.json#/$defs/envKey" }
+        },
+        "resources": {
+          "type": "object",
+          "required": ["cpu", "memory_mb", "pids"],
+          "properties": {
+            "cpu": { "type": "number", "exclusiveMinimum": 0 },
+            "memory_mb": { "type": "integer", "minimum": 1 },
+            "pids": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "read_only_rootfs": { "type": "boolean" },
+        "user": { "type": "string", "pattern": "^[0-9]+:[0-9]+$" }
+      },
+      "additionalProperties": false
+    },
+    "health": { "$ref": "common.schema.json#/$defs/health" },
+    "strategy": {
+      "type": "object",
+      "required": ["type", "slots"],
+      "properties": {
+        "type": { "const": "blue_green" },
+        "slots": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["blue", "green"] }
+        },
+        "previous_release": {
+          "type": ["object", "null"],
+          "properties": {
+            "release_id": { "$ref": "common.schema.json#/$defs/uuid" },
+            "slot": { "type": "string", "enum": ["blue", "green"] },
+            "image_uri": { "$ref": "common.schema.json#/$defs/imageUri" }
+          },
+          "required": ["release_id", "slot", "image_uri"],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "callback": { "$ref": "common.schema.json#/$defs/callback" }
+  },
+  "additionalProperties": false
+}

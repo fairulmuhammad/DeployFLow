@@ -1,0 +1,7 @@
+{
+  "lease_token": "0192f1ab-0013-4013-8013-000000000013",
+  "code": "HEALTH_CHECK_FAILED",
+  "message": "Health check returned 502 for 12 attempts.",
+  "step": "health_check",
+  "retriable": false
+}

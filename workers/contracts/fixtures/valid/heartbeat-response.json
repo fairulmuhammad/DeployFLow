@@ -1,0 +1,10 @@
+{
+  "data": {
+    "lease_expires_at": "2026-11-05T12:03:00Z",
+    "cancel_requested": false,
+    "cancel_deadline": null
+  },
+  "meta": {
+    "request_id": "0192f0c4-0018-4018-8018-000000000018"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "lease_token": "0192f1ab-0013-4013-8013-000000000013",
+  "slot": "green",
+  "container_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "health": {"status": "succeeded", "attempts": 3}
+}

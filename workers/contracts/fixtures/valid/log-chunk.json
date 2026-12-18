@@ -1,0 +1,8 @@
+{
+  "lease_token": "0192f1aa-0008-4008-8008-000000000008",
+  "sequence": 42,
+  "step": "build",
+  "stream": "stdout",
+  "content": "Step 1/8 : FROM node:22-alpine\n",
+  "truncated": false
+}

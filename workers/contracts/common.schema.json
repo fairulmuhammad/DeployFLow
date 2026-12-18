@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/common.schema.json",
+  "title": "DeployFlow worker contract — shared definitions",
+  "description": "Canonical shared definitions for every worker-contract schema. Other schemas reference these with relative $refs (e.g. \"common.schema.json#/$defs/uuid\") resolved against their absolute $id bases; both runners map the https://deployflow.internal/contracts/ prefix to local files (see tests/Unit/Workers/WorkerContractTest.php).",
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "timestamp": {
+      "description": "RFC 3339 date-time with range-tightened fields. Day-per-month validity (e.g. Feb 31) relies on the format assertion, which the current runners enable; the pattern alone guarantees field ranges.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"
+    },
+    "commitSha": {
+      "description": "Full 40-char lowercase hex Git commit SHA. A branch name is metadata only (WORKER-CONTRACTS §5).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "digest": {
+      "description": "Content digest, sha256 only in contract v1 (I-5).",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "imageUri": {
+      "description": "Image reference pinned by digest: <registry>[:<port>]/<repository>@sha256:<64hex>. Tag-only references are invalid (SEC-18). Repository grammar aligns with the build-job image repository pattern; stricter registry-side normalization is DF-019.",
+      "type": "string",
+      "pattern": "^[^@\\s/]+/[a-z0-9]+(?:[._/-]+[a-z0-9]+)*@sha256:[0-9a-f]{64}$"
+    },
+    "leaseToken": {
+      "$ref": "#/$defs/uuid"
+    },
+    "stepName": {
+      "description": "Worker step names (WORKER-CONTRACTS §8). Order here is the canonical listing order, not execution order.",
+      "type": "string",
+      "enum": ["clone", "build", "push", "pull", "deploy", "health_check", "activate"]
+    },
+    "stepStatus": {
+      "type": "string",
+      "enum": ["running", "succeeded", "failed"]
+    },
+    "failureCode": {
+      "description": "Upper-snake-case failure code. Existence and per-step validity are checked against docs/ERROR-CODES.md by the contract harness (codes are written by the control plane; see WorkerFailureCode).",
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$"
+    },
+    "envKey": {
+      "description": "Environment variable name (same grammar and 255-char limit as EnvironmentVariableKey). Reserved runtime keys (PATH, PORT, HOME, HOSTNAME, LD_*, DYLD_*) are rejected at variable-write time, not by this shape.",
+      "type": "string",
+      "maxLength": 255,
+      "pattern": "^[A-Z_][A-Z0-9_]*$"
+    },
+    "meta": {
+      "type": "object",
+      "required": ["request_id"],
+      "properties": {
+        "request_id": { "$ref": "#/$defs/uuid" }
+      },
+      "additionalProperties": true
+    },
+    "health": {
+      "type": "object",
+      "required": ["path", "port", "interval_seconds", "timeout_seconds", "retries", "startup_grace_seconds", "success_statuses"],
+      "properties": {
+        "path": {
+          "description": "Absolute HTTP path mirroring HealthCheckPath: starts with /, no query/fragment/backslash/whitespace/control characters, and no complete '..' segment (a '..' substring inside a segment name is allowed). Control/whitespace rejection is intentionally stricter than the byte-oriented VO for some Unicode whitespace.",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^/(?!(?:[^/]*/)*\\.\\.(?:/|$))[^\\\\?#\\x00-\\x1F\\x7F\\s]*$"
+        },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "interval_seconds": { "type": "integer", "minimum": 1 },
+        "timeout_seconds": { "type": "integer", "minimum": 1 },
+        "retries": { "type": "integer", "minimum": 0 },
+        "startup_grace_seconds": { "type": "integer", "minimum": 0 },
+        "success_statuses": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 100, "maximum": 599 }
+        }
+      },
+      "additionalProperties": false
+    },
+    "callback": {
+      "type": "object",
+      "required": ["base_url"],
+      "properties": {
+        "base_url": { "type": "string", "minLength": 1, "format": "uri" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

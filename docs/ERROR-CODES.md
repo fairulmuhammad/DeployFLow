@@ -102,7 +102,7 @@ in this table). `failure_reason` is a sanitized human sentence without secrets.
 | `health_check` | `PORT_NOT_LISTENING`, `HEALTH_CHECK_FAILED`, `HEALTH_CHECK_TIMEOUT` |
 | `activate` | `TRAFFIC_SWITCH_FAILED`, `ROUTE_VERIFY_FAILED`, `ACTIVATION_CONFLICT` |
 | `rollback` | `ROLLBACK_FAILED`, `ROLLBACK_TARGET_INVALID` |
-| any | `WORKER_LOST`, `LEASE_EXPIRED`, `CANCELLED`, `STUCK_DEPLOYMENT`, `INTERNAL_ERROR` |
+| `any` | `WORKER_LOST`, `LEASE_EXPIRED`, `CANCELLED`, `STUCK_DEPLOYMENT`, `INTERNAL_ERROR` |
 
 ---
 

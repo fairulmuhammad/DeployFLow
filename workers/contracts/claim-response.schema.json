@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deployflow.internal/contracts/claim-response.schema.json",
+  "title": "Job claim response (WORKER-CONTRACTS §4)",
+  "description": "200 with a leased job payload in data, or 204 with no body when nothing is claimable (204 has no schema). data is exactly one of the build/deploy/rollback job payloads.",
+  "type": "object",
+  "required": ["data", "meta"],
+  "properties": {
+    "data": {
+      "oneOf": [
+        { "$ref": "build-job.schema.json" },
+        { "$ref": "deploy-job.schema.json" },
+        { "$ref": "rollback-job.schema.json" }
+      ]
+    },
+    "meta": { "$ref": "common.schema.json#/$defs/meta" }
+  },
+  "additionalProperties": false
+}

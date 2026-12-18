@@ -5,7 +5,8 @@ Normative interface between the control plane and the two execution services.
 - Build worker: `workers/build-worker`
 - Deployment agent: `workers/deployment-agent`
 - Transport: HTTPS, JSON, contract version `1`.
-- Source of truth for types: JSON Schemas in `workers/contracts/` (created in DF-015). This document explains them.
+- Source of truth for types: JSON Schemas in `workers/contracts/` (created in DF-015; see `workers/contracts/README.md`
+  for layout, evolution rules, and how to run the harness/stub). This document explains them.
 
 Changes are **additive only** within version 1. Removing/renaming a field requires `contract_version: 2` and a
 migration plan (I-14).
@@ -174,7 +175,7 @@ secrets, environment-derived values, shell snippets, absolute paths, parent trav
     "cache": {"enabled": true, "scope": "app-0192e0"}
   },
   "image": {
-    "registry": "registry.internal:5000",
+    "registry": "registry.local:5000",
     "repository": "acme/api",
     "tag": "df-0192f1ab-0123456"
   },
@@ -204,7 +205,7 @@ POST /internal/jobs/{job}/complete
 
 {
   "lease_token": "0192f1aa-...",
-  "image_uri": "registry.internal:5000/acme/api@sha256:<64hex>",
+  "image_uri": "registry.local:5000/acme/api@sha256:<64hex>",
   "image_digest": "sha256:<64hex>",
   "steps": [{"name": "clone", "status": "succeeded"}, {"name": "build", "status": "succeeded"}, {"name": "push", "status": "succeeded"}]
 }
@@ -230,7 +231,7 @@ Server verifies: digest format, registry host allowlist, digest belongs to the p
     "public_host": "api.staging.deployflow.test"
   },
   "image": {
-    "uri": "registry.internal:5000/acme/api@sha256:<64hex>",
+    "uri": "registry.local:5000/acme/api@sha256:<64hex>",
     "digest": "sha256:<64hex>"
   },
   "runtime": {
@@ -255,7 +256,7 @@ Server verifies: digest format, registry host allowlist, digest belongs to the p
     "previous_release": {
       "release_id": "0192e9...",
       "slot": "blue",
-      "image_uri": "registry.internal:5000/acme/api@sha256:<64hex>"
+      "image_uri": "registry.local:5000/acme/api@sha256:<64hex>"
     }
   },
   "callback": {"base_url": "https://deployflow.internal"}
@@ -370,7 +371,11 @@ POST /internal/jobs/{job}/fail
 ```
 
 The code must exist in `docs/ERROR-CODES.md` and be valid for the step. Unknown codes are replaced with
-`INTERNAL_ERROR` and logged.
+`INTERNAL_ERROR` and logged. Two control-plane derivations apply: (1) the rollback-stage codes
+(`ROLLBACK_FAILED`, `ROLLBACK_TARGET_INVALID`) are never worker-reported — `rollback` is not a worker step, a
+rollback job reports step-specific codes, and the control plane derives rollback failures itself; (2) retryability
+is derived from the `ERROR-CODES.md` retryable column (single PHP source: `WorkerFailureCode::isRetryable()`), so
+the worker's `retriable` field is advisory and must not drive control-plane retry decisions.
 
 ---
 
@@ -453,3 +458,13 @@ CI validates both implementations against `workers/contracts/*.schema.json`:
 4. Round-trip tests cover digest format, step order, and error codes.
 
 Any change to this document without a schema/contract test change is an incomplete PR (I-14).
+
+**Status (DF-015, implemented):** schemas in `workers/contracts/*.schema.json` (draft 2020-12; layout and evolution
+rules in `workers/contracts/README.md`), fixtures + `fixtures/manifest.json` as the single expectation source.
+Control-plane harness: `tests/Unit/Workers/WorkerContractTest.php` (runs in CI via `php artisan test`) — validates
+every manifest fixture, cross-checks failure codes against `docs/ERROR-CODES.md` §2 via the `WorkerFailureCode`
+enum, pins step vocabulary/order, and asserts digest cross-field agreement beyond shape. Worker-side stub:
+`workers/contracts/bin/validate-fixtures.php` (CI step in the PHP job) validates the same manifest outside Laravel.
+Until DF-017, item 1 above is satisfied by the manifest fixtures (no payload builders exist yet). Strictness
+decision for v1: `additionalProperties: false` on contract objects; adding an optional field is additive but still
+requires both sides updated in the same PR.
