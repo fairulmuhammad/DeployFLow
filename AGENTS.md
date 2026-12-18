@@ -295,6 +295,14 @@ From blueprint §14, plus local additions:
   schemas (offline revival exempt from the status check, `draining` preserved); `MarkOfflineWorkers` sweep every
   minute; registration throttled 5/min/IP. Targeted Pest **108 / 605**; full Pest **446 / 2171**; Pint **233 files**;
   PHPStan L8. No revocation endpoint or worker audit yet (DF-022). Handoff: `docs/agents/DF-016-step-by-step.md`.
+- M4 in progress. DF-017 job leasing + reaper on `feat/DF-017-leasing`. `deployments` substrate pulled forward per
+  DATA-MODEL (composite FKs, partial-unique idempotency, checks; state machine still DF-021) + `worker_jobs`
+  (composite FK, partial unique one-live-lease per `(deployment_id, job_type)`); claim via transactional
+  `FOR UPDATE SKIP LOCKED` (worker-type eligibility ∩ declared types, capacity-bounded, draining → 204, envelope
+  synthesized from the stored payload); lease renewal with uniform `409 LEASE_LOST`; `ReapExpiredLeases` every
+  30 s (backoff requeue with `LEASE_EXPIRED`, else `failed` + `WORKER_LOST` incl. deployment propagation).
+  Targeted Pest **138 / 722**; full Pest **476 / 2288**; Pint **257 files**; PHPStan L8. No `start` endpoint yet
+  (DF-018). Handoff: `docs/agents/DF-017-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

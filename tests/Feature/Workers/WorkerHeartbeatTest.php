@@ -6,6 +6,7 @@ use App\Domain\Workers\Actions\MarkOfflineWorkers;
 use App\Domain\Workers\Enums\WorkerStatus;
 use App\Domain\Workers\Models\Worker;
 use App\Domain\Workers\Models\WorkerCredential;
+use Carbon\CarbonImmutable;
 use Database\Factories\WorkerCredentialFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -126,6 +127,9 @@ it('does not burn a nonce on a failed signature', function (): void {
 });
 
 it('rejects timestamps outside the skew window', function (): void {
+    // Frozen clock: real elapsed time would drift ±301s cases across the boundary.
+    $this->travelTo(CarbonImmutable::now());
+
     [$worker, $secret] = workerWithCredential();
 
     workerSignedCall($this, 'POST', '/internal/workers/heartbeat', '{}', $worker->id, $secret, (string) (now()->timestamp - 301))
@@ -235,6 +239,8 @@ it('accepts the same nonce for different workers (per-worker namespace)', functi
 });
 
 it('accepts timestamps exactly at the skew boundary', function (): void {
+    $this->travelTo(CarbonImmutable::now());
+
     [$worker, $secret] = workerWithCredential();
 
     workerSignedCall($this, 'POST', '/internal/workers/heartbeat', '{}', $worker->id, $secret, (string) (now()->timestamp - 300))

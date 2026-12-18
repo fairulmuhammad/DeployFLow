@@ -181,6 +181,22 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   organization — platform audit lands with DF-022); the sweep transitions only `online` → `offline` (DF-017 owns
   lease reaping and full state reconciliation).
 
+**DF-017 — job leasing + reaper**
+- Implemented on `feat/DF-017-leasing`: `deployments` substrate pulled forward per DATA-MODEL (full columns,
+  composite FKs, partial-unique idempotency, checks; state machine remains DF-021) + `worker_jobs` (composite FK,
+  partial unique one-live-lease per `(deployment_id, job_type)`); `POST /internal/jobs/claim`
+  (`FOR UPDATE SKIP LOCKED`, worker-type eligibility ∩ declared types, capacity = min(claim, max_concurrency) −
+  live leases, draining → 204, envelope synthesized from stored payload); `POST /internal/jobs/{job}/heartbeat`
+  renewal (uniform `409 LEASE_LOST`, cancellation from `deployments.cancellation_requested_at`);
+  `ReapExpiredLeases` every 30 s (requeue + backoff `min(30·2^(attempts-1),600)` with `LEASE_EXPIRED`, else
+  `failed` + `WORKER_LOST` incl. deployment propagation).
+- Gate: targeted Pest **138 / 722**, full Pest **476 / 2288**, Pint **257 files**, PHPStan L8, `tsc --noEmit`,
+  `npm run build`, contract stub 38/38, migration fresh → rollback → migrate, `git diff --check`.
+- Deliberate gaps: no `start` endpoint (leased → running lands in DF-018; renewal/reaper already accept both
+  states); payload builders and deployment creation are DF-021/023 (tests seed `worker_jobs` rows directly);
+  claim-time schema validation is test-time only (`opis/json-schema` is dev-only — runtime validation would need
+  it promoted); full §8 reconciliation table is DF-021.
+
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.
 - `DatabaseSeeder` still uses Faker (a dev-only dependency), so plain `php artisan db:seed` cannot run inside the

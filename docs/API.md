@@ -334,9 +334,9 @@ Full request/response schemas: `docs/WORKER-CONTRACTS.md`. All require worker HM
 | POST | `/internal/jobs/{job}/fail` | Report failure with a code |
 
 Worker endpoints return `204` for empty success, never redirect, and never render HTML. Job-start acknowledgement
-(`POST /internal/jobs/{job}/start`) is intentionally absent from contract v1: it is specced by DF-017 (leasing)
-rather than frozen here without payloads. Worker liveness heartbeat was specced by DF-016
-(`worker-heartbeat-*.schema.json`).
+(`POST /internal/jobs/{job}/start`) is intentionally absent from contract v1: DF-017 (leasing) deferred it to
+DF-018, which specs it with the build worker's first transition. Worker liveness heartbeat was specced by DF-016
+(`worker-heartbeat-*.schema.json`); job claim/renewal by DF-017.
 
 ---
 

@@ -54,6 +54,8 @@ return [
         'lease_seconds' => (int) env('WORKER_LEASE_SECONDS', 90),
         'heartbeat_seconds' => (int) env('WORKER_HEARTBEAT_SECONDS', 30),
         'offline_after_seconds' => (int) env('WORKER_OFFLINE_AFTER_SECONDS', 60),
+        'reaper_interval_seconds' => (int) env('WORKER_REAPER_INTERVAL_SECONDS', 30),
+        'cancellation_ack_seconds' => (int) env('WORKER_CANCELLATION_ACK_SECONDS', 120),
     ],
 
     'limits' => [
