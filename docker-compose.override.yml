@@ -34,22 +34,36 @@ x-dev-volumes: &dev-volumes
   - app-node-modules:/app/node_modules
   - app-bootstrap-cache:/app/bootstrap/cache
 
+# The bind mount exposes the host .env (sqlite defaults for host-side runs).
+# Under PHP's default variables_order=GPCS the container environment is not
+# in $_ENV, so Dotenv would let the host file win over the compose
+# environment (Postgres). EGPCS makes real container env take precedence.
+
 services:
   app:
     volumes: *dev-volumes
-    command: ["php", "-d", "opcache.validate_timestamps=1", "artisan", "serve", "--host=0.0.0.0", "--port=8000"]
+    # --no-reload: artisan serve otherwise strips non-passthrough env vars
+    # (DB_CONNECTION etc.) from its child server process, letting the bind-
+    # mounted host .env (sqlite) win over the compose environment. Code
+    # reload still works via the bind mount + opcache revalidation; only
+    # .env changes need a manual restart.
+    command: ["php", "-d", "variables_order=EGPCS", "-d", "opcache.validate_timestamps=1", "artisan", "serve", "--host=0.0.0.0", "--port=8000", "--no-reload"]
 
   queue:
     volumes: *dev-volumes
+    command: ["php", "-d", "variables_order=EGPCS", "artisan", "queue:work", "--tries=3", "--max-time=3600"]
 
   horizon:
     volumes: *dev-volumes
+    command: ["php", "-d", "variables_order=EGPCS", "artisan", "horizon"]
 
   scheduler:
     volumes: *dev-volumes
+    command: ["php", "-d", "variables_order=EGPCS", "artisan", "schedule:work"]
 
   migrate:
     volumes: *dev-volumes
+    command: ["php", "-d", "variables_order=EGPCS", "artisan", "migrate", "--force"]
 
 volumes:
   app-vendor:
