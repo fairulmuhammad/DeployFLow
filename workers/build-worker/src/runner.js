@@ -1,0 +1,580 @@
+/**
+ * Build worker job runner (DF-018).
+ *
+ * Scope boundary (DF-018 vs DF-019):
+ * This runner claims a build job, starts it, clones at the exact commit SHA,
+ * reports the clone/build step transitions, and builds the image into an OCI
+ * tar with rootless BuildKit. Pushing the image to the registry and reporting
+ * the image digest (POST /complete) is DF-019.
+ *
+ * The post-build phase is intentionally an injected `deps.afterBuild`
+ * strategy. When it is absent (the DF-018 default) the runner reports `build`
+ * succeeded, leaves the job in `building`, and stops cleanly WITHOUT calling
+ * `/complete` or `/fail`; the deployment stays `building` until DF-019 wires
+ * push/digest. The ephemeral workspace (including the OCI tar) is removed in
+ * the finally block, as required for every job path.
+ */
+
+import os from 'node:os';
+import path from 'node:path';
+import { cloneAtCommit, validateSource } from './clone.js';
+import { buildImage, validateBuildSpec } from './build.js';
+import { createWorkspace } from './workspace.js';
+import { runCommand, sleep as defaultSleep } from './process.js';
+import { AuthError, LeaseLostError, StateConflictError } from './http-client.js';
+import { CancelledError, CloneError } from './errors.js';
+import { createLogger, redactString, sanitizeFailureMessage } from './logger.js';
+import { mapStepFailure, reportStep } from './steps.js';
+
+const CLAIM_TYPES = Object.freeze(['build']);
+const CLONE_TIMEOUT_MS = 300_000;
+const CLONE_RETRIES = 2;
+const CLONE_BACKOFF_MS = Object.freeze([5000, 15_000]);
+const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
+const DEFAULT_LOOP_IDLE_MS = 1000;
+const DEFAULT_LOOP_ERROR_BACKOFF_MS = 1000;
+const MAX_LOOP_ERROR_BACKOFF_MS = 30_000;
+
+class LeaseLostAbort extends Error {
+  constructor() {
+    super('Lease lost.');
+    this.name = 'LeaseLostAbort';
+  }
+}
+
+/**
+ * Run one claimed build job.
+ *
+ * @param {{
+ *   job: any,
+ *   client: any,
+ *   config: any,
+ *   deps?: {
+ *     tokenProvider: { getInstallationToken: (installationId: number) => Promise<string> },
+ *     run?: typeof runCommand,
+ *     sleep?: (ms: number, signal?: AbortSignal) => Promise<void>,
+ *     log?: ReturnType<typeof createLogger>,
+ *     now?: () => number,
+ *     createWorkspace?: typeof createWorkspace,
+ *     cloneAtCommit?: typeof cloneAtCommit,
+ *     buildImage?: typeof buildImage,
+ *     afterBuild?: (context: any) => Promise<any>,
+ *     setInterval?: typeof setInterval,
+ *     clearInterval?: typeof clearInterval,
+ *   },
+ *   signal?: AbortSignal,
+ * }} options
+ * @returns {Promise<{ status: string, job_id?: string, failure?: any, [key: string]: any }>}
+ */
+export async function runJob({ job, client, config = {}, deps = {}, signal: externalSignal }) {
+  if (!job || typeof job !== 'object' || typeof job.job_id !== 'string' || typeof job.lease_token !== 'string') {
+    throw new TypeError('runJob requires a claimed job payload.');
+  }
+  if (job.job_type !== undefined && job.job_type !== 'build') {
+    throw new TypeError('Build worker only executes build jobs.');
+  }
+  if (!client || typeof client.startJob !== 'function' || typeof client.reportStep !== 'function'
+    || typeof client.heartbeatJob !== 'function' || typeof client.failJob !== 'function') {
+    throw new TypeError('runJob requires a worker client.');
+  }
+
+  const tokenProvider = deps.tokenProvider;
+  if (!tokenProvider || typeof tokenProvider.getInstallationToken !== 'function') {
+    throw new TypeError('runJob requires deps.tokenProvider.');
+  }
+
+  const runFn = typeof deps.run === 'function' ? deps.run : runCommand;
+  const sleepFn = typeof deps.sleep === 'function' ? deps.sleep : defaultSleep;
+  const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
+  const log = deps.log ?? createLogger({ secrets: [config?.workerSecret].filter(Boolean) });
+  const createWorkspaceFn = typeof deps.createWorkspace === 'function' ? deps.createWorkspace : createWorkspace;
+  const cloneFn = typeof deps.cloneAtCommit === 'function' ? deps.cloneAtCommit : cloneAtCommit;
+  const buildFn = typeof deps.buildImage === 'function' ? deps.buildImage : buildImage;
+  const setIntervalFn = typeof deps.setInterval === 'function' ? deps.setInterval : setInterval;
+  const clearIntervalFn = typeof deps.clearInterval === 'function' ? deps.clearInterval : clearInterval;
+
+  const workspaceRoot = typeof config.workspaceRoot === 'string' && config.workspaceRoot.trim() !== ''
+    ? config.workspaceRoot
+    : path.join(os.tmpdir(), 'deployflow-build-worker');
+  const heartbeatIntervalMs = Number.isFinite(config.heartbeatIntervalMs) && config.heartbeatIntervalMs > 0
+    ? Math.floor(config.heartbeatIntervalMs)
+    : DEFAULT_HEARTBEAT_INTERVAL_MS;
+  const buildkitHost = typeof config.buildkitHost === 'string' && config.buildkitHost.length > 0
+    ? config.buildkitHost
+    : undefined;
+
+  const jobId = job.job_id;
+  const leaseToken = job.lease_token;
+
+  let leaseLost = false;
+  let cancelled = false;
+  let finished = false;
+  let activeStep = 'clone';
+  let startedStep = null;
+  let percent = 0;
+  let installationToken = '';
+  /** @type {{ path: string, cleanup: () => Promise<void> } | null} */
+  let workspaceHandle = null;
+  let workspacePath = null;
+  let heartbeatTimer = null;
+  let heartbeatPromise = null;
+
+  const controller = new AbortController();
+  const currentSecrets = () => {
+    const basicCredential = installationToken
+      ? Buffer.from(`x-access-token:${installationToken}`, 'utf8').toString('base64')
+      : '';
+    return [config?.workerSecret, installationToken, basicCredential]
+      .filter((value) => typeof value === 'string' && value.length > 0);
+  };
+  const currentWorkspace = () => workspacePath ?? undefined;
+
+  const report = (step, status, options = {}) => reportStep({
+    client,
+    job,
+    step,
+    status,
+    errorCode: options.errorCode ?? null,
+    metadata: options.metadata ?? {},
+    workspace: currentWorkspace(),
+    secrets: currentSecrets(),
+  });
+
+  const abortJob = () => {
+    if (!controller.signal.aborted) controller.abort();
+  };
+
+  const markCancelled = (reason) => {
+    if (!cancelled) {
+      cancelled = true;
+      log.info('job_cancel_requested', { job_id: jobId, step: activeStep, reason });
+    }
+    abortJob();
+  };
+
+  const onExternalAbort = () => {
+    markCancelled('shutdown');
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      cancelled = true;
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const assertActive = () => {
+    if (leaseLost) throw new LeaseLostAbort();
+    if (cancelled || externalSignal?.aborted) {
+      cancelled = true;
+      throw new CancelledError('Job was cancelled.');
+    }
+  };
+
+  // 1. Acknowledge job start. A lost lease here means discard silently.
+  try {
+    await client.startJob(jobId, leaseToken);
+  } catch (error) {
+    if (error instanceof LeaseLostError) {
+      leaseLost = true;
+      log.warn('job_lease_lost', { job_id: jobId, phase: 'start' });
+      externalSignal?.removeEventListener?.('abort', onExternalAbort);
+      return { status: 'lease_lost', job_id: jobId };
+    }
+    const message = sanitizeFailureMessage(error instanceof Error ? error.message : 'Unable to start job.', {
+      secrets: currentSecrets(),
+      fallback: 'Unable to start job.',
+    });
+    log.error('job_start_failed', { job_id: jobId, code: error?.code ?? null, error: message });
+    externalSignal?.removeEventListener?.('abort', onExternalAbort);
+    return { status: 'error', job_id: jobId, error: message };
+  }
+
+  // 2. Heartbeat timer: renews the lease and pulls cancellation requests.
+  const heartbeatTick = async () => {
+    if (finished || leaseLost || cancelled || heartbeatPromise) return;
+
+    const progress = {
+      step: activeStep,
+      percent: Math.max(0, Math.min(100, Number.isFinite(percent) ? Math.round(percent) : 0)),
+    };
+
+    heartbeatPromise = (async () => {
+      try {
+        const response = await client.heartbeatJob(jobId, leaseToken, progress);
+        if (finished || leaseLost) return;
+        const heartbeat = response && typeof response === 'object'
+          && response.data && typeof response.data === 'object'
+          && Object.prototype.hasOwnProperty.call(response.data, 'cancel_requested')
+          ? response.data
+          : response;
+
+        if (heartbeat && heartbeat.cancel_requested === true) {
+          markCancelled('control_plane');
+        }
+      } catch (error) {
+        if (finished) return;
+        if (error instanceof LeaseLostError) {
+          if (!leaseLost) {
+            leaseLost = true;
+            log.warn('job_lease_lost', { job_id: jobId, phase: 'heartbeat', step: activeStep });
+          }
+          abortJob();
+          return;
+        }
+        const message = redactString(
+          error instanceof Error ? error.message : 'Heartbeat failed.',
+          currentSecrets(),
+        );
+        log.warn('job_heartbeat_failed', { job_id: jobId, code: error?.code ?? null, error: message });
+      } finally {
+        heartbeatPromise = null;
+      }
+    })();
+
+    await heartbeatPromise;
+  };
+
+  heartbeatTimer = setIntervalFn(() => {
+    void heartbeatTick();
+  }, heartbeatIntervalMs);
+
+  let outcome;
+  let started = false;
+
+  const reportFailure = async (failure) => {
+    try {
+      await client.failJob(jobId, {
+        lease_token: leaseToken,
+        code: failure.code,
+        message: failure.message,
+        step: failure.step,
+        retriable: Boolean(failure.retriable),
+      });
+      log.info('job_failed', { job_id: jobId, step: failure.step, code: failure.code });
+      return {
+        status: failure.code === 'CANCELLED' ? 'cancelled' : 'failed',
+        job_id: jobId,
+        failure,
+      };
+    } catch (error) {
+      if (error instanceof LeaseLostError) {
+        leaseLost = true;
+        log.warn('job_lease_lost', { job_id: jobId, phase: 'fail' });
+        return { status: 'lease_lost', job_id: jobId };
+      }
+      const message = sanitizeFailureMessage(
+        error instanceof Error ? error.message : 'Unable to report job failure.',
+        { secrets: currentSecrets(), workspace: currentWorkspace(), fallback: 'Unable to report job failure.' },
+      );
+      log.error('job_fail_report_failed', { job_id: jobId, error: message });
+      return {
+        status: failure.code === 'CANCELLED' ? 'cancelled' : 'failed',
+        job_id: jobId,
+        failure,
+        report_error: message,
+      };
+    }
+  };
+
+  const reportStepFailedIfNeeded = async (errorCode) => {
+    if (!startedStep) return true;
+    const stepToFail = startedStep;
+    try {
+      await report(stepToFail, 'failed', { errorCode, metadata: {} });
+      startedStep = null;
+      return true;
+    } catch (error) {
+      if (error instanceof LeaseLostError) {
+        leaseLost = true;
+        log.warn('job_lease_lost', { job_id: jobId, phase: 'step_failed_report' });
+        return false;
+      }
+      const message = sanitizeFailureMessage(
+        error instanceof Error ? error.message : 'Step report failed.',
+        { secrets: currentSecrets(), workspace: currentWorkspace(), fallback: 'Step report failed.' },
+      );
+      log.warn('job_step_report_failed', { job_id: jobId, step: stepToFail, error: message });
+      return true;
+    }
+  };
+
+  try {
+    // 3. Workspace + clone at the exact commit SHA.
+    assertActive();
+
+    activeStep = 'clone';
+    percent = 0;
+    await report('clone', 'running', { metadata: {} });
+    startedStep = 'clone';
+    assertActive();
+
+    workspaceHandle = await createWorkspaceFn(workspaceRoot);
+    workspacePath = workspaceHandle.path;
+    assertActive();
+
+    // validateSource happens inside cloneAtCommit too; validate early so an
+    // invalid payload never reaches the GitHub token endpoint.
+    const validatedSource = validateSource(job.source);
+
+    try {
+      installationToken = await tokenProvider.getInstallationToken(validatedSource.installationId);
+    } catch (error) {
+      if (error && typeof error === 'object' && error.code === 'GITHUB_UNAVAILABLE') {
+        throw new CloneError('GIT_CLONE_FAILED', 'GitHub token service is unavailable.', { retriable: true });
+      }
+      if (error && typeof error === 'object' && error.code === 'GITHUB_AUTH_FAILED') {
+        throw new CloneError('GIT_AUTH_FAILED', 'GitHub authentication failed.', { retriable: false });
+      }
+      throw new CloneError('GIT_AUTH_FAILED', 'GitHub installation token request failed.', { retriable: false });
+    }
+    assertActive();
+
+    const cloneStartedAt = now();
+    const cloneResult = await cloneFn({
+      workspace: workspacePath,
+      source: job.source,
+      token: installationToken,
+      run: runFn,
+      timeoutMs: CLONE_TIMEOUT_MS,
+      retries: CLONE_RETRIES,
+      backoffMs: [...CLONE_BACKOFF_MS],
+      sleep: sleepFn,
+      signal: controller.signal,
+    });
+    assertActive();
+    const cloneDurationMs = Math.max(0, now() - cloneStartedAt);
+    await report('clone', 'succeeded', {
+      metadata: {
+        duration_ms: Math.round(cloneDurationMs),
+        commit_sha: cloneResult?.commitSha ?? validatedSource.commitSha,
+      },
+    });
+    startedStep = null;
+    percent = 10;
+    // Attribute a late cancellation/failure to the next step: `clone` has
+    // already been reported as succeeded and must never be failed afterwards.
+    activeStep = 'build';
+    assertActive();
+
+    // 4. Build into an OCI tar with rootless BuildKit.
+    await report('build', 'running', { metadata: {} });
+    startedStep = 'build';
+    assertActive();
+
+    const spec = validateBuildSpec({ build: job.build, limits: job.limits });
+    const buildStartedAt = now();
+    const buildResult = await buildFn({
+      workspace: workspacePath,
+      spec,
+      image: job.image,
+      limits: job.limits,
+      buildkitHost,
+      run: runFn,
+      timeoutMs: spec.limits.timeoutSeconds * 1000,
+      signal: controller.signal,
+      onOutput: typeof deps.onOutput === 'function' ? deps.onOutput : undefined,
+      cacheDir: typeof deps.cacheDir === 'string' ? deps.cacheDir : undefined,
+    });
+    assertActive();
+
+    const buildDurationMs = Number.isFinite(buildResult?.durationMs)
+      ? Math.max(0, buildResult.durationMs)
+      : Math.max(0, now() - buildStartedAt);
+    const outputFile = buildResult?.outputPath
+      ? path.relative(workspacePath, buildResult.outputPath).replace(/\\/g, '/') || 'image.oci.tar'
+      : 'image.oci.tar';
+
+    await report('build', 'succeeded', {
+      metadata: {
+        duration_ms: Math.round(buildDurationMs),
+        output_file: outputFile,
+      },
+    });
+    startedStep = null;
+    percent = 95;
+    // `build` has succeeded; a late cancellation/failure belongs to `push`.
+    activeStep = 'push';
+    assertActive();
+
+    // 5. Post-build phase is DF-019 (registry push + digest capture). The
+    // default (no afterBuild strategy) stops cleanly here: NO /complete and
+    // NO /fail. The job stays in `building` until DF-019 wires the strategy.
+    if (typeof deps.afterBuild === 'function') {
+      const afterResult = await deps.afterBuild({
+        job,
+        client,
+        workspace: workspacePath,
+        token: installationToken,
+        buildResult,
+        signal: controller.signal,
+        reportStep: (step, status, options = {}) => report(step, status, options),
+        log,
+        config,
+      });
+      assertActive();
+      outcome = {
+        status: typeof afterResult?.status === 'string' ? afterResult.status : 'completed',
+        job_id: jobId,
+      };
+    } else {
+      log.info('job_post_build_deferred', {
+        job_id: jobId,
+        note: 'DF-018 stops after build succeeded; push/digest are wired by DF-019',
+      });
+      outcome = {
+        status: 'building',
+        job_id: jobId,
+        build: {
+          output_file: outputFile,
+          duration_ms: Math.round(buildDurationMs),
+        },
+      };
+    }
+  } catch (error) {
+    if (leaseLost || error instanceof LeaseLostError || error instanceof LeaseLostAbort) {
+      leaseLost = true;
+      log.warn('job_aborted_lease_lost', { job_id: jobId, step: activeStep });
+      outcome = { status: 'lease_lost', job_id: jobId };
+    } else if (cancelled || externalSignal?.aborted || error instanceof CancelledError || error?.code === 'CANCELLED') {
+      cancelled = true;
+      const failure = mapStepFailure({
+        step: activeStep,
+        error,
+        cancelled: true,
+        secrets: currentSecrets(),
+        workspace: currentWorkspace(),
+      });
+      const canReport = await reportStepFailedIfNeeded('CANCELLED');
+      if (canReport && !leaseLost) {
+        outcome = await reportFailure(failure);
+      } else {
+        outcome = { status: 'lease_lost', job_id: jobId };
+      }
+    } else {
+      const failure = mapStepFailure({
+        step: activeStep,
+        error,
+        cancelled: false,
+        secrets: currentSecrets(),
+        workspace: currentWorkspace(),
+      });
+      log.warn('job_step_failed', {
+        job_id: jobId,
+        step: failure.step,
+        code: failure.code,
+        message: failure.message,
+      });
+      const canReport = await reportStepFailedIfNeeded(failure.code);
+      if (canReport && !leaseLost) {
+        outcome = await reportFailure(failure);
+      } else {
+        outcome = { status: 'lease_lost', job_id: jobId };
+      }
+    }
+  } finally {
+    finished = true;
+    if (heartbeatTimer !== null) {
+      try {
+        clearIntervalFn(heartbeatTimer);
+      } catch {
+        // Ignore timer cleanup errors.
+      }
+      heartbeatTimer = null;
+    }
+    if (heartbeatPromise) {
+      try {
+        await heartbeatPromise;
+      } catch {
+        // Heartbeat handles its own errors.
+      }
+    }
+    if (workspaceHandle) {
+      try {
+        await workspaceHandle.cleanup();
+      } catch (error) {
+        const message = sanitizeFailureMessage(
+          error instanceof Error ? error.message : 'Workspace cleanup failed.',
+          { secrets: currentSecrets(), fallback: 'Workspace cleanup failed.' },
+        );
+        log.warn('job_workspace_cleanup_failed', { job_id: jobId, error: message });
+      }
+      workspaceHandle = null;
+    }
+    externalSignal?.removeEventListener?.('abort', onExternalAbort);
+  }
+
+  return outcome ?? { status: 'building', job_id: jobId };
+}
+
+/**
+ * Claim at most one build job and execute it.
+ */
+export async function runOnce({ client, config, deps = {}, signal } = {}) {
+  if (signal?.aborted) {
+    return { status: 'stopped' };
+  }
+  const job = await client.claimJob([...CLAIM_TYPES], 1);
+  if (job === null || job === undefined) {
+    return { status: 'idle' };
+  }
+  return runJob({ job, client, config, deps, signal });
+}
+
+/**
+ * Claim/execute loop. Stops claiming when `signal` aborts; an in-flight job is
+ * cancelled through its own AbortController and reports CANCELLED (or stops
+ * silently on LEASE_LOST) before the loop returns.
+ */
+export async function runLoop({
+  client,
+  config = {},
+  deps = {},
+  signal,
+  idleMs = DEFAULT_LOOP_IDLE_MS,
+  errorBackoffMs = DEFAULT_LOOP_ERROR_BACKOFF_MS,
+} = {}) {
+  const log = deps.log ?? createLogger({ secrets: [config?.workerSecret].filter(Boolean) });
+  const sleepFn = typeof deps.sleep === 'function' ? deps.sleep : defaultSleep;
+  const resolvedDeps = { ...deps, log };
+  const idleDelay = Number.isFinite(idleMs) && idleMs >= 0 ? idleMs : DEFAULT_LOOP_IDLE_MS;
+  let backoff = Number.isFinite(errorBackoffMs) && errorBackoffMs > 0 ? errorBackoffMs : DEFAULT_LOOP_ERROR_BACKOFF_MS;
+
+  while (!signal?.aborted) {
+    try {
+      const outcome = await runOnce({ client, config, deps: resolvedDeps, signal });
+      if (outcome.status === 'idle') {
+        log.debug('job_claim_idle', {});
+        await sleepFn(idleDelay, signal);
+      } else {
+        log.info('job_run_finished', {
+          job_id: outcome.job_id ?? null,
+          status: outcome.status,
+          ...(outcome.failure ? { failure_code: outcome.failure.code, failure_step: outcome.failure.step } : {}),
+        });
+      }
+      backoff = Number.isFinite(errorBackoffMs) && errorBackoffMs > 0 ? errorBackoffMs : DEFAULT_LOOP_ERROR_BACKOFF_MS;
+    } catch (error) {
+      if (signal?.aborted) break;
+      if (error instanceof LeaseLostError) {
+        log.warn('job_claim_lease_lost', {});
+      } else if (error instanceof AuthError) {
+        log.error('worker_auth_failed', { code: error.code });
+      } else if (error instanceof StateConflictError) {
+        log.warn('job_claim_state_conflict', { code: error.code });
+      } else {
+        const message = sanitizeFailureMessage(
+          error instanceof Error ? error.message : 'Worker loop error.',
+          { secrets: [config?.workerSecret].filter(Boolean), fallback: 'Worker loop error.' },
+        );
+        log.error('worker_loop_error', { code: error?.code ?? null, error: message });
+      }
+      await sleepFn(backoff, signal);
+      backoff = Math.min(backoff * 2, MAX_LOOP_ERROR_BACKOFF_MS);
+    }
+  }
+
+  return { status: 'stopped' };
+}

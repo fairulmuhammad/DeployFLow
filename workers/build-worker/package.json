@@ -1,0 +1,15 @@
+{
+  "$schema": "https://www.schemastore.org/package.json",
+  "name": "@deployflow/build-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DeployFlow isolated build worker (rootless BuildKit, DF-018)",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/cli.js",
+    "test": "node --test"
+  }
+}
