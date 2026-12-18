@@ -23,6 +23,7 @@ use App\Domain\Organizations\Policies\OrganizationPolicy;
 use App\Domain\Secrets\Models\EnvironmentVariable;
 use App\Domain\Secrets\Policies\EnvironmentVariablePolicy;
 use App\Domain\Tenancy\TenantContext;
+use App\Domain\Workers\Models\Worker;
 use App\Http\RouteBinding\ApplicationRouteBinding;
 use App\Http\RouteBinding\EnvironmentRouteBinding;
 use App\Http\RouteBinding\OrganizationRouteBinding;
@@ -135,6 +136,29 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('verification-send', fn (Request $request): Limit => Limit::perMinute(1)
             ->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
+
+        // Worker registration: 5/min/IP (WORKER-CONTRACTS §2).
+        RateLimiter::for('worker-register', fn (Request $request): Limit => Limit::perMinute(5)
+            ->by((string) $request->ip()));
+
+        // Signed worker API: 600/min per authenticated worker (API.md §6),
+        // keyed after worker.auth runs so the header cannot be spoofed.
+        RateLimiter::for('worker-api', fn (Request $request): Limit => Limit::perMinute(600)
+            ->by($this->workerKey($request)));
+
+        // Failed-auth flood guard (SECURITY §Worker authentication): runs
+        // before worker.auth, so bad-signature storms are IP-limited too.
+        RateLimiter::for('worker-auth-fail', fn (Request $request): Limit => Limit::perMinute(60)
+            ->by((string) $request->ip()));
+    }
+
+    private function workerKey(Request $request): string
+    {
+        $worker = $request->attributes->get('worker');
+
+        return $worker instanceof Worker
+            ? 'worker:'.(string) $worker->getKey()
+            : 'ip:'.(string) $request->ip();
     }
 
     private function credentialKey(Request $request): string

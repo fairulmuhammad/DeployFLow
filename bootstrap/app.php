@@ -6,10 +6,13 @@ use App\Domain\Applications\Exceptions\ApplicationArchived;
 use App\Domain\Environments\Exceptions\EnvironmentDisabled;
 use App\Domain\GitHub\Exceptions\IntegrationNotConfigured;
 use App\Domain\GitHub\Exceptions\RepositoryUnavailable;
+use App\Domain\Workers\Exceptions\WorkerNameTaken;
+use App\Domain\Workers\Exceptions\WorkerUnauthorized;
 use App\Http\Middleware\AssignRequestId;
 use App\Http\Middleware\EnsureRole;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ResolveOrganization;
+use App\Http\Middleware\VerifyWorkerSignature;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -23,6 +26,7 @@ return Application::configure(basePath: dirname(__DIR__))
         web: [
             __DIR__.'/../routes/web.php',
             __DIR__.'/../routes/organizations.php',
+            __DIR__.'/../routes/internal.php',
         ],
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
@@ -37,6 +41,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->preventRequestForgery(except: [
             'webhooks/github',
+            'internal/*',
         ]);
 
         // Secret values are stored exactly as submitted (I-4). The global
@@ -47,6 +52,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'ensure.role' => EnsureRole::class,
+            'worker.auth' => VerifyWorkerSignature::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
@@ -55,7 +61,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->dontFlash(['variables']);
 
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
+            fn (Request $request) => $request->is('api/*') || $request->is('internal/*') || $request->expectsJson(),
         );
 
         $exceptions->render(function (ApplicationArchived $exception, Request $request) {
@@ -115,9 +121,40 @@ return Application::configure(basePath: dirname(__DIR__))
             return back()->with('error', $exception->failureCode().' — '.$exception->getMessage());
         });
 
+        // Worker auth/conflict envelopes (WORKER-CONTRACTS §2–§3): internal
+        // routes always render JSON — workers must never receive redirects
+        // or HTML, and 401s never reveal which check failed.
+        $exceptions->render(function (WorkerUnauthorized $exception, Request $request) {
+            if (! $request->is('internal/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return response()->json([
+                'error' => [
+                    'code' => $exception->failureCode(),
+                    'message' => $exception->getMessage(),
+                ],
+                'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+            ], 401);
+        });
+
+        $exceptions->render(function (WorkerNameTaken $exception, Request $request) {
+            if (! $request->is('internal/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return response()->json([
+                'error' => [
+                    'code' => $exception->failureCode(),
+                    'message' => $exception->getMessage(),
+                ],
+                'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+            ], 409);
+        });
+
         // JSON error envelope from docs/API.md §1 and docs/ERROR-CODES.md.
         $exceptions->render(function (ValidationException $exception, Request $request) {
-            if (! $request->expectsJson()) {
+            if (! $request->expectsJson() && ! $request->is('internal/*')) {
                 return null;
             }
 
@@ -132,7 +169,7 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         $exceptions->render(function (AuthenticationException $exception, Request $request) {
-            if (! $request->expectsJson()) {
+            if (! $request->expectsJson() && ! $request->is('internal/*')) {
                 return null;
             }
 
@@ -146,7 +183,7 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         $exceptions->render(function (ThrottleRequestsException $exception, Request $request) {
-            if (! $request->expectsJson()) {
+            if (! $request->expectsJson() && ! $request->is('internal/*')) {
                 return null;
             }
 

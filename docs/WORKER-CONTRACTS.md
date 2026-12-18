@@ -59,7 +59,30 @@ Rules:
 - `type` is immutable after registration.
 - `worker_secret` is returned **once**, stored encrypted server-side, and never retrievable again.
 - Bootstrap token comes from `WORKER_BOOTSTRAP_TOKEN` (env/secret store), rotatable, rate-limited 5/min/IP.
-- Re-registration with the same name requires operator revocation of the old credential.
+- Re-registration with the same name requires the old credential to be revoked or expired (operator revocation, or
+  natural expiry); rotation then issues a fresh secret on the same `worker_id`. `type` stays immutable.
+
+### Worker heartbeat
+
+```http
+POST /internal/workers/heartbeat
+X-Worker-*: ... (§3)
+Content-Type: application/json
+
+{"version": "0.2.0", "capabilities": {"buildkit": "rootless"}, "labels": {"host": "df-host-1"}, "max_concurrency": 2}
+```
+
+- Body fields are all optional (schemas: `worker-heartbeat-request/response.schema.json`, DF-016): an empty body is
+  a pure liveness heartbeat; present fields refresh the stored registration values. `type` and `name` are not
+  accepted here — identity comes from `X-Worker-Id`.
+- Updates `last_heartbeat_at`. An `offline` worker returns to `online` (STATE-MACHINES); a `draining` worker stays
+  `draining`. This endpoint is exempt from the §3 `status != offline` check — a heartbeat is how an offline worker
+  returns. Revoked or expired credentials still fail with `401`.
+- Response `200`: `{data: {worker_id, status, last_heartbeat_at}, meta}`.
+- Workers heartbeat every 30 s (`deployflow.workers.heartbeat_seconds`); the offline sweep marks `online` workers
+  stale for over `offline_after_seconds` (60 s) as `offline` (DF-016 sweep; DF-017 owns lease reaping).
+- Heartbeats are not audited (high frequency); registration revocation/rotation will be audited with the
+  platform-admin surface.
 
 ---
 
@@ -84,11 +107,14 @@ NONCE
 SHA256_HEX(RAW_BODY)
 ```
 
-- `PATH` is the request path only (no query string; internal endpoints use none).
+- `PATH` is the request path only, without a leading slash (e.g. `internal/jobs/claim`; pinned by DF-016 tests),
+  and no query string (internal endpoints use none).
 - `RAW_BODY` is the exact bytes sent; empty body hashes as `e3b0c442...b855`.
 - `signature = hex(HMAC_SHA256(worker_secret, canonical))`.
-- Server checks: credential exists and not revoked/expired → skew ≤ 300 s → nonce unseen (Redis `SET NX EX 600`) →
-  `hash_equals` compare → worker `status != offline` → lease ownership when applicable.
+- Server checks: credential exists and not revoked/expired → skew ≤ 300 s → `hash_equals` compare → nonce unseen
+  (Redis `SET NX EX 600`, keyed by the canonical worker id) → worker `status != offline` → lease ownership when
+  applicable. The nonce is consumed only after signature verification succeeds, so failed attempts cannot burn a
+  victim worker's nonces (DF-016).
 - Every failure returns `401 WORKER_UNAUTHORIZED` with no detail about which check failed.
 - Clocks must be NTP-synced. A worker with persistent skew fails registration health checks.
 

@@ -162,9 +162,24 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - Gate: targeted Pest **61 / 416**, full Pest **399 / 1982**, Pint **208 files**, PHPStan L8, `tsc --noEmit`,
   `npm run build`, contract stub 33 cases / 0 mismatches, `composer audit` clean, `git diff --check`.
 - Deliberate gaps: no payload builders or internal endpoints yet (DF-016/017) — the harness validates manifest
-  fixtures in their place; `POST /internal/workers/heartbeat` and `POST /internal/jobs/{job}/start` were removed
-  from `API.md` §7 until DF-016/017 spec their payloads; the log `content` limit is character-based in schema
+  fixtures in their place; `POST /internal/jobs/{job}/start` was removed from `API.md` §7 until DF-017 specs its
+  payload (`workers/heartbeat` was specced by DF-016); the log `content` limit is character-based in schema
   (byte limit enforced in DF-020); digest/uri cross-field equality is asserted by the harness, not schema.
+
+**DF-016 — worker registration + heartbeat**
+- Implemented on `feat/DF-016-worker-registration`: `workers` + `worker_credentials` migration (DATA-MODEL);
+  `RegisterWorker` (bootstrap token fail-closed, 32-byte secret returned once and stored encrypted, rotation only
+  after revocation/expiry, `type` immutable, duplicate active name → `WORKER_NAME_TAKEN` 409);
+  `VerifyWorkerSignature` HMAC middleware (canonical string pinned by test, signature verified before nonce
+  consumption, per-worker nonce cache, generic `401 WORKER_UNAUTHORIZED`); `POST /internal/workers/heartbeat` +
+  schemas (offline-revival exempt from the status check, `draining` preserved); `MarkOfflineWorkers` sweep
+  scheduled every minute; registration throttled 5/min/IP, signed API 600/min/worker post-auth.
+- Gate: targeted Pest **108 / 605**, full Pest **446 / 2171**, Pint **233 files**, PHPStan L8, `tsc --noEmit`,
+  `npm run build`, contract stub 38/38, migration fresh → rollback → migrate, `git diff --check`.
+- Deliberate gaps: no revocation endpoint yet (operator action deferred; middleware honors `revoked_at` and
+  rotation is tested via seeded revocation); registration/heartbeat not audited (`AuditRecorder` requires an
+  organization — platform audit lands with DF-022); the sweep transitions only `online` → `offline` (DF-017 owns
+  lease reaping and full state reconciliation).
 
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.
