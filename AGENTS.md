@@ -287,6 +287,14 @@ From blueprint §14, plus local additions:
   step. `opis/json-schema` added dev-only (user-approved stack exception, AGENTS §5). Targeted Pest **61 / 416**;
   full Pest **399 / 1982**; Pint **208 files**; PHPStan L8; `tsc --noEmit`; `npm run build`; `composer audit` clean.
   No internal endpoints or payload builders yet (DF-016/017). Handoff: `docs/agents/DF-015-step-by-step.md`.
+- M4 in progress. DF-016 worker registration + heartbeat on `feat/DF-016-worker-registration`. `workers` +
+  `worker_credentials` migration (DATA-MODEL); `RegisterWorker` (bootstrap token fail-closed, secret returned once
+  and stored encrypted, rotation only after revocation/expiry, `type` immutable, duplicate active name →
+  `WORKER_NAME_TAKEN` 409); `VerifyWorkerSignature` HMAC middleware (canonical string pinned by test,
+  verify-before-nonce replay protection, generic `401 WORKER_UNAUTHORIZED`); `POST /internal/workers/heartbeat` +
+  schemas (offline revival exempt from the status check, `draining` preserved); `MarkOfflineWorkers` sweep every
+  minute; registration throttled 5/min/IP. Targeted Pest **108 / 605**; full Pest **446 / 2171**; Pint **233 files**;
+  PHPStan L8. No revocation endpoint or worker audit yet (DF-022). Handoff: `docs/agents/DF-016-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

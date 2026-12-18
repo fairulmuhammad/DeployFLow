@@ -1,0 +1,25 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Http\Controllers\WorkerHeartbeatController;
+use App\Http\Controllers\WorkerRegistrationController;
+use Illuminate\Support\Facades\Route;
+
+/*
+ * Internal worker endpoints (docs/WORKER-CONTRACTS.md, docs/API.md §7).
+ * Stateless JSON only: CSRF-exempt (bootstrap/app.php), never redirects,
+ * never renders HTML. Registration is bootstrap-token + IP-throttled;
+ * everything else requires per-worker HMAC (worker.auth), with a pre-auth
+ * IP flood guard (throttle:worker-auth-fail) and a post-auth
+ * per-worker throttle (throttle:worker-api).
+ */
+Route::prefix('internal')->group(function (): void {
+    Route::post('/workers/register', [WorkerRegistrationController::class, 'store'])
+        ->middleware('throttle:worker-register')
+        ->name('workers.register');
+
+    Route::post('/workers/heartbeat', [WorkerHeartbeatController::class, 'store'])
+        ->middleware(['throttle:worker-auth-fail', 'worker.auth', 'throttle:worker-api'])
+        ->name('workers.heartbeat');
+});

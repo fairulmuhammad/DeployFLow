@@ -22,6 +22,11 @@
 # Frontend HMR: run Vite on the host (`npm run dev`); the bind mount exposes
 # public/hot to the app container, so Inertia pages load dev assets with HMR.
 # Without it, pages fall back to the built assets in public/build.
+#
+# Tests/tools: the override's vendor volume is the --no-dev image vendor, so
+# Pest/PHPStan/Pint/opis are absent under a plain `docker compose run`.
+# Run them against the base file with the host mount instead, e.g.:
+#   docker compose -f docker-compose.yml run --rm -v "$PWD:/app" app php artisan test
 
 x-dev-volumes: &dev-volumes
   - .:/app
