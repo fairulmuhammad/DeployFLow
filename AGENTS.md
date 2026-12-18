@@ -137,6 +137,13 @@ make deploy-agent   # run deployment agent against local docker (M5)
 one fake installation/repository, one application, and three environments. Pest runs against a separate
 `deployflow_test` database forced by `phpunit.xml`, so tests never truncate the local stack's data.
 
+Local development hot reload lives in `docker-compose.override.yml`, auto-loaded by `make up` /
+`docker compose up`: the working tree is bind-mounted into the PHP services (edits live on the next request,
+`opcache.validate_timestamps=1` on the dev server), image-built `vendor/`/`node_modules/`/`bootstrap/cache` stay
+in named volumes, and host `npm run dev` provides Vite HMR through `public/hot`. The base `docker-compose.yml`
+remains the prod-shaped stack; production/release runs it without the override
+(`docker compose -f docker-compose.yml up`).
+
 Never commit `.env`, credentials, dumps, or generated build output.
 
 ---

@@ -1,0 +1,52 @@
+# Dev-only hot reload (DF-015 follow-up). Docker Compose loads this file
+# automatically on top of docker-compose.yml for local `docker compose up` /
+# `make up`. Production/the future release stack uses the base file alone:
+#   docker compose -f docker-compose.yml up -d
+# Never rely on this override being present.
+#
+# What it does:
+# - Bind-mounts the working tree into the PHP services, so code edits are
+#   live on the next request (artisan serve + opcache revalidation) with no
+#   image rebuild. Rebuild only when the Dockerfile/composer.lock changes.
+# - Keeps image-built dependencies in named volumes (/app/vendor), so the
+#   host mount never shadows them. After a `composer install` on the host or
+#   a lockfile change, refresh with:
+#     docker compose run --rm app composer install
+#   (or delete the volume: docker volume rm deployflow_app-vendor)
+# - bootstrap/cache also lives in a named volume: the host copy is generated
+#   against dev dependencies (Pail, Pest, …) that the --no-dev image lacks,
+#   and leaking it crashes boot with "provider not found" errors.
+# - Long-running workers (queue/horizon/scheduler) keep already-loaded code
+#   until restarted: `docker compose restart queue horizon scheduler`.
+#
+# Frontend HMR: run Vite on the host (`npm run dev`); the bind mount exposes
+# public/hot to the app container, so Inertia pages load dev assets with HMR.
+# Without it, pages fall back to the built assets in public/build.
+
+x-dev-volumes: &dev-volumes
+  - .:/app
+  - app-vendor:/app/vendor
+  - app-node-modules:/app/node_modules
+  - app-bootstrap-cache:/app/bootstrap/cache
+
+services:
+  app:
+    volumes: *dev-volumes
+    command: ["php", "-d", "opcache.validate_timestamps=1", "artisan", "serve", "--host=0.0.0.0", "--port=8000"]
+
+  queue:
+    volumes: *dev-volumes
+
+  horizon:
+    volumes: *dev-volumes
+
+  scheduler:
+    volumes: *dev-volumes
+
+  migrate:
+    volumes: *dev-volumes
+
+volumes:
+  app-vendor:
+  app-node-modules:
+  app-bootstrap-cache:
