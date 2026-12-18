@@ -96,10 +96,11 @@ flowchart LR
 
 ---
 
-## 3. Current position (2026-12-17)
+## 3. Current position (2026-12-19)
 
-M0–M3 complete, M4 in progress. Everything below the DF-015 entry is merged on `main`; the handoff doc for each task
-holds the implementation detail.
+M0–M3 complete, M4 in progress. DF-015, DF-016, DF-017 are implemented and pushed as stacked PRs #14, #15, #16;
+DF-018 is implemented in the working tree on `feat/DF-017-leasing` (no commit/push yet). The handoff doc for each
+task holds the implementation detail.
 
 | Task | Status | PR / commit | Handoff |
 |---|---|---|---|
@@ -112,7 +113,8 @@ holds the implementation detail.
 | Dev tooling — test database + demo seeder | Merged | #11 | `docs/TESTING.md` §1, `AGENTS.md` §6 |
 
 **DF-014 — encrypted environment variables merged (PR #13).** It was the last M3 task and unblocked M4. DF-015
-(worker contract + schemas) is implemented on `feat/DF-015-worker-contracts`.
+(worker contract + schemas) is open as PR #14, DF-016 (worker registration + heartbeat) as PR #15, and DF-017
+(job leasing + reaper) as PR #16 — stacked `main ← 015 ← 016 ← 017`. DF-018 is implemented on top of that stack.
 
 ### 3.1 Carry-over notes
 
@@ -196,6 +198,38 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   states); payload builders and deployment creation are DF-021/023 (tests seed `worker_jobs` rows directly);
   claim-time schema validation is test-time only (`opis/json-schema` is dev-only — runtime validation would need
   it promoted); full §8 reconciliation table is DF-021.
+
+**DF-018 — build worker + build-phase control plane (implemented, uncommitted)**
+- Control plane: `deployment_steps` migration (DATA-MODEL §7, CHECKs, unique `(deployment_id, name, attempt)`),
+  `DeploymentStep` model/enums/factory + `Deployment::steps()`, partial `DeploymentStateMachine` (build-phase
+  transitions, terminal immutability, failure-code guard, `IllegalDeploymentTransition` → 409), shared `LeaseGuard`
+  (platform-scoped lock + uniform `409 LEASE_LOST`), and `POST /internal/jobs/{job}/start`, `/step`, `/fail` on the
+  DF-016 signed-route stack. `/step` enforces build-job steps `clone|build|push`, `attempt == job.attempts`,
+  predecessor-succeeded ordering, idempotent `(step,status,attempt)` repeats, metadata secret/path validation;
+  `/fail` maps unknown/out-of-stage codes to `INTERNAL_ERROR`, ignores the advisory `retriable` flag, fails the
+  deployment via the state machine, marks the reported step failed and other live steps skipped, and is idempotent
+  for terminal jobs/deployments.
+- Build worker (`workers/build-worker`, Node 22 ESM, zero dependencies, `node --test`): config validation, HMAC
+  signed HTTP client matching `WorkerRequestVerifier` byte-for-byte (pinned vector), JSON logger with redaction,
+  no-shell process runner with process-group kill on timeout/abort, mkdtemp workspace removed in `finally`, safe
+  clone at exact `commit_sha` (per-command auth header, never persisted/logged; 2 retries with 5/15 s backoff,
+  `GIT_AUTH_FAILED`/`COMMIT_NOT_FOUND`/`GIT_CLONE_FAILED`), Dockerfile/context/build-arg validation,
+  `buildctl` rootless BuildKit build to an OCI tar (`DOCKERFILE_MISSING`/`BUILD_TIMEOUT`/`BUILD_OOM`/`BUILD_FAILED`),
+  runner with 30 s heartbeat, cancel (`CANCELLED`), `LEASE_LOST` discard, step reporting, graceful SIGTERM/SIGINT.
+  DF-018 stops after `build` succeeds (job stays `building`; push/digest/`complete` is DF-019, logs DF-020).
+- Homepage overview (`HomeController` + `Home.tsx`) refreshed to show milestones/tasks (M4 in progress, PRs #14–#16
+  open, DF-018 in progress).
+- Gate: targeted (`tests/Feature/Workers` + `tests/Unit/Workers`) **198 / 1275**, full Pest **537 / 2898**, Pint
+  **284 files**, PHPStan L8 clean, `tsc --noEmit`, `npm run build`, contract stub 38/38, worker **84 / 84**,
+  migration fresh → rollback → migrate on `deployflow_test`.
+- Review: initial REQUEST CHANGES (2 HIGH, 3 MEDIUM, 2 LOW), all fixed: retry resume (`advanceTo` never moves the
+  deployment backwards, attempt-2 test), installation token moved from git argv to child-env `GIT_CONFIG_*`,
+  `CANCELLED` recorded as terminal `failed`/`CANCELLED` until DF-021 (documented + tested), `/fail` never downgrades
+  a succeeded step, segment-aware metadata traversal check, `max:64` failure codes, README/DEPLOYMENT corrections.
+- Deliberate gaps: no `complete`/logs/config endpoints (DF-019/020/022–023); `DeploymentStateMachine` is a partial
+  build-phase slice (DF-021 owns the full table, events, and I-7 outbox); no retry semantics or reaper integration
+  for worker-reported failures; `workerWithCredential()` helper still lives in `WorkerHeartbeatTest.php` so the
+  new feature files need the directory/full suite run.
 
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.

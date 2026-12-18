@@ -14,7 +14,7 @@ carry-over notes, and every known gap live in `docs/TASKS.md` §3.
 | M1 | Identity & tenancy | 1–2 w | Complete (DF-005…DF-008) | Isolated organizations with tested roles |
 | M2 | GitHub integration | 1–2 w | Complete (DF-009…DF-011, PR #5–#7, #10) | Repository connected; webhooks safe |
 | M3 | Applications | 1 w | Complete (DF-012 + DF-013 + DF-014 merged) | Configurable apps without deploys |
-| M4 | Build pipeline | 2–3 w | In progress (DF-015 + DF-016 + DF-017 implemented, PRs pending) | Isolated build → verified digest |
+| M4 | Build pipeline | 2-3 w | In progress (DF-015/016/017 open PRs #14–#16; DF-018 implemented, build worker + step reporting) | Isolated build → verified digest |
 | M5 | Deployment engine | 2–3 w | Not started | Blue-green with a health gate |
 | M6 | Logs & rollback | 1–2 w | Not started | Investigate failures, restore releases |
 | M7 | Security & reliability | 2 w | Not started | Failure/security suites green |

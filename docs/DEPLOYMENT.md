@@ -143,6 +143,36 @@ Hard rules:
 - Volumes are named; no bind mounts of the host root.
 - Resource limits on every service.
 
+### 6.1 Build worker (DF-018)
+
+`workers/build-worker` is its own Node 22 service/image (`workers/build-worker/Dockerfile`, `deployflow/build-worker`)
+with **zero npm dependencies**. It is never part of the control-plane image and never mounts `docker.sock`.
+
+```bash
+# local (host has Node >= 22 and git); requires a rootless BuildKit endpoint
+cd workers/build-worker
+CONTROL_PLANE_URL=http://localhost:8000 \
+WORKER_ID=<worker uuid> WORKER_SECRET=<one-time secret> \
+WORKSPACE_ROOT=/tmp/deployflow-builds \
+BUILDKIT_HOST=unix:///run/buildkit/buildkitd.sock \
+GITHUB_APP_ID=<app id> GITHUB_APP_PRIVATE_KEY_PATH=/run/secrets/github-app.pem \
+node src/cli.js            # add --once to claim and run at most one job
+```
+
+- Host capabilities: `git`, `ca-certificates`, writable workspace volume, read-only GitHub App key mount, and a
+  **rootless** BuildKit daemon (`buildkitd --oci-worker-no-process-sandbox`, rootless user namespace) exposed as a
+  unix socket or TCP address in `BUILDKIT_HOST`. `docker://` transports, the Docker socket, and privileged containers
+  are rejected at startup.
+- Worker env (full table in `workers/build-worker/README.md`): `CONTROL_PLANE_URL`, `WORKER_ID`, `WORKER_SECRET`,
+  `WORKSPACE_ROOT`, `BUILDKIT_HOST`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`,
+  `WORKER_MAX_CONCURRENCY` (default 1), `HEARTBEAT_INTERVAL_MS` (30000), `LEASE_SECONDS` (90),
+  `REQUEST_TIMEOUT_MS` (15000).
+- The worker holds its own GitHub App credentials (read-only contents) and mints/caches a short-lived installation
+  token in memory until 60 s before expiry; credentials are passed to git per-command via `GIT_CONFIG_*` environment
+  variables only (never argv or the remote URL) and never persisted or logged.
+- DF-018 stops after the `build` step succeeds (OCI tar in the ephemeral workspace); registry push, digest capture
+  and `/complete` are DF-019. The workspace is removed in a `finally` block on success, failure, timeout, and cancel.
+
 ---
 
 ## 7. Secrets in deployment
