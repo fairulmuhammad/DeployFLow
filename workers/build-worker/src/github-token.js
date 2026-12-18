@@ -141,7 +141,8 @@ export function createGitHubTokenProvider(options) {
         controller.abort();
       }, requestTimeoutMs)
       : undefined;
-    timer?.unref?.();
+    // Kept ref'd so a pending token request cannot let the event loop drain
+    // before the timeout fires.
 
     let response;
     try {

@@ -278,7 +278,8 @@ export class WorkerClient {
         controller.abort();
       }, this.timeoutMs)
       : undefined;
-    timer?.unref?.();
+    // Kept ref'd: a pending request must not let the event loop drain before
+    // the timeout can fire (CI failure: cancelledByParent on Node 22 Linux).
 
     const externalSignal = options.signal;
     const onExternalAbort = () => controller.abort();
