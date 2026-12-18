@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 use App\Domain\Applications\Exceptions\ApplicationArchived;
+use App\Domain\Deployments\Exceptions\IllegalDeploymentTransition;
 use App\Domain\Environments\Exceptions\EnvironmentDisabled;
 use App\Domain\GitHub\Exceptions\IntegrationNotConfigured;
 use App\Domain\GitHub\Exceptions\RepositoryUnavailable;
 use App\Domain\Workers\Exceptions\LeaseLost;
+use App\Domain\Workers\Exceptions\StateConflict;
 use App\Domain\Workers\Exceptions\WorkerNameTaken;
 use App\Domain\Workers\Exceptions\WorkerUnauthorized;
 use App\Http\Middleware\AssignRequestId;
@@ -162,6 +164,45 @@ return Application::configure(basePath: dirname(__DIR__))
                 'error' => [
                     'code' => $exception->failureCode(),
                     'message' => $exception->getMessage(),
+                ],
+                'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+            ], 409);
+        });
+
+        $exceptions->render(function (StateConflict $exception, Request $request) {
+            if (! $request->is('internal/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return response()->json([
+                'error' => [
+                    'code' => $exception->failureCode(),
+                    'message' => $exception->getMessage(),
+                ],
+                'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+            ], 409);
+        });
+
+        $exceptions->render(function (IllegalDeploymentTransition $exception, Request $request) {
+            if (! $request->is('internal/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            $details = [];
+
+            if ($exception->from !== null) {
+                $details['from'] = $exception->from;
+            }
+
+            if ($exception->to !== null) {
+                $details['to'] = $exception->to;
+            }
+
+            return response()->json([
+                'error' => [
+                    'code' => $exception->failureCode(),
+                    'message' => $exception->getMessage(),
+                    'details' => $details,
                 ],
                 'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
             ], 409);

@@ -1,0 +1,199 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Domain\Workers\Actions;
+
+use App\Application\DTOs\Workers\FailJobData;
+use App\Domain\Deployments\Enums\DeploymentStepName;
+use App\Domain\Deployments\Enums\DeploymentStepStatus;
+use App\Domain\Deployments\Models\DeploymentStep;
+use App\Domain\Deployments\StateMachine\DeploymentStateMachine;
+use App\Domain\Workers\Enums\WorkerFailureCode;
+use App\Domain\Workers\Enums\WorkerJobStatus;
+use App\Domain\Workers\Enums\WorkerJobType;
+use App\Domain\Workers\Exceptions\LeaseLost;
+use App\Domain\Workers\Exceptions\StateConflict;
+use App\Domain\Workers\Models\Worker;
+use App\Domain\Workers\Support\LeaseGuard;
+use App\Domain\Workers\Support\WorkerFailureCodeResolver;
+use App\Infrastructure\Secrets\Redactor;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * POST /internal/jobs/{job}/fail (WORKER-CONTRACTS §10).
+ *
+ * Lease-guarded failure report: fails the running job, the deployment via
+ * DeploymentStateMachine, and the deployment steps (reported step failed,
+ * running/queued steps skipped). Terminal jobs/deployments are immutable;
+ * repeated fail callbacks from the holding worker return 204 unchanged.
+ * Unknown or out-of-stage codes are replaced with INTERNAL_ERROR; the
+ * worker's advisory `retriable` flag is ignored (retryability comes from
+ * WorkerFailureCode::isRetryable()).
+ */
+final class FailJob
+{
+    public function __construct(
+        private readonly LeaseGuard $leaseGuard,
+        private readonly DeploymentStateMachine $stateMachine,
+        private readonly WorkerFailureCodeResolver $failureCodes,
+        private readonly Redactor $redactor,
+    ) {}
+
+    public function execute(Worker $worker, string $jobId, FailJobData $data): void
+    {
+        DB::transaction(function () use ($worker, $jobId, $data): void {
+            $job = $this->leaseGuard->lockJob($jobId);
+
+            if ($job->status === WorkerJobStatus::Failed || $job->status === WorkerJobStatus::Cancelled) {
+                if ($job->worker_id === $worker->id) {
+                    // Idempotent repeat of a terminal job: terminal states are
+                    // immutable (I-6), change nothing.
+                    return;
+                }
+
+                throw new LeaseLost;
+            }
+
+            $this->leaseGuard->assertLiveLease($worker, $job, $data->leaseToken);
+
+            $deployment = $this->leaseGuard->lockDeployment($job);
+
+            if ($deployment->isTerminal()) {
+                // Terminal deployment is immutable; idempotent no-op.
+                return;
+            }
+
+            if ($job->status !== WorkerJobStatus::Running) {
+                throw new StateConflict('Only a running job may report failure.');
+            }
+
+            if ($job->job_type !== WorkerJobType::Build) {
+                throw new StateConflict('Failure reporting is not supported for this job type.');
+            }
+
+            if (! $data->step->isBuildStep()) {
+                throw new StateConflict('The reported step is not part of the build job sequence.');
+            }
+
+            $code = $this->failureCodes->resolveForStep($data->code, $data->step);
+            $now = CarbonImmutable::now();
+
+            $job->status = WorkerJobStatus::Failed;
+            $job->last_error_code = $code->value;
+            $job->lease_token = null;
+            $job->lease_expires_at = null;
+            $job->save();
+
+            $this->stateMachine->fail(
+                $deployment,
+                $code->value,
+                $this->redactor->redact($data->message),
+                $now,
+            );
+
+            $this->recordFailedSteps($deployment->id, $job->attempts, $data, $code, $now);
+        });
+    }
+
+    private function recordFailedSteps(
+        string $deploymentId,
+        int $attempt,
+        FailJobData $data,
+        WorkerFailureCode $code,
+        CarbonImmutable $now,
+    ): void {
+        $steps = DeploymentStep::query()
+            ->where('deployment_id', $deploymentId)
+            ->where('attempt', $attempt)
+            ->lockForUpdate()
+            ->get();
+
+        $reported = $steps->first(
+            static fn (DeploymentStep $step): bool => $step->name === $data->step,
+        );
+
+        $failedStep = null;
+
+        if ($reported === null) {
+            $failedStep = DeploymentStep::query()->create([
+                'deployment_id' => $deploymentId,
+                'name' => $data->step,
+                'attempt' => $attempt,
+                'status' => DeploymentStepStatus::Failed,
+                'error_code' => $code->value,
+                'finished_at' => $now,
+                'metadata' => [],
+            ]);
+        } elseif ($reported->status === DeploymentStepStatus::Succeeded) {
+            // Never downgrade a step that already succeeded (race with a
+            // late failure/cancellation): fail the next non-succeeded step
+            // in the build sequence instead, if any.
+            $failedStep = $this->nextNonSucceededBuildStep($steps, $data->step);
+
+            if ($failedStep instanceof DeploymentStep) {
+                $failedStep->status = DeploymentStepStatus::Failed;
+                $failedStep->error_code = $code->value;
+                $failedStep->finished_at = $now;
+                $failedStep->save();
+            }
+        } else {
+            $reported->status = DeploymentStepStatus::Failed;
+            $reported->error_code = $code->value;
+            $reported->finished_at = $now;
+            $reported->save();
+
+            $failedStep = $reported;
+            $steps->push($reported);
+        }
+
+        foreach ($steps as $step) {
+            if ($failedStep !== null && $step->is($failedStep)) {
+                continue;
+            }
+
+            if ($step->status === DeploymentStepStatus::Running || $step->status === DeploymentStepStatus::Queued) {
+                $step->status = DeploymentStepStatus::Skipped;
+                $step->finished_at = null;
+                $step->save();
+            }
+        }
+    }
+
+    /**
+     * Next step after the reported one in the build sequence that has not
+     * succeeded: the first Running step, otherwise the first Queued step
+     * (DATA-MODEL §7 / STATE-MACHINES §4 order).
+     *
+     * @param  Collection<int, DeploymentStep>  $steps
+     */
+    private function nextNonSucceededBuildStep(Collection $steps, DeploymentStepName $reported): ?DeploymentStep
+    {
+        $sequence = DeploymentStepName::buildSequence();
+        $reportedIndex = array_search($reported, $sequence, true);
+
+        if (! is_int($reportedIndex)) {
+            return null;
+        }
+
+        $byName = [];
+
+        foreach ($steps as $step) {
+            $byName[$step->name->value] = $step;
+        }
+
+        foreach ([DeploymentStepStatus::Running, DeploymentStepStatus::Queued] as $status) {
+            for ($index = $reportedIndex + 1, $count = count($sequence); $index < $count; $index++) {
+                $candidate = $byName[$sequence[$index]->value] ?? null;
+
+                if ($candidate instanceof DeploymentStep && $candidate->status === $status) {
+                    return $candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+}

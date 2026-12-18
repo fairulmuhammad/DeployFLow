@@ -301,8 +301,30 @@ From blueprint §14, plus local additions:
   `FOR UPDATE SKIP LOCKED` (worker-type eligibility ∩ declared types, capacity-bounded, draining → 204, envelope
   synthesized from the stored payload); lease renewal with uniform `409 LEASE_LOST`; `ReapExpiredLeases` every
   30 s (backoff requeue with `LEASE_EXPIRED`, else `failed` + `WORKER_LOST` incl. deployment propagation).
-  Targeted Pest **138 / 722**; full Pest **476 / 2288**; Pint **257 files**; PHPStan L8. No `start` endpoint yet
-  (DF-018). Handoff: `docs/agents/DF-017-step-by-step.md`.
+  Targeted Pest **138 / 722**; full Pest **476 / 2288**; Pint **257 files**; PHPStan L8. Review APPROVE; `SECURITY.md`
+  §3 allow-lists the three platform bypasses. Open PR #16. Handoff: `docs/agents/DF-017-step-by-step.md`.
+- M4 in progress. DF-018 isolated build worker + build-phase control plane on `feat/DF-018-build-worker` (open PR #17,
+  stacked on PR #16).
+  `deployment_steps` migration (DATA-MODEL §7, CHECKs, unique `(deployment_id, name, attempt)`) + `DeploymentStep`
+  model/enums/factory; partial `DeploymentStateMachine` (`queued -> cloning`, `cloning -> building`,
+  `building -> pushing`, `cloning|building|pushing -> failed`, terminal immutable, failure-code guard) and shared
+  `LeaseGuard` (platform-scoped lock, uniform `409 LEASE_LOST`); `POST /internal/jobs/{job}/start` (`leased ->
+  running`, `queued -> cloning`, seeds `clone` running + `build`/`push` queued), `/step` (build steps
+  `clone|build|push`, `attempt == job.attempts`, predecessor-succeeded order, idempotent `(step,status,attempt)`
+  repeat, metadata validation) and `/fail` (unknown/out-of-stage code -> `INTERNAL_ERROR`, advisory `retriable`
+  ignored, deployment/steps failed via state machine, terminal idempotent); `workers/build-worker` Node 22 ESM
+  zero-dependency service (signed client matching `WorkerRequestVerifier` byte-for-byte, workspace lifecycle,
+  safe clone at exact `commit_sha` with per-command auth header + retries, rootless `buildctl` build with
+  Dockerfile/context/build-arg validation, process-group timeout/cancel kill, 30 s heartbeat, step reporting,
+  `Dockerfile`, README). Resume-aware retry via `DeploymentStateMachine::advanceTo` (never moves backwards);
+  git credentials passed only via child-env `GIT_CONFIG_*` (never argv); `/fail` never downgrades a succeeded step;
+  segment-aware metadata traversal regex; `max:64` failure codes. Homepage overview (`HomeController` + `Home.tsx`)
+  now shows milestone/task status. Gate: targeted **198 / 1275**, full Pest **537 / 2898**, Pint **284 files**,
+  PHPStan L8, `tsc --noEmit`, `npm run build`, contract stub 38/38, worker **84 / 84**, migration fresh → rollback
+  → migrate. Review: REQUEST CHANGES resolved (2 HIGH, 3 MEDIUM, 2 LOW; verified by lead). CI gains a `worker` job
+  (`node --test`). Deliberate gaps: no `complete`/logs/config endpoints (DF-019/020/022–023), no events/outbox and
+  `cancelled` state (DF-021; `CANCELLED` currently terminal `failed`), helper `workerWithCredential()` still in
+  `WorkerHeartbeatTest.php`. Handoff: `docs/agents/DF-018-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

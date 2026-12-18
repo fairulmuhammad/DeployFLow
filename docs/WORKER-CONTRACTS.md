@@ -135,6 +135,21 @@ POST /internal/jobs/claim
 - Returns `200` with the full job payload, or `204` with no body when nothing is claimable.
 - Never returns a job of a type the worker did not declare.
 
+### Job start acknowledgement (DF-018)
+
+```http
+POST /internal/jobs/{job}/start
+{"lease_token": "..."}
+```
+
+- Lease-guarded like every job callback (I-12): any mismatch is `409 LEASE_LOST`.
+- Build jobs only. Moves the job `leased -> running` and the deployment `queued -> cloning` (same-state repeats are
+  idempotent `204`), then seeds the attempt's steps: `clone` running, `build` and `push` queued.
+- Retry/resume (attempt > 1, e.g. after a reaped crash): the deployment may already be `cloning`, `building`, or
+  `pushing`. Start then only advances the deployment forward (never backwards) and seeds the new attempt's steps; the
+  job's `attempts` counter is the step `attempt` for the new rows.
+- `204` on success. A terminal deployment or an out-of-slice state is `409 STATE_CONFLICT` (no change).
+
 ```json
 {
   "data": {
@@ -343,6 +358,23 @@ Mapping worker step names → deployment steps:
 The server validates order and rejects out-of-order reports with `409 STATE_CONFLICT`. `metadata` must not contain
 secrets or host paths.
 
+Implemented rules (DF-018):
+- Build jobs accept only `clone`, `build`, `push`; any other step name is `409 STATE_CONFLICT`.
+- The job must be `running`, `attempt` must equal `job.attempts` (the claim count), and the predecessor step must be
+  `succeeded` before the next step may report `running` (or `succeeded`/`failed`).
+- Step progression drives the deployment through the partial `DeploymentStateMachine`:
+  `build running` -> `cloning -> building`; `push running` -> `building -> pushing`. Reporting a failed step records
+  `error_code` and `finished_at` without failing the deployment (the worker follows with `fail`).
+- An exact repeat of `(step, status, attempt)` is an idempotent `204`; any other conflicting report is
+  `409 STATE_CONFLICT`.
+- Request `status` is limited to `running | succeeded | failed` by `common.schema.json#/$defs/stepStatus`; `queued`
+  and `skipped` are control-plane-owned row states (seeded on start / on failure).
+- `error_code` is required for a failed step and validated against `ERROR-CODES.md` (unknown -> `INTERNAL_ERROR`).
+- `metadata`: encoded JSON <= 4096 bytes; rejects secret-like keys (`secret`, `token`, `password`, `credential`,
+  `authorization`, `private_key`), values that are absolute paths (leading `/` or Windows drive) and `..` traversal
+  segments (`../x`, `a/../b`, `..`) anywhere recursively (`422`). Ordinary values containing dots (e.g. `1..2`) are
+  allowed.
+
 ---
 
 ## 9. Logs
@@ -402,6 +434,19 @@ The code must exist in `docs/ERROR-CODES.md` and be valid for the step. Unknown 
 rollback job reports step-specific codes, and the control plane derives rollback failures itself; (2) retryability
 is derived from the `ERROR-CODES.md` retryable column (single PHP source: `WorkerFailureCode::isRetryable()`), so
 the worker's `retriable` field is advisory and must not drive control-plane retry decisions.
+
+Implemented failure rules (DF-018, build jobs):
+- `204` on success. A terminal job of the same worker, or a terminal deployment, returns `204` unchanged (terminal
+  states are immutable, I-6); a different worker on a terminal job gets `409 LEASE_LOST`.
+- Otherwise the job must be `running`: job -> `failed` (lease cleared), deployment -> `failed` via
+  `DeploymentStateMachine` with `failure_code`, redacted `failure_reason`, `finished_at`; the reported step ->
+  `failed` with `error_code` + `finished_at`; any other `running`/`queued` step -> `skipped` (no `finished_at`).
+- Nothing is written to `deployment_events` or the outbox in this slice (DF-021 owns events and I-7 dispatch).
+- `CANCELLED` (worker stops on `cancel_requested` or shutdown) is recorded as job `failed` and deployment
+  `failed` with `failure_code = CANCELLED` until DF-021 introduces the `cancelled` terminal state and the
+  `deployment.cancel_requested` outbox message. The job/deployment are terminal and immutable in the meantime.
+- A step that already reported `succeeded` is never downgraded by a later `fail`: the failure attaches to the next
+  non-succeeded step in the build sequence (running first, else queued) and remaining live steps are skipped.
 
 ---
 

@@ -325,18 +325,26 @@ Full request/response schemas: `docs/WORKER-CONTRACTS.md`. All require worker HM
 |---|---|---|
 | POST | `/internal/workers/register` | One-time registration with bootstrap token |
 | POST | `/internal/workers/heartbeat` | Worker liveness + capability refresh (DF-016) |
-| POST | `/internal/jobs/claim` | Atomically lease a job |
-| POST | `/internal/jobs/{job}/step` | Report step transition (addition to blueprint §4.8) |
-| GET | `/internal/jobs/{job}/config` | Fetch runtime env values + health rules (deploy only) |
-| POST | `/internal/jobs/{job}/logs` | Upload a log chunk |
-| POST | `/internal/jobs/{job}/heartbeat` | Renew lease / receive cancel flag |
-| POST | `/internal/jobs/{job}/complete` | Report success with artifact facts |
-| POST | `/internal/jobs/{job}/fail` | Report failure with a code |
+| POST | `/internal/jobs/claim` | Atomically lease a job (DF-017) |
+| POST | `/internal/jobs/{job}/start` | Job-start acknowledgement: `leased -> running`, `queued -> cloning`, seeds build steps (DF-018) |
+| POST | `/internal/jobs/{job}/step` | Report step transition, ordered server-side (DF-018; addition to blueprint §4.8) |
+| GET | `/internal/jobs/{job}/config` | Fetch runtime env values + health rules (deploy only, DF-022) |
+| POST | `/internal/jobs/{job}/logs` | Upload a log chunk (DF-020) |
+| POST | `/internal/jobs/{job}/heartbeat` | Renew lease / receive cancel flag (DF-017) |
+| POST | `/internal/jobs/{job}/complete` | Report success with artifact facts (DF-019) |
+| POST | `/internal/jobs/{job}/fail` | Report failure with a code (DF-018) |
 
-Worker endpoints return `204` for empty success, never redirect, and never render HTML. Job-start acknowledgement
-(`POST /internal/jobs/{job}/start`) is intentionally absent from contract v1: DF-017 (leasing) deferred it to
-DF-018, which specs it with the build worker's first transition. Worker liveness heartbeat was specced by DF-016
-(`worker-heartbeat-*.schema.json`); job claim/renewal by DF-017.
+Worker endpoints return `204` for empty success, never redirect, and never render HTML. `start`, `step`, and `fail`
+are implemented on the DF-016 signed-route stack with the shared `LeaseGuard` (uniform `409 LEASE_LOST`, I-12) and
+the partial `DeploymentStateMachine` build-phase slice (`409 STATE_CONFLICT`, I-6). `step` accepts only `clone`,
+`build`, `push` for build jobs, requires the predecessor succeeded and `attempt == job.attempts`, and treats an
+exact `(step, status, attempt)` repeat as a no-op. `fail` replaces unknown or out-of-stage codes with
+`INTERNAL_ERROR`, ignores the advisory `retriable` flag, and is idempotent (204 unchanged) for a terminal job of the
+same worker or a terminal deployment. Start/step are resume-aware for retry attempts (they never move the deployment
+backwards), `/fail` never downgrades a `succeeded` step (the failure attaches to the next live step), and worker
+`CANCELLED` is recorded as terminal `failed` with `failure_code = CANCELLED` until DF-021 introduces the `cancelled`
+state. Worker liveness heartbeat was specced by DF-016 (`worker-heartbeat-*.schema.json`);
+job claim/renewal by DF-017. `complete`, `logs`, and `config` remain with DF-019, DF-020, and DF-022/DF-023.
 
 ---
 
