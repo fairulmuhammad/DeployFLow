@@ -6,6 +6,7 @@ use App\Domain\Applications\Exceptions\ApplicationArchived;
 use App\Domain\Environments\Exceptions\EnvironmentDisabled;
 use App\Domain\GitHub\Exceptions\IntegrationNotConfigured;
 use App\Domain\GitHub\Exceptions\RepositoryUnavailable;
+use App\Domain\Workers\Exceptions\LeaseLost;
 use App\Domain\Workers\Exceptions\WorkerNameTaken;
 use App\Domain\Workers\Exceptions\WorkerUnauthorized;
 use App\Http\Middleware\AssignRequestId;
@@ -139,6 +140,20 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         $exceptions->render(function (WorkerNameTaken $exception, Request $request) {
+            if (! $request->is('internal/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return response()->json([
+                'error' => [
+                    'code' => $exception->failureCode(),
+                    'message' => $exception->getMessage(),
+                ],
+                'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+            ], 409);
+        });
+
+        $exceptions->render(function (LeaseLost $exception, Request $request) {
             if (! $request->is('internal/*') && ! $request->expectsJson()) {
                 return null;
             }

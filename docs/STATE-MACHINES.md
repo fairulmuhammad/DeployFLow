@@ -202,6 +202,12 @@ Runs every 30 s as a control-plane queue job (`ReconcileExecutionState`). All op
 Reconciliation never guesses intent from logs; it only enforces documented invariants and records an
 `deployment_events` row.
 
+DF-017 lease slice note: the lease rows above are implemented ahead of DF-021's full reconciliation. A job that
+exhausts its attempts before ever starting leaves its deployment still `queued`, so the DF-017 reaper performs
+`queued → failed` (not in the §1 table above, which assumes execution has begun) and cannot yet write the
+`deployment_events` row or the I-7 outbox message — those side effects are deferred to DF-021 and are not
+backfilled for deployments the interim reaper fails.
+
 ---
 
 ## 9. Idempotency rules

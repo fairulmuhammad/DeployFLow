@@ -81,6 +81,14 @@ final class Worker extends Model
     }
 
     /**
+     * @return HasMany<WorkerJob, $this>
+     */
+    public function jobs(): HasMany
+    {
+        return $this->hasMany(WorkerJob::class);
+    }
+
+    /**
      * The credential whose secret verifies worker signatures right now:
      * not revoked and not expired, newest first.
      */

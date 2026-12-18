@@ -58,6 +58,9 @@ explicitly. The only allowed escapes from the global scope are:
 | migrations and seeders | schema/data setup |
 | `ReaperService` | scans across tenants by design; never returns data to a request |
 | `AuditExporter` | platform admin export |
+| `ClaimJob` (`app/Domain/Workers/Actions`) | cross-tenant job pool by design; ownership enforced by worker_id + fresh lease token |
+| `RenewLease` (`app/Domain/Workers/Actions`) | lease guard runs before any tenant data is read; uniform 409 on failure |
+| `ReapExpiredLeases` (`app/Domain/Workers/Actions`) | scans across tenants by design; never returns data to a request |
 
 Any other `withoutGlobalScope`/`withoutTenantScope` is a review blocker.
 

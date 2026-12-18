@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\ClaimJobController;
+use App\Http\Controllers\JobHeartbeatController;
 use App\Http\Controllers\WorkerHeartbeatController;
 use App\Http\Controllers\WorkerRegistrationController;
 use Illuminate\Support\Facades\Route;
@@ -22,4 +24,12 @@ Route::prefix('internal')->group(function (): void {
     Route::post('/workers/heartbeat', [WorkerHeartbeatController::class, 'store'])
         ->middleware(['throttle:worker-auth-fail', 'worker.auth', 'throttle:worker-api'])
         ->name('workers.heartbeat');
+
+    Route::post('/jobs/claim', [ClaimJobController::class, 'store'])
+        ->middleware(['throttle:worker-auth-fail', 'worker.auth', 'throttle:worker-api'])
+        ->name('jobs.claim');
+
+    Route::post('/jobs/{job}/heartbeat', [JobHeartbeatController::class, 'store'])
+        ->middleware(['throttle:worker-auth-fail', 'worker.auth', 'throttle:worker-api'])
+        ->name('jobs.heartbeat');
 });

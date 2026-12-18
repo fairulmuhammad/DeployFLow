@@ -493,4 +493,7 @@ enum, pins step vocabulary/order, and asserts digest cross-field agreement beyon
 `workers/contracts/bin/validate-fixtures.php` (CI step in the PHP job) validates the same manifest outside Laravel.
 Until DF-017, item 1 above is satisfied by the manifest fixtures (no payload builders exist yet). Strictness
 decision for v1: `additionalProperties: false` on contract objects; adding an optional field is additive but still
-requires both sides updated in the same PR.
+requires both sides updated in the same PR. **DF-017 update:** claim/renewal/reaper are implemented — stored
+`worker_jobs.payload` holds the job-specific fields and claim synthesizes the envelope (`job_id`, `lease_token`,
+`attempt`, …); claim-time schema validation is test-time only (`opis/json-schema` is dev-only; payload builders
+land with DF-021/023). Nonce consumption happens after signature verification (§3).
