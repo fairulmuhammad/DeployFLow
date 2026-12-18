@@ -158,4 +158,12 @@ final class Deployment extends Model
     {
         return $this->hasMany(WorkerJob::class);
     }
+
+    /**
+     * @return HasMany<DeploymentStep, $this>
+     */
+    public function steps(): HasMany
+    {
+        return $this->hasMany(DeploymentStep::class);
+    }
 }
