@@ -98,9 +98,8 @@ flowchart LR
 
 ## 3. Current position (2026-12-19)
 
-M0–M3 complete, M4 in progress. DF-015, DF-016, DF-017 are implemented and pushed as stacked PRs #14, #15, #16;
-DF-018 is implemented in the working tree on `feat/DF-017-leasing` (no commit/push yet). The handoff doc for each
-task holds the implementation detail.
+M0–M3 complete, M4 in progress. DF-015, DF-016, DF-017 and DF-018 are implemented and pushed as stacked PRs #14,
+#15, #16 and #17 (`main ← 015 ← 016 ← 017 ← 018`). The handoff doc for each task holds the implementation detail.
 
 | Task | Status | PR / commit | Handoff |
 |---|---|---|---|
@@ -199,7 +198,7 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   claim-time schema validation is test-time only (`opis/json-schema` is dev-only — runtime validation would need
   it promoted); full §8 reconciliation table is DF-021.
 
-**DF-018 — build worker + build-phase control plane (implemented, uncommitted)**
+**DF-018 — build worker + build-phase control plane (PR #17 open)**
 - Control plane: `deployment_steps` migration (DATA-MODEL §7, CHECKs, unique `(deployment_id, name, attempt)`),
   `DeploymentStep` model/enums/factory + `Deployment::steps()`, partial `DeploymentStateMachine` (build-phase
   transitions, terminal immutability, failure-code guard, `IllegalDeploymentTransition` → 409), shared `LeaseGuard`

@@ -303,7 +303,8 @@ From blueprint §14, plus local additions:
   30 s (backoff requeue with `LEASE_EXPIRED`, else `failed` + `WORKER_LOST` incl. deployment propagation).
   Targeted Pest **138 / 722**; full Pest **476 / 2288**; Pint **257 files**; PHPStan L8. Review APPROVE; `SECURITY.md`
   §3 allow-lists the three platform bypasses. Open PR #16. Handoff: `docs/agents/DF-017-step-by-step.md`.
-- M4 in progress. DF-018 isolated build worker + build-phase control plane (uncommitted on `feat/DF-017-leasing`).
+- M4 in progress. DF-018 isolated build worker + build-phase control plane on `feat/DF-018-build-worker` (open PR #17,
+  stacked on PR #16).
   `deployment_steps` migration (DATA-MODEL §7, CHECKs, unique `(deployment_id, name, attempt)`) + `DeploymentStep`
   model/enums/factory; partial `DeploymentStateMachine` (`queued -> cloning`, `cloning -> building`,
   `building -> pushing`, `cloning|building|pushing -> failed`, terminal immutable, failure-code guard) and shared

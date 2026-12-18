@@ -107,8 +107,8 @@ final class HomeController extends Controller
             [
                 'id' => 'DF-018',
                 'title' => 'Isolated build worker',
-                'status' => 'in_progress',
-                'note' => 'Workspace, safe clone at commit SHA, rootless BuildKit, limits and step reporting',
+                'status' => 'done',
+                'note' => 'PR #17 open',
             ],
             [
                 'id' => 'DF-019',
@@ -131,9 +131,9 @@ final class HomeController extends Controller
     private static function nextSteps(): array
     {
         return [
-            'Review and merge the open DF-015, DF-016 and DF-017 pull requests.',
-            'Finish DF-018: isolated build worker with safe checkout at the commit SHA and rootless BuildKit.',
-            'Then push to the registry and capture the image digest (DF-019) and capture redacted build logs (DF-020).',
+            'Review and merge the open DF-015 to DF-018 pull requests (#14 to #17).',
+            'Start DF-019: push the built image to the registry and capture the immutable image digest.',
+            'Then capture redacted build logs (DF-020).',
             'Start M5 — deployment engine: state machine, deployment agent, health gate and blue-green switch.',
         ];
     }

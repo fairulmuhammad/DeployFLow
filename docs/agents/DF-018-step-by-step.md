@@ -1,7 +1,7 @@
 # DF-018 — isolated build worker + build-phase control plane (step by step)
 
-Status: **implemented in the working tree on `feat/DF-017-leasing`** (not committed or pushed; the repo owner asked
-for no commits/pushes during this pass). Stacked on top of the DF-017 branch / PR #16.
+Status: **implemented on `feat/DF-018-build-worker`, open PR #17** (base `feat/DF-017-leasing`). Stacked on top of the
+DF-017 branch / PR #16. Commits: control plane, build worker, homepage UI, docs + CI.
 
 Read first: `docs/WORKER-CONTRACTS.md` §1–5, §8, §10–12; `docs/STATE-MACHINES.md` §1 (transition table); `docs/ERROR-CODES.md`
 §2–3; `docs/DATA-MODEL.md` §7 `deployment_steps`; `docs/DEPLOYMENT.md` §6.1; ADR-006, ADR-013.
@@ -130,10 +130,9 @@ The independent reviewer returned **REQUEST CHANGES**; every finding was fixed a
 
 A fresh reviewer pass on GitHub is still recommended once committed.
 
-## 5. Follow-ups for the next pass (when commits are allowed)
+## 5. Follow-ups for the next pass
 
-1. Commit DF-018 in separable chunks (control plane + UI + docs/CI, then worker runtime if preferred) on a
-   `feat/DF-018-build-worker` branch based on `feat/DF-017-leasing`; open PR with base `feat/DF-017-leasing`.
+1. Review and merge PR #17 (base `feat/DF-017-leasing`), then close the stack #14 → #15 → #16 → #17 in order.
 2. Move `workerWithCredential()` to `tests/Pest.php` so new feature files run in isolation.
 3. Wire `workers/build-worker` into `docker-compose.yml` (rootless BuildKit sidecar + workspace volume) per
    `docs/DEPLOYMENT.md` §6.1.
