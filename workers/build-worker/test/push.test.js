@@ -184,10 +184,21 @@ test('resolveImageReference validates repository/tag and fails closed on registr
   const ref = makeImageRef();
   assert.deepEqual(ref, {
     host: HOST,
+    pushHost: HOST,
     repository: 'acme/api',
     tag: 'df-test-1',
     taggedReference: `${HOST}/acme/api:df-test-1`,
   });
+
+  // Push alias: canonical host stays for reporting/read-back, the
+  // tagged push reference uses REGISTRY_PUSH_HOST (loopback alias).
+  const aliased = resolveImageReference({
+    image: { registry: HOST, repository: 'acme/api', tag: 'df-test-1' },
+    config: { registryHost: HOST, registryPushHost: 'localhost:5000' },
+  });
+  assert.equal(aliased.host, HOST);
+  assert.equal(aliased.pushHost, 'localhost:5000');
+  assert.equal(aliased.taggedReference, 'localhost:5000/acme/api:df-test-1');
 
   // Registry mismatch -> non-retriable PUSH_FAILED (config mismatch).
   assert.throws(

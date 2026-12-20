@@ -39,8 +39,14 @@ x-app-environment: &app-environment
   AWS_ENDPOINT: http://s3:9090
   AWS_USE_PATH_STYLE_ENDPOINT: "true"
   REGISTRY_DRIVER: local
+  # Canonical registry name on the internal network. BuildKit pushes via
+  # the worker's REGISTRY_PUSH_HOST=localhost:5000 alias (extra_hosts on
+  # the buildkit service only): rootless BuildKit speaks plain HTTP only
+  # to loopback names, while `localhost` resolution is unreliable
+  # (::1-first) for the PHP/Node clients.
   REGISTRY_HOST: registry:5000
   REGISTRY_ALLOWED_HOSTS: registry:5000
+  REGISTRY_SCHEME: http
   TRAEFIK_DYNAMIC_PATH: /traefik/dynamic
   HORIZON_PREFIX: ${HORIZON_PREFIX:-deployflow_horizon}
   PLATFORM_ADMIN_EMAILS: ${PLATFORM_ADMIN_EMAILS:-}
@@ -185,6 +191,11 @@ services:
   registry:
     image: registry:2
     restart: unless-stopped
+    # Static IP: the buildkit service maps `localhost` here via
+    # extra_hosts (BuildKit speaks HTTP only to loopback registry names).
+    networks:
+      deployflow:
+        ipv4_address: 172.28.0.50
     environment:
       REGISTRY_STORAGE_DELETE_ENABLED: "true"
     volumes:
@@ -199,8 +210,6 @@ services:
       retries: 10
       start_period: 10s
     logging: *default-logging
-    networks:
-      - deployflow
 
   app:
     <<: *app-service
@@ -240,6 +249,61 @@ services:
       retries: 3
       start_period: 10s
 
+  # Rootless BuildKit daemon (profile `workers`): the build worker builds
+  # and pushes through TCP on the internal network only — never published,
+  # never privileged, no Docker socket anywhere near it.
+  buildkit:
+    image: moby/buildkit:v0.17.1-rootless
+    profiles: ["workers"]
+    restart: unless-stopped
+    command:
+      - --oci-worker-no-process-sandbox
+      - --addr
+      - tcp://0.0.0.0:1234
+    extra_hosts:
+      # Same trick as the app service: loopback name → registry container.
+      - "localhost:172.28.0.50"
+    volumes:
+      - buildkit-data:/home/user/.local/share/buildkit
+    logging: *default-logging
+    networks:
+      - deployflow
+
+  # Isolated build worker (profile `workers`). Register it first
+  # (POST /internal/workers/register with the bootstrap token), then put
+  # the issued id/secret in BUILD_WORKER_ID / BUILD_WORKER_SECRET and run
+  # `make workers`. Without them the worker fails closed at startup.
+  # Its GitHub App key is an operator-supplied read-only mount:
+  # path must exist (file or symlink) before starting jobs.
+  build-worker:
+    build:
+      context: ./workers/build-worker
+    image: deployflow/build-worker:dev
+    profiles: ["workers"]
+    restart: unless-stopped
+    environment:
+      CONTROL_PLANE_URL: http://app:8000
+      WORKER_ID: ${BUILD_WORKER_ID:-}
+      WORKER_SECRET: ${BUILD_WORKER_SECRET:-}
+      WORKER_TYPE: build
+      WORKSPACE_ROOT: /var/lib/deployflow/workspaces
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/github-app.pem
+      BUILDKIT_HOST: tcp://buildkit:1234
+      REGISTRY_HOST: registry:5000
+      REGISTRY_PUSH_HOST: localhost:5000
+      REGISTRY_SCHEME: http
+    volumes:
+      - build-worker-workspaces:/var/lib/deployflow/workspaces
+    depends_on:
+      buildkit:
+        condition: service_started
+      registry:
+        condition: service_healthy
+    logging: *default-logging
+    networks:
+      - deployflow
+
   # One-shot migration runner (`make up` invokes it). Migrations use a
   # separate DDL role in production; the local stack keeps the same shape.
   migrate:
@@ -253,7 +317,14 @@ volumes:
   redis-data:
   s3-data:
   registry-data:
+  buildkit-data:
+  build-worker-workspaces:
 
 networks:
   deployflow:
     name: deployflow
+    # Fixed subnet so the registry's static IP (172.28.0.50, mapped as
+    # `localhost` to app/buildkit/build-worker above) stays stable.
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16

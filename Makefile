@@ -1,4 +1,4 @@
-.PHONY: help env setup up infra down logs compose-config dev dev-host migrate test lint analyse typecheck check fresh demo
+.PHONY: help env setup up infra down logs compose-config dev dev-host migrate test lint analyse typecheck check fresh demo workers
 
 help:
 	@printf "%s\n" \
@@ -16,7 +16,8 @@ help:
 		"typecheck      TypeScript noEmit" \
 		"check          lint + analyse + test (the CI gate)" \
 		"fresh          migrate:fresh --seed (local only)" \
-		"demo           seed the local demo org, application, and environments (stack must be up)"
+		"demo           seed the local demo org, application, and environments (stack must be up)" \
+		"workers        start buildkit + build worker (profile workers; needs BUILD_WORKER_ID/SECRET)"
 
 env:
 	@test -f .env || (cp .env.example .env && php artisan key:generate --ansi)
@@ -34,6 +35,9 @@ up: env
 
 infra: env
 	docker compose up -d postgres redis s3 s3-init registry traefik
+
+workers: env
+	docker compose --profile workers up -d --build buildkit build-worker
 
 down:
 	docker compose down

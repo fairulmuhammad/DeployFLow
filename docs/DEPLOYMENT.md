@@ -170,10 +170,20 @@ node src/cli.js            # add --once to claim and run at most one job
   (http/https; default http only for localhost/`*.local`/`*.test`/`*.internal`/private-IP hosts — a port never
   implies http), `REGISTRY_USERNAME`/`REGISTRY_PASSWORD`
   (both-or-neither), `REGISTRY_REPOSITORY_PREFIX` (optional, informational — the payload repository is
-  authoritative), `REGISTRY_PUSH_TIMEOUT_MS` (600000), `REGISTRY_PUSH_RETRIES` (3, after the first attempt).
+  authoritative), `REGISTRY_PUSH_TIMEOUT_MS` (600000), `REGISTRY_PUSH_RETRIES` (3, after the first attempt),
+  `REGISTRY_PUSH_HOST` (optional push-target alias, e.g. `localhost:5000` when the canonical host is a
+  compose-internal name — BuildKit speaks HTTP only to loopback names).
 - The worker holds its own GitHub App credentials (read-only contents) and mints/caches a short-lived installation
   token in memory until 60 s before expiry; credentials are passed to git per-command via `GIT_CONFIG_*` environment
   variables only (never argv or the remote URL) and never persisted or logged.
+- Compose (local stack): `make workers` starts the profile-gated `buildkit` (rootless BuildKit on TCP
+  `:1234`, internal network only, never published) and `build-worker` services. Register the worker first
+  (`POST /internal/workers/register`), put the issued credentials in `BUILD_WORKER_ID`/`BUILD_WORKER_SECRET`
+  (see `.env.example`), and mount the GitHub App key at `/run/secrets/github-app.pem`. The registry service
+  has a static IP (`172.28.0.50`); only the buildkit service maps `localhost` to it via `extra_hosts`
+  (`REGISTRY_PUSH_HOST=localhost:5000`), because BuildKit speaks plain HTTP only to loopback names while
+  `localhost` resolution (`::1`-first) is unreliable for the PHP/Node clients. Proven end-to-end in compose:
+  worker build → push → digest recorded == registry `Docker-Content-Digest` == control-plane resolution.
 - DF-018 builds an OCI tar in the ephemeral workspace. DF-019 then pushes by tag with rootless BuildKit
   (`type=image,name=<registry>/<repo>:<tag>,push=true`, same build inputs; cached layers make the re-run cheap),
   reads the digest back from the registry, compares the manifest **config** digest with the tar's (manifest
