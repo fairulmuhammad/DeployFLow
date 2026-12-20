@@ -169,6 +169,13 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('log-reads', fn (Request $request): Limit => Limit::perMinute(120)
             ->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
 
+        // Log chunk content (DF-027): separate, larger bucket keyed like
+        // log-reads. One log-viewer page fans out to 1 list request + N
+        // content requests (~101 total), which would starve the shared
+        // 120/min log-reads budget; content therefore gets 600/min.
+        RateLimiter::for('log-content', fn (Request $request): Limit => Limit::perMinute(600)
+            ->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
+
         // Deployment creation: 10/min per environment; cancel/rollback:
         // 10/min per deployment (API.md §6, DF-026).
         RateLimiter::for('deployment-create', fn (Request $request): Limit => Limit::perMinute(10)

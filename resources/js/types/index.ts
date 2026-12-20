@@ -198,6 +198,33 @@ export interface DeploymentEvent {
     created_at: string | null;
 }
 
+/** One entry of the `GET /deployments/{id}/logs` list envelope (DF-020/DF-027). */
+export interface DeploymentLogChunkSummary {
+    sequence: number;
+    step: string | null;
+    size_bytes: number;
+    url: string;
+}
+
+export interface DeploymentLogListResponse {
+    data: {
+        chunks: DeploymentLogChunkSummary[];
+        next_cursor: number | null;
+    };
+    meta?: {
+        request_id?: string | null;
+        next_cursor?: number | null;
+    };
+}
+
+/** A log chunk with its proxied content resolved (content proxy: DF-027). */
+export interface DeploymentLogChunk {
+    sequence: number;
+    step: string | null;
+    content?: string;
+    error?: boolean;
+}
+
 export interface DeploymentRelease {
     id: string;
     slot: string;

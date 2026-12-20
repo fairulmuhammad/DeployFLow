@@ -375,6 +375,10 @@ From blueprint §14, plus local additions:
   cancel 202 endpoints with API §6 throttles; `commit_sha` required until GitHub branch-head resolution exists.
   Gate: history tests **24 passed**, tsc/build clean. Handoff: `docs/agents/DF-026-step-by-step.md`; plan:
   `docs/agents/M6-plan.md`.
+- M6 in progress. DF-027 log viewer on `feat/DF-027-log-viewer` (off `main`, PR pending): same-origin log
+  content proxy (`GET /deployments/{id}/logs/content`, viewer+, no-store) + `DeploymentLogViewer` on the detail
+  page (cursor pagination, step filter, follow polling, render caps). Gate: log tests **15 passed**,
+  tsc/build clean. Handoff: `docs/agents/DF-027-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

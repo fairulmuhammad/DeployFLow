@@ -272,6 +272,11 @@ before this deployment in the same environment).
 
 - Signed object-storage URLs expire in 5 minutes.
 - `403` if the deployment is outside the tenant; `404` if it has no logs.
+- UI viewers use the same-origin content proxy instead of fetching signed URLs cross-origin (CORS):
+  `GET /deployments/{deployment}/logs/content?sequence=<n>` (`deployments.logs.content`, viewer+, dedicated
+  `log-content` throttle 600/min per user — one list page fans out to ~100 content fetches) returns the stored
+  chunk bytes verbatim (`text/plain; charset=utf-8`, `Cache-Control: private, no-store`); missing row/object →
+  `404`, invalid `sequence` → `422` (DF-027).
 - v1 is cursor polling; SSE arrives in M6 (`text/event-stream`, `Last-Event-ID` = sequence).
 
 ### Variables
@@ -313,7 +318,8 @@ needs an ADR reconciliation before any broader public API work.
 | Internal worker API | 600/min per worker |
 | Worker registration | 5/min per IP |
 | Worker auth flood guard (pre-auth, signed endpoints) | 60/min per IP |
-| Log reads | 120/min per user |
+| Log reads (list) | 120/min per user |
+| Log content (proxy) | 600/min per user |
 
 Responses include `Retry-After` and `429 RATE_LIMITED`.
 
