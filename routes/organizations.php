@@ -10,6 +10,7 @@ use App\Http\Controllers\EnvironmentVariableController;
 use App\Http\Controllers\GitHubIntegrationController;
 use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\MemberController;
+use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\OrganizationTransferController;
 use App\Http\Controllers\RepositoryController;
@@ -147,6 +148,18 @@ Route::middleware(['auth'])->group(function (): void {
     Route::get('/deployments/{deployment}/logs/content', [DeploymentLogController::class, 'content'])
         ->middleware('throttle:log-content')
         ->name('deployments.logs.content');
+
+    // In-app notifications (DF-029): per-user inbox across the caller's
+    // organizations; ownership is enforced by the controller's
+    // user-pinned query (another user's id is a 404).
+    Route::get('/notifications', [NotificationController::class, 'index'])
+        ->name('notifications.index');
+
+    Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead'])
+        ->name('notifications.read-all');
+
+    Route::post('/notifications/{notification}/read', [NotificationController::class, 'markRead'])
+        ->name('notifications.read');
 });
 
 Route::get('/invitations/{token}', [InvitationController::class, 'accept'])

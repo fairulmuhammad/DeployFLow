@@ -6,6 +6,7 @@ namespace App\Domain\Organizations\Models;
 
 use App\Domain\Audit\Models\AuditLog;
 use App\Domain\Identity\Models\User;
+use App\Domain\Notifications\Models\Notification;
 use App\Domain\Organizations\Enums\MemberRole;
 use App\Infrastructure\Organizations\OrganizationSlug;
 use Database\Factories\OrganizationFactory;
@@ -91,6 +92,14 @@ class Organization extends Model
     public function auditLogs(): HasMany
     {
         return $this->hasMany(AuditLog::class);
+    }
+
+    /**
+     * @return HasMany<Notification, $this>
+     */
+    public function notifications(): HasMany
+    {
+        return $this->hasMany(Notification::class);
     }
 
     public function roleFor(?User $user, MemberRole ...$roles): bool

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Domain\Identity\Models\User;
+use App\Domain\Notifications\Models\Notification;
 use App\Domain\Organizations\Models\Organization;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Http\Request;
@@ -55,6 +56,14 @@ class HandleInertiaRequests extends Middleware
             'organizations' => fn (): array => $request->user() === null
                 ? []
                 : $this->organizationList($request->user()),
+            // DF-029 layout bell: cheap indexed count (user_id, read_at)
+            // for the authenticated user only; 0 when unauthenticated.
+            'notificationUnreadCount' => fn (): int => $request->user() === null
+                ? 0
+                : Notification::query()
+                    ->forUser((string) $request->user()->getKey())
+                    ->whereNull('read_at')
+                    ->count(),
         ];
     }
 

@@ -63,6 +63,7 @@ explicitly. The only allowed escapes from the global scope are:
 | `ReapExpiredLeases` (`app/Domain/Workers/Actions`) | scans across tenants by design; never returns data to a request |
 | `LeaseGuard` (`app/Domain/Workers/Support`) | shared job/deployment lock for `StartJob`, `ReportJobStep`, `FailJob`; ownership verified by worker id + live lease token before any tenant read |
 | `ResolvesDeploymentTenant` (`app/Jobs/Concerns`) | discovery-only: reads `organization_id` from the outbox payload / deployments row solely to establish `TenantContext` before any scoped query; no tenant data is read through the unscoped reads (DF-021) |
+| `Notification::scopeForUser` (`app/Domain/Notifications/Models`) | cross-tenant inbox: `/notifications` runs without tenant context, so user-owned rows are pinned by `user_id` = authenticated user instead of the organization scope; the user pin is the isolation boundary (DF-029) |
 
 Any other `withoutGlobalScope`/`withoutTenantScope` is a review blocker.
 

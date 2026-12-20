@@ -383,6 +383,10 @@ From blueprint §14, plus local additions:
   (digest copied from target release, no rebuild), `POST /deployments/{id}/rollback` (default = most recent
   excluding source's own), rollback job via consumer, dialog UI. Gate: RollbackTest **9 passed**, tsc/build
   clean. Handoff: `docs/agents/DF-028-step-by-step.md`.
+- M6 in progress. DF-029 notifications on `feat/DF-029-notifications` (off `main`, PR pending): `notifications`
+  table + failure funnel (FailJob/reaper/CompleteJob, deduped per user+deployment, savepoint-isolated inserts),
+  list/read endpoints + `notificationUnreadCount` shared prop, bell UI. Gate: NotificationTest **10 passed**,
+  tsc/build clean. Handoff: `docs/agents/DF-029-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by
