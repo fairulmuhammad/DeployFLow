@@ -133,14 +133,14 @@ function makeDeps(options = {}) {
   const stream = { write: (chunk) => { logLines.push(String(chunk)); } };
   const log = createLogger({ stream, level: 'debug', secrets: ['dfw_test_secret_value'] });
   const probeCalls = [];
-  const probePort = options.probePort ?? (async ({ host, port, timeoutMs }) => {
-    probeCalls.push({ host, port, timeoutMs });
-    return true;
+  const probeHealth = options.probeHealth ?? (async (probeOptions) => {
+    probeCalls.push(probeOptions);
+    return { attempts: 1, status: 200 };
   });
   return {
     deps: {
       docker: options.docker ?? new FakeDockerRuntime(),
-      probePort,
+      probeHealth,
       sleep: async () => {},
       log,
       ...(options.extraDeps ?? {}),
@@ -368,20 +368,25 @@ test('create failure -> CONTAINER_START_FAILED at deploy, nothing to clean, env 
   assert.deepEqual(stepSummary(client), ['pull:succeeded', 'deploy:running', 'deploy:failed']);
 });
 
-test('health probe exhaustion -> PORT_NOT_LISTENING at health_check, container cleaned', async () => {
+test('DF-024: probeHealth HEALTH_CHECK_FAILED -> fail payload at health_check, container cleaned', async () => {
   const docker = new FakeDockerRuntime();
   const probeCalls = [];
   const { deps } = makeDeps({
     docker,
-    probePort: async ({ host, port }) => { probeCalls.push({ host, port }); return false; },
+    probeHealth: async (probeOptions) => {
+      probeCalls.push(probeOptions);
+      throw new DeployError('HEALTH_CHECK_FAILED', 'Health check failed.', { step: 'health_check', retriable: false });
+    },
   });
   const client = new FakeClient();
 
   const outcome = await runJob({ job: makeJob(), client, config: BASE_CONFIG, deps });
-  assert.equal(outcome.failure.code, 'PORT_NOT_LISTENING');
+  assert.equal(outcome.failure.code, 'HEALTH_CHECK_FAILED');
   assert.equal(outcome.failure.step, 'health_check');
   assert.equal(outcome.failure.retriable, false);
-  assert.equal(probeCalls.length, 3, 'retries=2 -> 3 total attempts');
+  assert.equal(client.failCalls[0].payload.code, 'HEALTH_CHECK_FAILED');
+  assert.equal(client.failCalls[0].payload.step, 'health_check');
+  assert.equal(probeCalls.length, 1, 'runner delegates the whole attempt budget to probeHealth');
   assert.equal(docker.stopCalls.length, 1);
   assert.equal(docker.removeCalls.length, 1);
   assert.deepEqual(stepSummary(client), [
@@ -389,20 +394,29 @@ test('health probe exhaustion -> PORT_NOT_LISTENING at health_check, container c
   ]);
 });
 
-test('health probe succeeds on a later attempt', async () => {
+test('DF-024: probeHealth result metadata carries attempts + status', async () => {
   const docker = new FakeDockerRuntime();
-  let attempts = 0;
+  const probeCalls = [];
   const { deps } = makeDeps({
     docker,
-    probePort: async () => { attempts += 1; return attempts >= 2; },
+    probeHealth: async (probeOptions) => {
+      probeCalls.push(probeOptions);
+      return { attempts: 3, status: 200 };
+    },
   });
   const client = new FakeClient();
 
   const outcome = await runJob({ job: makeJob(), client, config: BASE_CONFIG, deps });
-  assert.equal(attempts, 2);
   assert.equal(outcome.failure.code, 'TRAFFIC_SWITCH_FAILED', 'reached the activate seam');
+  assert.equal(probeCalls.length, 1);
+  assert.equal(probeCalls[0].host, '172.28.0.2');
+  assert.equal(probeCalls[0].port, 8080);
+  assert.equal(probeCalls[0].path, '/healthz');
+  assert.deepEqual(probeCalls[0].successStatuses, [200]);
+  assert.equal(probeCalls[0].retries, 2);
   const healthSucceeded = client.stepCalls.find((c) => c.payload.step === 'health_check' && c.payload.status === 'succeeded');
-  assert.equal(healthSucceeded.payload.metadata.attempts, 2);
+  assert.equal(healthSucceeded.payload.metadata.attempts, 3);
+  assert.equal(healthSucceeded.payload.metadata.status, 200);
 });
 
 test('config fetch 409 LEASE_LOST discards silently (no steps, no fail, no pull)', async () => {

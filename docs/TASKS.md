@@ -456,9 +456,9 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   `activate` step reports running then fails `TRAFFIC_SWITCH_FAILED` until DF-025. See
   `docs/agents/DF-023-step-by-step.md`.
 
-**DF-024 — Health gate**
+**DF-024 — Health gate (implemented locally, PR pending)**
 - Path/port validation, retries/timeouts/grace, success status set, failure blocks activation.
-- Exit: FT-09; SEC-16 (path injection rejected).
+- Exit: FT-09; SEC-16 (path injection rejected). See `docs/agents/DF-024-step-by-step.md`.
 
 **DF-025 — Blue-green (split into 3 PRs)**
 - 025a: slot allocation, naming/labels/network contract.

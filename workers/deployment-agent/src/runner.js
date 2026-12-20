@@ -9,9 +9,10 @@
  *
  *   pull (25%) -> deploy (60%) -> health_check (85%) -> activate (95%)
  *
- * DF-023 seam: `activate` reports running and then fails with
+ * DF-024: `health_check` is the real HTTP gate (src/health.js). The seam
+ * remains at `activate`, which reports running and then fails with
  * TRAFFIC_SWITCH_FAILED ("Traffic activation is not yet implemented
- * (DF-025)."). There is NO /complete call in DF-023. Every failure path
+ * (DF-025)."). There is still NO /complete call. Every failure path
  * removes the container this attempt created (the previous healthy release
  * is never touched) and the per-job env file.
  *
@@ -22,8 +23,8 @@
  * here because IMAGE_PULL_FAILED would misdescribe a config problem.
  */
 
-import net from 'node:net';
 import { DockerCliRuntime, environmentShortId, validateImageReference } from './docker.js';
+import { HEALTH_PATH_RE, probeHealth } from './health.js';
 import { writeEnvFile } from './envfile.js';
 import { runCommand, sleep as defaultSleep } from './process.js';
 import { AuthError, LeaseLostError, StateConflictError } from './http-client.js';
@@ -66,44 +67,8 @@ function registrySecrets(config) {
   return secrets;
 }
 
-/**
- * Default health probe: one TCP connect attempt to the container IP/port.
- * Resolves true only when the connection establishes within the timeout.
- *
- * @param {{ host: string, port: number, timeoutMs: number, signal?: AbortSignal }} options
- * @returns {Promise<boolean>}
- */
-export function tcpProbePort({ host, port, timeoutMs, signal }) {
-  return new Promise((resolve) => {
-    if (signal?.aborted) {
-      resolve(false);
-      return;
-    }
-    let settled = false;
-    const socket = new net.Socket();
-    const finish = (/** @type {boolean} */ ok) => {
-      if (settled) return;
-      settled = true;
-      signal?.removeEventListener('abort', onAbort);
-      try {
-        socket.destroy();
-      } catch {
-        // Already gone.
-      }
-      resolve(ok);
-    };
-    const onAbort = () => finish(false);
-    signal?.addEventListener('abort', onAbort, { once: true });
-    socket.setTimeout(Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 1000, () => finish(false));
-    socket.once('connect', () => finish(true));
-    socket.once('error', () => finish(false));
-    try {
-      socket.connect(port, host);
-    } catch {
-      finish(false);
-    }
-  });
-}
+// DF-024: the HTTP health gate lives in src/health.js (probeHealth);
+// the DF-023 TCP-listen probe is gone.
 
 /**
  * Validate fetched env values before any pull/create work. Throws
@@ -127,11 +92,14 @@ export function validateFetchedEnv(env) {
 
 /**
  * Strict payload validation at the config-validation stage (DF-023 review
- * L5). Present-but-invalid fields fail step `pull` with INTERNAL_ERROR;
- * absent fields keep their existing defaults downstream (normalizeRuntime /
- * normalizeHealth). Bounds: cpu finite (0, 64], memory_mb int [1, 262144],
- * pids int [1, 1048576]; health interval/timeout/retries/grace finite
- * non-negative ints; `previous_release.slot` in {blue, green, null/absent}.
+ * L5, expanded DF-024). Present-but-invalid fields fail step `pull` with
+ * INTERNAL_ERROR; absent non-health fields keep their existing defaults
+ * downstream (normalizeRuntime). Bounds: cpu finite (0, 64], memory_mb int
+ * [1, 262144], pids int [1, 1048576]; health block (required — from the
+ * config fetch or the job payload) must carry a SEC-16-safe path, port
+ * 1..65535, non-empty success_statuses of ints 100..599, and timing fields
+ * finite non-negative ints (retries <= 1000) when present;
+ * `previous_release.slot` in {blue, green, null/absent}.
  *
  * @param {{ job: any, configData: any }} input
  */
@@ -152,13 +120,23 @@ export function validatePayloadStrictness({ job, configData }) {
       && (!Number.isInteger(resources.pids) || resources.pids < 1 || resources.pids > 1_048_576)) throw invalid();
   }
 
-  for (const health of [configData?.health, job?.health]) {
-    if (health === undefined || health === null) continue;
+  const healthBlocks = [configData?.health, job?.health]
+    .filter((block) => block !== undefined && block !== null);
+  // The config fetch guarantees a health block (CP builder); an agent-side
+  // absence from both payloads means the gate cannot run — invalid.
+  if (healthBlocks.length === 0) throw invalid();
+  for (const health of healthBlocks) {
     if (typeof health !== 'object' || Array.isArray(health)) throw invalid();
+    // SEC-16 path injection: absolute paths only, no `..` segments, no
+    // scheme/authority, whitespace/control, backslash, query, or fragment.
+    if (typeof health.path !== 'string' || !HEALTH_PATH_RE.test(health.path)) throw invalid();
+    if (!Number.isInteger(health.port) || health.port < 1 || health.port > 65_535) throw invalid();
+    if (!Array.isArray(health.success_statuses) || health.success_statuses.length === 0
+      || health.success_statuses.some((s) => !Number.isInteger(s) || s < 100 || s > 599)) throw invalid();
+    const timingCaps = { interval_seconds: 300, timeout_seconds: 300, retries: 1000, startup_grace_seconds: 3600 };
     for (const field of ['interval_seconds', 'timeout_seconds', 'retries', 'startup_grace_seconds']) {
       const value = health[field];
-      if (value !== undefined && (!Number.isInteger(value) || value < 0)) throw invalid();
-      if (field === 'retries' && value !== undefined && value > 1000) throw invalid();
+      if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > timingCaps[field])) throw invalid();
     }
   }
 
@@ -199,9 +177,12 @@ function normalizeRuntime(runtime) {
 }
 
 /**
- * Normalize the DF-023 TCP health probe configuration.
+ * Normalize the DF-024 HTTP health gate configuration. Presence/shape were
+ * already enforced by validatePayloadStrictness at the pull stage; these
+ * defaults only cover absent timing fields.
  *
  * @param {{ health: any, fallback: any }} input
+ * @returns {{ port: number, path: string, intervalSeconds: number, timeoutSeconds: number, retries: number, startupGraceSeconds: number, successStatuses: number[] }}
  */
 function normalizeHealth({ health, fallback }) {
   const source = health && typeof health === 'object' ? health : (fallback ?? {});
@@ -218,10 +199,14 @@ function normalizeHealth({ health, fallback }) {
     (Number.isInteger(value) && value >= 0 ? value : dflt);
   return {
     port,
-    intervalMs: positiveInt(source.interval_seconds, 1) * 1000,
-    timeoutMs: positiveInt(source.timeout_seconds, 1) * 1000,
+    path: typeof source.path === 'string' && source.path !== '' ? source.path : '/healthz',
+    intervalSeconds: positiveInt(source.interval_seconds, 1),
+    timeoutSeconds: positiveInt(source.timeout_seconds, 1),
     retries: nonNegativeInt(source.retries, 0),
-    graceMs: nonNegativeInt(source.startup_grace_seconds, 0) * 1000,
+    startupGraceSeconds: nonNegativeInt(source.startup_grace_seconds, 0),
+    successStatuses: Array.isArray(source.success_statuses) && source.success_statuses.length > 0
+      ? [...source.success_statuses]
+      : [200],
   };
 }
 
@@ -236,7 +221,7 @@ function normalizeHealth({ health, fallback }) {
  *     docker?: any,
  *     run?: typeof runCommand,
  *     writeEnvFile?: typeof writeEnvFile,
- *     probePort?: (options: { host: string, port: number, timeoutMs: number, signal?: AbortSignal }) => Promise<boolean>,
+ *     probeHealth?: (options: { host: string, port: number, path: string, intervalSeconds: number, timeoutSeconds: number, retries: number, startupGraceSeconds: number, successStatuses: number[], signal?: AbortSignal, sleep?: (ms: number, signal?: AbortSignal) => Promise<void> }) => Promise<{ attempts: number, status: number }>,
  *     sleep?: (ms: number, signal?: AbortSignal) => Promise<void>,
  *     log?: ReturnType<typeof createLogger>,
  *     now?: () => number,
@@ -274,7 +259,7 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     registryPassword: config?.registryPassword,
   });
   const writeEnvFileFn = typeof deps.writeEnvFile === 'function' ? deps.writeEnvFile : writeEnvFile;
-  const probePortFn = typeof deps.probePort === 'function' ? deps.probePort : tcpProbePort;
+  const probeHealthFn = typeof deps.probeHealth === 'function' ? deps.probeHealth : probeHealth;
   const sleepFn = typeof deps.sleep === 'function' ? deps.sleep : defaultSleep;
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
   const log = deps.log ?? createLogger({
@@ -299,6 +284,9 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
   let startedStep = null;
   let percent = PERCENT.pull;
   let containerId = null;
+  // DF-025 will report this in the /complete payload as health.attempts.
+  /** @type {number | null} */
+  let lastHealthAttempts = null;
   /** @type {{ path: string, cleanup: () => Promise<void> } | null} */
   let envHandle = null;
   let heartbeatTimer = null;
@@ -707,8 +695,8 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     percent = PERCENT.health_check;
     assertActive();
 
-    // 7. DF-023 health probe: TCP-connect to the container IP on
-    // health.port (DF-024 replaces this with the HTTP gate semantics).
+    // 7. DF-024 HTTP health gate: GET the container IP on health.port/
+    // health.path until a success status, exhaustion, or abort.
     await report('health_check', 'running', { metadata: {} });
     startedStep = 'health_check';
     assertActive();
@@ -732,40 +720,26 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
       });
     }
 
-    if (health.graceMs > 0) {
-      await sleepFn(health.graceMs, controller.signal);
-      assertActive();
-    }
     const healthStartedAt = now();
-    let probes = 0;
-    let listening = false;
-    const totalAttempts = health.retries + 1;
-    for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
-      assertActive();
-      probes += 1;
-      listening = Boolean(await probePortFn({
-        host: ipAddress,
-        port: health.port,
-        timeoutMs: health.timeoutMs,
-        signal: controller.signal,
-      }));
-      if (listening) break;
-      assertActive();
-      if (attempt < totalAttempts - 1) {
-        await sleepFn(health.intervalMs, controller.signal);
-        assertActive();
-      }
-    }
-    if (!listening) {
-      throw new DeployError('PORT_NOT_LISTENING', 'Container port is not listening.', {
-        step: 'health_check',
-        retriable: false,
-      });
-    }
+    const healthResult = await probeHealthFn({
+      host: ipAddress,
+      port: health.port,
+      path: health.path,
+      intervalSeconds: health.intervalSeconds,
+      timeoutSeconds: health.timeoutSeconds,
+      retries: health.retries,
+      startupGraceSeconds: health.startupGraceSeconds,
+      successStatuses: health.successStatuses,
+      signal: controller.signal,
+      sleep: sleepFn,
+    });
+    assertActive();
+    lastHealthAttempts = Number.isInteger(healthResult?.attempts) ? healthResult.attempts : null;
     await report('health_check', 'succeeded', {
       metadata: {
         duration_ms: Math.round(Math.max(0, now() - healthStartedAt)),
-        attempts: probes,
+        attempts: healthResult?.attempts,
+        status: healthResult?.status,
       },
     });
     startedStep = null;
