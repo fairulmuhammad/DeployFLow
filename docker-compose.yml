@@ -304,6 +304,45 @@ services:
     networks:
       - deployflow
 
+  # Deployment agent (profile `workers`, DF-023). The ONLY service allowed
+  # the Docker socket (DEPLOYMENT.md §6): it pulls digest-pinned images,
+  # creates/starts the blue-green container on the environment network, and
+  # TCP-probes its health port. DF-025 adds Traefik switching; until then
+  # jobs fail at `activate` with TRAFFIC_SWITCH_FAILED by design. Register
+  # it first (POST /internal/workers/register with type=deploy), then put
+  # the issued id/secret in DEPLOY_AGENT_ID / DEPLOY_AGENT_SECRET and run
+  # `make workers`. Without them the agent fails closed at startup.
+  deployment-agent:
+    build:
+      context: ./workers/deployment-agent
+    image: deployflow/deployment-agent:dev
+    profiles: ["workers"]
+    restart: unless-stopped
+    environment:
+      CONTROL_PLANE_URL: http://app:8000
+      WORKER_ID: ${DEPLOY_AGENT_ID:-}
+      WORKER_SECRET: ${DEPLOY_AGENT_SECRET:-}
+      WORKER_TYPE: deploy
+      DOCKER_HOST: unix:///run/docker.sock
+      REGISTRY_HOST: registry:5000
+      REGISTRY_PULL_HOST: localhost:5000
+      DEPLOY_ENV_DIR: /run/deployflow-env
+    volumes:
+      - /var/run/docker.sock:/run/docker.sock
+      - type: tmpfs
+        target: /run/deployflow-env
+        tmpfs:
+          mode: 0700
+          size: 1048576
+    depends_on:
+      app:
+        condition: service_started
+      registry:
+        condition: service_healthy
+    logging: *default-logging
+    networks:
+      - deployflow
+
   # One-shot migration runner (`make up` invokes it). Migrations use a
   # separate DDL role in production; the local stack keeps the same shape.
   migrate:

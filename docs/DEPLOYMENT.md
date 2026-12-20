@@ -194,6 +194,24 @@ node src/cli.js            # add --once to claim and run at most one job
   failure, timeout, and cancel. The control plane independently re-verifies the digest through `RegistryGateway`
   (allowlisted host only) before recording it.
 
+### 6.2 Deployment agent (DF-023)
+
+`workers/deployment-agent` is its own Node 22 service/image (`deployflow/deployment-agent:dev`), zero npm
+dependencies, and the **only** service permitted to mount the Docker socket (`/var/run/docker.sock`, the trust
+boundary from §6). It runs as root in-container solely for socket access; it claims `deploy`/`rollback` jobs,
+fetches runtime env via `GET /internal/jobs/{job}/config` (values in memory only, written to a `0600` env file in
+a `0700` tmpfs dir deleted right after `docker create`), pulls **by digest only** (canonical `REGISTRY_HOST`
+must match the payload; `REGISTRY_PULL_HOST` may alias the pull target to a loopback name for the daemon, since
+the daemon does the pulling), and creates containers per WORKER-CONTRACTS §13 (labels, caps, limits, network
+`df-env-<envshort>`, name `df-<envshort>-<slot>`; `envshort = substr(sha256(environment_id), 0, 16)` in both
+implementations). Compose: the `deployment-agent` service (profile `workers`) mounts the socket read-write —
+required for create/remove — and a `0600`-mode-capped tmpfs at `/run/deployflow-env`; register it with
+`type=deploy` and set `DEPLOY_AGENT_ID`/`DEPLOY_AGENT_SECRET`. DF-023 seam: after the health probe the agent
+reports `activate` running and fails `TRAFFIC_SWITCH_FAILED` (traffic switching + completion land in DF-025);
+failure paths stop/remove the created container and unsettled orphans from crashed attempts are reconciled by
+name+labels before create. Proven live against Docker Desktop + local `registry:2` (pull-by-digest → create →
+start → inspect → cleanup through the agent's runtime).
+
 ---
 
 ## 7. Secrets in deployment
