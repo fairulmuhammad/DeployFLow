@@ -27,8 +27,8 @@ final class HomeController extends Controller
     private static function currentMilestone(): array
     {
         return [
-            'id' => 'M6',
-            'name' => 'Visibility & recovery',
+            'id' => 'M7',
+            'name' => 'Security & reliability',
             'status' => 'in_progress',
         ];
     }
@@ -81,6 +81,12 @@ final class HomeController extends Controller
                 'id' => 'M6',
                 'name' => 'Visibility & recovery',
                 'detail' => 'Deployment history, log viewer, rollback and notifications.',
+                'status' => 'done',
+            ],
+            [
+                'id' => 'M7',
+                'name' => 'Security & reliability',
+                'detail' => 'Idempotency and failure-injection suites, observability, security review.',
                 'status' => 'in_progress',
             ],
         ];
@@ -93,38 +99,38 @@ final class HomeController extends Controller
     {
         return [
             [
-                'id' => 'DF-021',
-                'title' => 'Deployment state machine + events + outbox',
-                'status' => 'done',
-                'note' => 'Merged #24',
-            ],
-            [
-                'id' => 'DF-022',
-                'title' => 'Deployment-agent auth + runtime config',
-                'status' => 'done',
-                'note' => 'Merged #25',
-            ],
-            [
-                'id' => 'DF-023',
-                'title' => 'Deployment agent (pull by digest, container create)',
-                'status' => 'done',
-                'note' => 'Merged #26',
-            ],
-            [
-                'id' => 'DF-024',
-                'title' => 'HTTP health gate',
-                'status' => 'done',
-                'note' => 'Merged #27',
-            ],
-            [
-                'id' => 'DF-025',
-                'title' => 'Blue-green activation (releases, Traefik switch)',
-                'status' => 'done',
-                'note' => 'Merged #28',
-            ],
-            [
                 'id' => 'DF-026',
                 'title' => 'Deployment history + timeline',
+                'status' => 'done',
+                'note' => 'Merged #30',
+            ],
+            [
+                'id' => 'DF-027',
+                'title' => 'Log viewer (polling)',
+                'status' => 'done',
+                'note' => 'Merged #31',
+            ],
+            [
+                'id' => 'DF-028',
+                'title' => 'Rollback via new deployment',
+                'status' => 'done',
+                'note' => 'Merged #32',
+            ],
+            [
+                'id' => 'DF-029',
+                'title' => 'In-app failure notifications',
+                'status' => 'done',
+                'note' => 'Merged #33',
+            ],
+            [
+                'id' => 'DF-030',
+                'title' => 'End-to-end idempotency suite',
+                'status' => 'planned',
+                'note' => null,
+            ],
+            [
+                'id' => 'DF-031',
+                'title' => 'Failure-injection suite (FT-01…20)',
                 'status' => 'planned',
                 'note' => null,
             ],
@@ -137,8 +143,8 @@ final class HomeController extends Controller
     private static function nextSteps(): array
     {
         return [
-            'DF-026: deployment history + timeline API/UI.',
-            'Then DF-028: rollback deployments (creation currently rejected since DF-021), DF-027 log viewer.',
+            'DF-030: end-to-end idempotency suite (SEC-08/09, FT-13/19/20).',
+            'Then DF-031 failure-injection suite (FT-01…20) and DF-032 observability.',
         ];
     }
 }
