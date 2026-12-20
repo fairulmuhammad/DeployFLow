@@ -18,6 +18,7 @@ use App\Infrastructure\Registry\RegistryGateway;
 use Carbon\CarbonImmutable;
 use Database\Factories\WorkerCredentialFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
@@ -628,4 +629,65 @@ it('rejects a verified completion when the deployment is already deploying', fun
     expect($deployment->status)->toBe(DeploymentStatus::Deploying)
         ->and($deployment->image_digest)->toBe($existingDigest)
         ->and($job->fresh()->status)->toBe(WorkerJobStatus::Running);
+});
+
+it('writes the deploy_requested outbox row and status event on verified completion, once (DF-021)', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-18 12:00:00'));
+    $fake = completeTestBindFake();
+    [$worker, $secret] = completeTestWorkerWithCredential();
+    $job = completeTestReadyJob($this, $worker, $secret);
+    $digest = completeTestDigest('a');
+    $fake->setDigest(completeTestImageUri($digest), $digest);
+
+    postJobComplete($this, $worker, $secret, $job->id, completeTestPayload($job))->assertNoContent();
+
+    $row = DB::table('outbox_messages')
+        ->where('aggregate_id', $job->deployment_id)
+        ->where('event_type', 'deployment.deploy_requested')
+        ->first();
+
+    expect($row)->not->toBeNull()
+        ->and($row->aggregate_type)->toBe('Deployment')
+        ->and($row->status)->toBe('pending');
+
+    $payload = json_decode((string) $row->payload, true);
+
+    expect($payload)->toMatchArray([
+        'deployment_id' => $job->deployment_id,
+        'organization_id' => $job->organization_id,
+        'image_uri' => completeTestImageUri($digest),
+        'image_digest' => $digest,
+    ]);
+
+    $event = DB::table('deployment_events')
+        ->where('deployment_id', $job->deployment_id)
+        ->where('message', 'pushing → deploying')
+        ->first();
+
+    expect($event)->not->toBeNull()
+        ->and($event->type)->toBe('status_changed');
+
+    // Idempotent replay writes no second outbox row.
+    postJobComplete($this, $worker, $secret, $job->id, completeTestPayload($job))->assertNoContent();
+
+    expect(DB::table('outbox_messages')
+        ->where('aggregate_id', $job->deployment_id)
+        ->where('event_type', 'deployment.deploy_requested')
+        ->count())->toBe(1);
+});
+
+it('writes no deploy_requested outbox row on digest mismatch (DF-021)', function (): void {
+    $fake = completeTestBindFake();
+    [$worker, $secret] = completeTestWorkerWithCredential();
+    $job = completeTestReadyJob($this, $worker, $secret);
+    $digest = completeTestDigest('a');
+    $fake->setDigest(completeTestImageUri($digest), completeTestDigest('b'));
+
+    postJobComplete($this, $worker, $secret, $job->id, completeTestPayload($job))->assertNoContent();
+
+    expect(completeTestDeployment($job)->status)->toBe(DeploymentStatus::Failed)
+        ->and(DB::table('outbox_messages')
+            ->where('aggregate_id', $job->deployment_id)
+            ->where('event_type', 'deployment.deploy_requested')
+            ->count())->toBe(0);
 });

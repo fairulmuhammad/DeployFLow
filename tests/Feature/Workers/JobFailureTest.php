@@ -15,6 +15,7 @@ use App\Infrastructure\Secrets\Redactor;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -358,25 +359,26 @@ it('rejects failure reports for a leased job that has not started with STATE_CON
         ->and(DeploymentStep::query()->where('deployment_id', $job->deployment_id)->count())->toBe(0);
 });
 
-it('rolls back the job failure when the deployment transition is illegal', function (): void {
+it('fails a still-queued deployment when a running job reports failure (queued -> failed is legal in DF-021)', function (): void {
     [$worker, $secret] = workerWithCredential();
     $job = WorkerJob::factory()->leasedBy($worker)->create([
         'status' => WorkerJobStatus::Running,
     ]);
 
+    // DF-018 rejected queued -> failed; DF-021 formalizes it (the
+    // reaper-exhausted path), so the report now applies.
     postJobFail($this, $worker, $secret, $job->id, failTestPayload($job))
-        ->assertStatus(409)
-        ->assertJsonPath('error.code', 'STATE_CONFLICT');
+        ->assertNoContent();
 
     $deployment = failTestDeployment($job);
     $job->refresh();
 
-    expect($deployment->status)->toBe(DeploymentStatus::Queued)
-        ->and($deployment->failure_code)->toBeNull()
-        ->and($job->status)->toBe(WorkerJobStatus::Running)
-        ->and($job->last_error_code)->toBeNull()
-        ->and($job->lease_token)->not->toBeNull()
-        ->and(DeploymentStep::query()->where('deployment_id', $job->deployment_id)->count())->toBe(0);
+    expect($deployment->status)->toBe(DeploymentStatus::Failed)
+        ->and($deployment->failure_code)->toBe('BUILD_FAILED')
+        ->and($job->status)->toBe(WorkerJobStatus::Failed)
+        ->and($job->last_error_code)->toBe('BUILD_FAILED')
+        ->and($job->lease_token)->toBeNull()
+        ->and(failTestStep($job, DeploymentStepName::Build)->status)->toBe(DeploymentStepStatus::Failed);
 });
 
 it('does not let a foreign worker fail another tenant job', function (): void {
@@ -401,7 +403,44 @@ it('does not let a foreign worker fail another tenant job', function (): void {
         ->and(DeploymentStep::query()->where('deployment_id', $job->deployment_id)->count())->toBe(0);
 });
 
-it('treats a worker-reported CANCELLED as a terminal failed job and deployment', function (): void {
+it('maps a requested CANCELLED report to a cancelled deployment and skips live steps (DF-021 review M3)', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-18 12:00:00'));
+
+    [$worker, $secret] = workerWithCredential();
+    $job = failTestStartedJob($this, $worker, $secret);
+
+    $deployment = failTestDeployment($job);
+    DB::table('deployments')->where('id', $deployment->id)->update([
+        'cancellation_requested_at' => CarbonImmutable::now(),
+    ]);
+
+    postJobFail($this, $worker, $secret, $job->id, failTestPayload($job, [
+        'code' => 'CANCELLED',
+        'message' => 'Deployment cancelled by user.',
+        'step' => 'clone',
+    ]))->assertNoContent();
+
+    $deployment = failTestDeployment($job);
+    $job->refresh();
+    $clone = failTestStep($job, DeploymentStepName::Clone);
+    $build = failTestStep($job, DeploymentStepName::Build);
+
+    expect($deployment->status)->toBe(DeploymentStatus::Cancelled)
+        ->and($deployment->failure_code)->toBe('CANCELLED')
+        ->and($deployment->failure_reason)->toBe('Deployment cancelled by user.')
+        ->and($deployment->finished_at?->toIso8601String())->toBe('2026-12-18T12:00:00+00:00')
+        ->and($job->status)->toBe(WorkerJobStatus::Failed)
+        ->and($job->last_error_code)->toBe('CANCELLED')
+        ->and($job->lease_token)->toBeNull()
+        // M2/M3: on the cancelled path live steps are skipped, not failed.
+        ->and($clone->status)->toBe(DeploymentStepStatus::Skipped)
+        ->and($clone->error_code)->toBeNull()
+        ->and($clone->finished_at)->toBeNull()
+        ->and($build->status)->toBe(DeploymentStepStatus::Skipped)
+        ->and($build->finished_at)->toBeNull();
+});
+
+it('treats an unrequested worker-reported CANCELLED as a terminal failed deployment (DF-018 semantics)', function (): void {
     $this->travelTo(CarbonImmutable::parse('2026-12-18 12:00:00'));
 
     [$worker, $secret] = workerWithCredential();

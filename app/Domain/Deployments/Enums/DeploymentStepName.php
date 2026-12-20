@@ -33,4 +33,18 @@ enum DeploymentStepName: string
     {
         return in_array($this, self::buildSequence(), true);
     }
+
+    /**
+     * Steps seeded at deployment creation for a trigger type
+     * (STATE-MACHINES §4).
+     *
+     * @return list<self>
+     */
+    public static function forTrigger(DeploymentTrigger $trigger): array
+    {
+        return match ($trigger) {
+            DeploymentTrigger::Rollback => [self::Pull, self::Deploy, self::HealthCheck, self::Activate],
+            default => [self::Clone, self::Build, self::Push, self::Pull, self::Deploy, self::HealthCheck, self::Activate],
+        };
+    }
 }

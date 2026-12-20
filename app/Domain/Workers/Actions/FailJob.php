@@ -26,8 +26,12 @@ use Illuminate\Support\Facades\DB;
  * POST /internal/jobs/{job}/fail (WORKER-CONTRACTS §10).
  *
  * Lease-guarded failure report: fails the running job, the deployment via
- * DeploymentStateMachine, and the deployment steps (reported step failed,
- * running/queued steps skipped). Terminal jobs/deployments are immutable;
+ * DeploymentStateMachine, and the deployment steps. A reported CANCELLED
+ * code maps to the cancelled state only when cancellation was actually
+ * requested (cancellation_requested_at set, ADR-022) — then live steps
+ * are skipped, not failed; an unrequested CANCELLED keeps the DF-018
+ * semantics (deployment failed with failure_code CANCELLED, reported
+ * step failed). Terminal jobs/deployments are immutable;
  * repeated fail callbacks from the holding worker return 204 unchanged.
  * Unknown or out-of-stage codes are replaced with INTERNAL_ERROR; the
  * worker's advisory `retriable` flag is ignored (retryability comes from
@@ -87,14 +91,32 @@ final class FailJob
             $job->lease_expires_at = null;
             $job->save();
 
-            $this->stateMachine->fail(
-                $deployment,
-                $code->value,
-                $this->redactor->redact($data->message),
-                $now,
-            );
+            if ($code === WorkerFailureCode::Cancelled
+                && $deployment->cancellation_requested_at !== null) {
+                // Requested cancellation: deployment cancelled, live
+                // steps skipped (review M2/M3). The job is still failed
+                // with last_error_code=CANCELLED and failure_code is
+                // recorded for continuity.
+                $this->stateMachine->cancel(
+                    $deployment,
+                    $code->value,
+                    $this->redactor->redact($data->message),
+                    $now,
+                );
 
-            $this->recordFailedSteps($deployment->id, $job->attempts, $data, $code, $now);
+                DeploymentStep::skipLiveStepsForDeployment($deployment->id);
+            } else {
+                // Includes an unrequested CANCELLED: DF-018 semantics
+                // (failed deployment, reported step failed).
+                $this->stateMachine->fail(
+                    $deployment,
+                    $code->value,
+                    $this->redactor->redact($data->message),
+                    $now,
+                );
+
+                $this->recordFailedSteps($deployment->id, $job->attempts, $data, $code, $now);
+            }
         });
     }
 

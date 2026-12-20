@@ -280,6 +280,29 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   redacted logs stored and retrievable by cursor (full `/complete` round-trip with a claimed job needs DF-021
   payload builders; legs proven separately incl. live compose E2E for push+verify).
 
+**DF-021 — state machine + events + outbox (local, off main; PR pending)**
+- `DeploymentStateMachine` completed: full §1 table (incl. `deploying -> health_checking`,
+  `health_checking -> succeeded`, all `-> cancelled`, `queued -> failed`), guards (digest for
+  deploying/succeeded, failure_code for failed, `finished_at` stamps), exhaustive 81-pair tests.
+- `deployment_events` (migration/model/factory): every transition writes its event in the same transaction
+  (`status_changed`, `{from,to}` metadata); creation event `none → queued`. Callers must hold the deployment
+  row lock (documented; all comply).
+- `CreateDeployment`: tenant-coherent, gate inside env/app locks, active-deployment 409, org-scoped idempotent
+  replay (full-identity compare), attempt-1 step seeding per trigger, `deployment.queued` outbox + audit in one
+  tx. `rollback` trigger rejected until DF-028.
+- Payload builders (build/deploy, contract-validated; deploy `env_keys` names-only) + outbox consumers
+  (idempotent on outbox id) + generalized relay. `CompleteJob` writes `deployment.deploy_requested` atomically.
+  Claim strips internal `outbox_id` and re-objectifies empty `build_args` (JSONB round-trip guard).
+- Cancellation (ADR-022): queued immediate (jobs cancelled, steps skipped); running stamps
+  `cancellation_requested_at` + event + outbox and completes via worker `CANCELLED` (requested-only mapping;
+  unrequested stays failed/CANCELLED); consumer transitions when no live job remains; claim skips
+  terminal/cancel-requested deployments; reaper propagates via machine.
+- Gate (lead-run): Unit/Workers **140** + Feature/Workers **141** + Feature/Deployments **27** passed;
+  Pint **334 files**; PHPStan L8. Review round 1 REQUEST CHANGES (3 HIGH/5 MEDIUM/3 LOW) → fixed.
+- Deliberate gaps: no HTTP create/cancel endpoints (DF-026), no deploy step reporting/agent (DF-022/023),
+  `previous_release: null` until releases (DF-025), `ResolvesDeploymentTenant` discovery reads allow-listed in
+  `SECURITY.md` §3.
+
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.
 - `DatabaseSeeder` still uses Faker (a dev-only dependency), so plain `php artisan db:seed` cannot run inside the
@@ -415,9 +438,10 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 
 ### M5 — Deployment engine
 
-**DF-021 — State machine**
+**DF-021 — State machine (implemented locally, PR pending)**
 - All transitions from `STATE-MACHINES.md`; guards; event rows; outbox writes; terminal immutability.
-- Exit: exhaustive transition tests; illegal transitions return 409.
+- Exit: exhaustive transition tests; illegal transitions return 409. See §3 DF-021 snapshot and
+  `docs/agents/DF-021-step-by-step.md`.
 
 **DF-022 — Agent auth**
 - Same HMAC scheme, deploy-scoped credentials, lease ownership, config endpoint audit.

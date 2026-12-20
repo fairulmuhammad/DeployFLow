@@ -344,6 +344,13 @@ From blueprint §14, plus local additions:
   via #20 (`fe7c7d8`), digest fix #21, compose buildkit/build-worker wiring (profile `workers`, proven E2E
   push+verify in compose) #22. Gate: PHP workers+deployments **280 passed**, worker **150 / 150** (Node 22 too),
   Pint **316**, PHPStan L8. Handoff: `docs/agents/DF-020-step-by-step.md`.
+- M5 in progress. DF-021 state machine on `feat/DF-021-state-machine` (off `main`, PR pending; first commit is the
+  M4-complete docs refresh): full transition table + guards, `deployment_events` on every transition (same tx),
+  `CreateDeployment` (idempotent, gated, attempt-1 step seeding, `deployment.queued` outbox + audit), build/deploy
+  payload builders + outbox consumers + generalized relay, `deployment.deploy_requested` on build completion,
+  ADR-022 cancellation (`cancellation_requested_at`, machine `cancelled`, reaper/FailJob propagation). Rollback
+  creation rejected until DF-028. Gate: workers+deployments **308 passed**, Pint **334**, PHPStan L8. Handoff:
+  `docs/agents/DF-021-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

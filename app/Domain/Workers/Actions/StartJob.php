@@ -68,7 +68,7 @@ final class StartJob
         ];
 
         foreach ($definitions as [$name, $status, $startedAt]) {
-            DeploymentStep::query()->firstOrCreate(
+            $step = DeploymentStep::query()->firstOrCreate(
                 [
                     'deployment_id' => $deploymentId,
                     'name' => $name->value,
@@ -79,6 +79,15 @@ final class StartJob
                     'started_at' => $startedAt,
                 ],
             );
+
+            // DF-021 creates the attempt's steps queued at creation;
+            // starting the job promotes the still-queued clone step.
+            if ($name === DeploymentStepName::Clone
+                && $step->status === DeploymentStepStatus::Queued) {
+                $step->status = DeploymentStepStatus::Running;
+                $step->started_at ??= $startedAt;
+                $step->save();
+            }
         }
     }
 }
