@@ -1,18 +1,17 @@
-# DeployFlow deployment agent (DF-023)
+# DeployFlow deployment agent (DF-023/DF-024)
 
 Node 22 ESM service with **zero npm dependencies** (`node:test` for tests).
 It is the control plane's only Docker-talking worker: it claims
 `deploy`/`rollback` jobs, pulls the digest-pinned image, creates and starts
-the blue-green container on the per-environment network, TCP-probes its
-health port, and reports each step back over the signed worker API
-(`docs/WORKER-CONTRACTS.md` §6/§7/§8/§13).
+the blue-green container on the per-environment network, runs the HTTP
+health gate against it, and reports each step back over the signed worker
+API (`docs/WORKER-CONTRACTS.md` §6/§7/§8/§13).
 
-DF-023 stops at the **activate seam**: after a successful health probe the
+DF-023 stops at the **activate seam**: after a successful health gate the
 agent reports `activate` running and fails the job with
 `TRAFFIC_SWITCH_FAILED` ("Traffic activation is not yet implemented
-(DF-025)."). There is no `/complete` call in DF-023. DF-025 implements
-Traefik file-provider switching; DF-024 replaces the TCP probe with the
-HTTP health gate.
+(DF-025)."). There is still no `/complete` call before DF-025. DF-024
+replaced the DF-023 TCP-listen probe with the real HTTP gate (below).
 
 ## Job flow
 
@@ -24,7 +23,7 @@ claim (deploy|rollback) -> start (control plane seeds `pull` running)
   -> ensure network df-env-<envShort>
   -> write env file (0600 tmpfs) -> docker create df-<envShort>-<slot>
      -> start                              deploy succeeded      (60%)
-  -> inspect IP -> TCP probe health.port   health_check succeeded(85%)
+  -> inspect IP -> HTTP health gate         health_check succeeded(85%)
   -> activate running -> FAIL TRAFFIC_SWITCH_FAILED (DF-025 seam, 95%)
      -> created container stopped+removed, env file deleted
 ```
@@ -35,6 +34,46 @@ other slot) is never touched (§13: "On failure, always remove the green
 container and its env file; never touch the active slot").
 
 Slot selection: `previous_release.slot === 'blue' ? 'green' : 'blue'`.
+
+## Health gate (DF-024)
+
+`src/health.js` (`probeHealth`) runs the real HTTP gate the control plane
+configured in the job/config health block
+(`{path, port, interval_seconds, timeout_seconds, retries,
+startup_grace_seconds, success_statuses}`):
+
+1. **Fail-fast inspect:** the container must be `running` with an IP on the
+   environment network, else `PORT_NOT_LISTENING` without probing.
+2. **Startup grace:** abortable sleep of `startup_grace_seconds` first.
+3. **Attempts:** `retries + 1` total GETs to
+   `http://<container-ip>:<port><path>`, each with a per-attempt timeout of
+   `timeout_seconds` (manual AbortController + ref'd timer, combined with
+   the job signal), `interval_seconds` between attempts (never after the
+   last). Redirects are **manual** — a 3xx counts by its own status.
+   Worst-case bound ≈ grace + attempts×timeout + (attempts−1)×interval.
+4. **Success:** response status ∈ `success_statuses` →
+   `{attempts, status}`; the runner reports `health_check` succeeded with
+   `{attempts, status, duration_ms}` metadata and stashes attempts in
+   `lastHealthAttempts` for the DF-025 `/complete` payload. Response bodies
+   are cancelled best-effort, never read or logged.
+
+Exhaustion mapping (all non-retriable, step `health_check`):
+
+| Observed | Code |
+|---|---|
+| ≥1 HTTP response, none successful | `HEALTH_CHECK_FAILED` |
+| No response; every failure was a per-attempt timeout | `HEALTH_CHECK_TIMEOUT` |
+| No response; any connect error (incl. mixed timeout+connect) | `PORT_NOT_LISTENING` |
+
+Any failure removes the freshly created container (previous release
+untouched) as on every failure path. Caller/lease abort cancels promptly
+with `CANCELLED` at `health_check` instead.
+
+Validation (config-validation stage, `INTERNAL_ERROR` at `pull`, SEC-16):
+`path` must be an absolute path with no `..` segments, no `//host`, scheme,
+whitespace/control, backslash, query or fragment; `port` an int 1..65535;
+`success_statuses` a non-empty list of ints 100..599; timing fields
+non-negative ints (`retries` ≤ 1000). A missing health block is invalid.
 
 ## Security model
 
@@ -164,6 +203,7 @@ src/
   cli.js         entrypoint: config, heartbeats, loop/once, signals
   config.js      fail-closed env validation (docker host, registry, ...)
   runner.js      claim -> pull -> deploy -> health_check -> activate(seam)
+  health.js      HTTP health gate probe (DF-024) + SEC-16 path grammar
   docker.js      DockerCliRuntime (docker CLI) + FakeDockerRuntime (tests)
   envfile.js     per-job 0600 env file under a mkdtemp dir
   http-client.js signed client (canonical-identical; GET config support)

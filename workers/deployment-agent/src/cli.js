@@ -255,7 +255,7 @@ export async function main(options = {}) {
     log,
     ...(deps.sleep ? { sleep: deps.sleep } : {}),
     ...(deps.run ? { run: deps.run } : {}),
-    ...(deps.probePort ? { probePort: deps.probePort } : {}),
+    ...(deps.probeHealth ? { probeHealth: deps.probeHealth } : {}),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.setInterval ? { setInterval: deps.setInterval } : {}),
     ...(deps.clearInterval ? { clearInterval: deps.clearInterval } : {}),
