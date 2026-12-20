@@ -141,6 +141,26 @@ jobs:
         run: node --test
         working-directory: workers/build-worker
 
+  deployment-agent:
+    name: Deployment agent (node --test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Syntax check
+        run: |
+          for file in workers/deployment-agent/src/*.js workers/deployment-agent/test/*.js; do
+            node --check "$file"
+          done
+
+      - name: Unit tests
+        run: node --test
+        working-directory: workers/deployment-agent
+
   compose:
     name: Compose configuration
     runs-on: ubuntu-latest
