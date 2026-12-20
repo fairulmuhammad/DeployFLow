@@ -1,6 +1,6 @@
 # DF-020 — build log capture + redaction (step by step)
 
-Status: **implemented locally on `feat/DF-020-logs` (off `main` @ `9741257`, incl. DF-015…019 + compose wiring), PR pending.**
+Status: **merged on `feat/DF-020-logs` (off `main` @ `9741257`, incl. DF-015…019 + compose wiring), merged #23.**
 
 Read first: `docs/WORKER-CONTRACTS.md` §9; `docs/API.md` §5 (Logs read path); `docs/DATA-MODEL.md` §deployment_logs;
 `docs/ERROR-CODES.md` §2 (`LOG_SEQUENCE_CONFLICT`); ADR-019 (log pipeline), ADR-010 (logs in object storage).

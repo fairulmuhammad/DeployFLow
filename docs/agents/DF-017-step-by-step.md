@@ -1,6 +1,6 @@
 # DF-017 — job leasing + reaper
 
-**Branch:** `feat/DF-017-leasing` (PR pending, stacked on DF-016 branch)
+**Branch:** `feat/DF-017-leasing` (merged via #20, stacked on DF-016 branch)
 **Base:** `feat/DF-016-worker-registration` (`91938a5`)
 **Scope:** DF-017 only. No `start` endpoint (DF-018), no step/log/complete/fail/config endpoints (DF-018e/019/020/
 022/023), no deployment creation or state machine (DF-021), no payload builders (DF-021/023).

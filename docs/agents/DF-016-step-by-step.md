@@ -1,6 +1,6 @@
 # DF-016 — worker registration + heartbeat
 
-**Branch:** `feat/DF-016-worker-registration` (PR pending, stacked on DF-015 contracts)
+**Branch:** `feat/DF-016-worker-registration` (merged via #20, stacked on DF-015 contracts)
 **Base:** `feat/DF-015-worker-contracts` (`b49ac05`)
 **Scope:** DF-016 only. No leasing/claim (DF-017), no build execution (DF-018), no revocation endpoint, no worker
 audit (DF-022), no deployment jobs.

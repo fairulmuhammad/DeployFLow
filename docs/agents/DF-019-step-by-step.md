@@ -1,6 +1,6 @@
 # DF-019 — registry push + digest capture (step by step)
 
-Status: **implemented locally on `feat/DF-019-registry` (stacked on `feat/DF-018-build-worker`), PR pending.**
+Status: **merged on `feat/DF-019-registry` (stacked on `feat/DF-018-build-worker`), merged #18/#20/#21.**
 Stacked on the DF-018 branch / PR #17 (which stacks #14 → #15 → #16 → #17). No commit made by the agents.
 
 Read first: `docs/WORKER-CONTRACTS.md` §5 (Completion), §11 (Push row); `docs/STATE-MACHINES.md` §1

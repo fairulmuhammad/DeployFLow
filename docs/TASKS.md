@@ -198,7 +198,7 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   claim-time schema validation is test-time only (`opis/json-schema` is dev-only — runtime validation would need
   it promoted); full §8 reconciliation table is DF-021.
 
-**DF-018 — build worker + build-phase control plane (PR #17 open)**
+**DF-018 — build worker + build-phase control plane (merged via #20)**
 - Control plane: `deployment_steps` migration (DATA-MODEL §7, CHECKs, unique `(deployment_id, name, attempt)`),
   `DeploymentStep` model/enums/factory + `Deployment::steps()`, partial `DeploymentStateMachine` (build-phase
   transitions, terminal immutability, failure-code guard, `IllegalDeploymentTransition` → 409), shared `LeaseGuard`
@@ -230,7 +230,7 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   for worker-reported failures; `workerWithCredential()` helper still lives in `WorkerHeartbeatTest.php` so the
   new feature files need the directory/full suite run.
 
-**DF-019 — registry push + digest capture (local, stacked on DF-018; PR pending)**
+**DF-019 — registry push + digest capture (merged #20/#21)**
 - Control plane: `RegistryGateway` (`app/Infrastructure/Registry/`) with `RegistryReference` parsing (allowlisted
   host checked before any network call), `LocalRegistry` (`registry:2` HTTP API, digest from
   `Docker-Content-Digest` or sha256 of the manifest body), `GhcrRegistry` (token flow + manifest GET), and
@@ -260,7 +260,7 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - Deliberate gaps: no `/logs` (DF-020), no events/outbox/deploy dispatch (DF-021), no `ghcr` credentials required
   in dev (anonymous token attempt only when unconfigured).
 
-**DF-020 — build logs + redaction (local, off main; PR pending)**
+**DF-020 — build logs + redaction (merged #23)**
 - Control plane: `deployment_logs` migration (DATA-MODEL §7 exactly; no `organization_id`, no `updated_at`),
   `DeploymentLog` model/factory, `LogStore` (`S3LogStore` over `logs.disk`/`LOG_DISK`, `FakeLogStore` for tests),
   `POST /internal/jobs/{job}/logs` (lease-guarded; redacts before storage; 64 KiB byte limit → 422; step must
@@ -404,11 +404,11 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - 018e: step reporting + log streaming to the control plane.
 - Exit: FT-01…05; workspace removed in all paths.
 
-**DF-019 — Registry (implemented locally, stacked on DF-018)**
+**DF-019 — Registry (merged #20/#21)**
 - `RegistryGateway` (local registry, GHCR), push by tag, read digest from registry, allowlist, bounded retries.
 - Exit: FT-06/07; digest stored and validated. See §3 DF-019 snapshot and `docs/agents/DF-019-step-by-step.md`.
 
-**DF-020 — Logs (implemented locally, off main)**
+**DF-020 — Logs (merged #23)**
 - Chunk upload, sequence/idempotency, S3 write, index row, double redaction, retention job.
 - Exit: SEC-15; log retrieval by cursor; oversized chunk rejected. See §3 DF-020 snapshot and
   `docs/agents/DF-020-step-by-step.md`.
