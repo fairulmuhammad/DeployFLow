@@ -219,6 +219,13 @@ crash) are resume-aware: `start` and step reports only move the deployment forwa
 currently terminates as `failed` with `failure_code = CANCELLED` (documented in `WORKER-CONTRACTS.md` §10); the
 dedicated `cancelled` state and its outbox/event side effects land with DF-021.
 
+DF-019 registry slice note: `pushing -> deploying` is now implemented on build completion (guard: non-null
+`image_digest`, persisted before the transition, registry push verified by the control plane through
+`RegistryGateway`). Verification failure (`DIGEST_MISMATCH` / `REGISTRY_AUTH_FAILED` / `REGISTRY_UNAVAILABLE`)
+fails the deployment from `pushing` and creates no deploy job. The `deployment.deploy_requested` outbox row and
+the `deployment_events` row for this transition remain DF-021 (I-7) and are not backfilled for deployments this
+slice moves to `deploying`. `deploying -> health_checking`, `succeeded`, and `cancelled` are still DF-021.
+
 ---
 
 ## 9. Idempotency rules

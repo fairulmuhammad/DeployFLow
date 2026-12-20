@@ -240,6 +240,22 @@ test('WorkerClient encodes job ids and sends start/step/fail payload shapes', as
     lease_token: 'l', code: 'INTERNAL_ERROR', message: 'Failed.', step: 'build', retriable: false,
   });
   assert.equal(fetchImpl.calls[2].url, 'https://deployflow.internal/internal/jobs/job-1/fail');
+
+  const completePayload = {
+    lease_token: 'l',
+    image_uri: 'registry.local:5000/acme/api@sha256:' + 'a'.repeat(64),
+    image_digest: 'sha256:' + 'a'.repeat(64),
+    manifest_sha256: 'sha256:' + 'b'.repeat(64),
+    steps: [
+      { name: 'clone', status: 'succeeded' },
+      { name: 'build', status: 'succeeded' },
+      { name: 'push', status: 'succeeded' },
+    ],
+  };
+  await client.completeJob('job-1', completePayload);
+  assert.equal(fetchImpl.calls[3].url, 'https://deployflow.internal/internal/jobs/job-1/complete');
+  assert.equal(fetchImpl.calls[3].init.method, 'POST');
+  assert.deepEqual(JSON.parse(fetchImpl.calls[3].init.body), completePayload);
 });
 
 test('WorkerClient request timeout and redirect refusal are sanitized', async () => {

@@ -16,6 +16,8 @@ use App\Http\Middleware\EnsureRole;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ResolveOrganization;
 use App\Http\Middleware\VerifyWorkerSignature;
+use App\Infrastructure\Registry\Exceptions\ImageReferenceInvalid;
+use App\Infrastructure\Registry\Exceptions\RegistryNotAllowed;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -181,6 +183,34 @@ return Application::configure(basePath: dirname(__DIR__))
                 ],
                 'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
             ], 409);
+        });
+
+        $exceptions->render(function (RegistryNotAllowed $exception, Request $request) {
+            if (! $request->is('internal/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return response()->json([
+                'error' => [
+                    'code' => $exception->failureCode(),
+                    'message' => $exception->getMessage(),
+                ],
+                'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+            ], 422);
+        });
+
+        $exceptions->render(function (ImageReferenceInvalid $exception, Request $request) {
+            if (! $request->is('internal/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return response()->json([
+                'error' => [
+                    'code' => $exception->failureCode(),
+                    'message' => $exception->getMessage(),
+                ],
+                'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+            ], 422);
         });
 
         $exceptions->render(function (IllegalDeploymentTransition $exception, Request $request) {

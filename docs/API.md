@@ -343,8 +343,18 @@ exact `(step, status, attempt)` repeat as a no-op. `fail` replaces unknown or ou
 same worker or a terminal deployment. Start/step are resume-aware for retry attempts (they never move the deployment
 backwards), `/fail` never downgrades a `succeeded` step (the failure attaches to the next live step), and worker
 `CANCELLED` is recorded as terminal `failed` with `failure_code = CANCELLED` until DF-021 introduces the `cancelled`
-state. Worker liveness heartbeat was specced by DF-016 (`worker-heartbeat-*.schema.json`);
-job claim/renewal by DF-017. `complete`, `logs`, and `config` remain with DF-019, DF-020, and DF-022/DF-023.
+state. `complete` (DF-019) is lease-guarded the same way: shape and `steps` status are `422`, malformed or
+non-allowlisted image references are `422` (`IMAGE_REFERENCE_INVALID` / `REGISTRY_NOT_ALLOWED`, no state change),
+and — after a lease pre-check (no registry traffic without a live lease; the reported image must also match the
+job payload's registry/repository) — the reported digest is verified against the registry through
+`RegistryGateway` before anything is applied, with bounded control-plane retries on transient unavailability. A
+missing/mismatched digest, registry auth failure, or unavailable registry fails the job, the push step, and the
+deployment (`DIGEST_MISMATCH` / `REGISTRY_AUTH_FAILED` / `REGISTRY_UNAVAILABLE`, no deploy job created). On
+verification the job completes, `image_uri`/`image_digest` are persisted, and the deployment moves
+`pushing -> deploying`; an identical replay from the same worker is a `204` no-op. No `deployment_events` or outbox
+row is written yet (DF-021, I-7). Worker liveness heartbeat was specced by DF-016
+(`worker-heartbeat-*.schema.json`); job claim/renewal by DF-017. `logs` and `config` remain with DF-020 and
+DF-022/DF-023.
 
 ---
 

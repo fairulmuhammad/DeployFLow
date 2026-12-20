@@ -113,8 +113,8 @@ final class HomeController extends Controller
             [
                 'id' => 'DF-019',
                 'title' => 'Registry push + digest capture',
-                'status' => 'planned',
-                'note' => null,
+                'status' => 'done',
+                'note' => 'Local, stacked on DF-018',
             ],
             [
                 'id' => 'DF-020',
@@ -132,8 +132,7 @@ final class HomeController extends Controller
     {
         return [
             'Review and merge the open DF-015 to DF-018 pull requests (#14 to #17).',
-            'Start DF-019: push the built image to the registry and capture the immutable image digest.',
-            'Then capture redacted build logs (DF-020).',
+            'Start DF-020: stream redacted build logs to the control plane and object storage.',
             'Start M5 — deployment engine: state machine, deployment agent, health gate and blue-green switch.',
         ];
     }

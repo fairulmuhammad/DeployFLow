@@ -47,7 +47,7 @@ function makeJob(overrides = {}) {
 }
 
 function createFakeClient(overrides = {}) {
-  const calls = { claim: [], start: [], step: [], heartbeat: [], fail: [] };
+  const calls = { claim: [], start: [], step: [], heartbeat: [], fail: [], complete: [] };
   return {
     calls,
     async claimJob(types, capacity) {
@@ -71,6 +71,10 @@ function createFakeClient(overrides = {}) {
     async failJob(jobId, payload) {
       calls.fail.push({ jobId, payload });
       return overrides.fail ? overrides.fail(payload, jobId) : null;
+    },
+    async completeJob(jobId, payload) {
+      calls.complete.push({ jobId, payload });
+      return overrides.complete ? overrides.complete(payload, jobId) : null;
     },
   };
 }
@@ -164,7 +168,7 @@ test('runOnce claims one build job with capacity 1 and returns idle on 204', asy
   assert.equal(client.calls.claim.length, 1);
 });
 
-test('happy path: clone + build steps reported, no complete/fail, workspace cleaned, stops in building', async () => {
+test('happy path: clone + build + push steps reported, job completed, workspace cleaned', async () => {
   await withWorkspaceRoot(async ({ root, config }) => {
     const job = makeJob();
     const client = createFakeClient();
@@ -207,13 +211,29 @@ test('happy path: clone + build steps reported, no complete/fail, workspace clea
           assert.equal(options.spec.limits.timeoutSeconds, 1200);
           return { outputPath, durationMs: 250 };
         },
+        pushImage: async (context) => {
+          const digest = `sha256:${'a'.repeat(64)}`;
+          await context.reportStep('push', 'running', { metadata: {} });
+          await context.reportStep('push', 'succeeded', { metadata: { duration_ms: 10, image_digest: digest } });
+          await context.client.completeJob(context.job.job_id, {
+            lease_token: context.job.lease_token,
+            image_uri: `registry.local:5000/acme/api@${digest}`,
+            image_digest: digest,
+            steps: [
+              { name: 'clone', status: 'succeeded' },
+              { name: 'build', status: 'succeeded' },
+              { name: 'push', status: 'succeeded' },
+            ],
+          });
+          return { status: 'completed', image_digest: digest };
+        },
         ...timers,
       },
     });
 
-    assert.equal(outcome.status, 'building');
+    assert.equal(outcome.status, 'completed');
     assert.equal(outcome.job_id, job.job_id);
-    assert.deepEqual(outcome.build, { output_file: 'image.oci.tar', duration_ms: 250 });
+    assert.equal(outcome.image_digest, `sha256:${'a'.repeat(64)}`);
 
     assert.equal(client.calls.start.length, 1);
     assert.deepEqual(client.calls.start[0], { jobId: job.job_id, leaseToken: job.lease_token });
@@ -225,8 +245,12 @@ test('happy path: clone + build steps reported, no complete/fail, workspace clea
         ['clone', 'succeeded', null, 1],
         ['build', 'running', null, 1],
         ['build', 'succeeded', null, 1],
+        ['push', 'running', null, 1],
+        ['push', 'succeeded', null, 1],
       ],
     );
+    assert.equal(client.calls.complete.length, 1);
+    assert.equal(client.calls.complete[0].payload.image_digest, `sha256:${'a'.repeat(64)}`);
 
     const cloneSucceeded = client.calls.step[1].payload;
     assert.equal(cloneSucceeded.metadata.duration_ms, 100);
@@ -240,10 +264,10 @@ test('happy path: clone + build steps reported, no complete/fail, workspace clea
     assert.equal(client.calls.heartbeat.length, 0);
     assert.equal(client.calls.start.length, 1);
 
-    // Workspace removed in finally, timer cleared, deferred post-build logged.
+    // Workspace removed in finally and timer cleared; no DF-018 deferral.
     assert.deepEqual(await listDir(root), []);
     assert.equal(timers.timers.size, 0);
-    assert.ok(log.entries.some((entry) => entry.msg === 'job_post_build_deferred'));
+    assert.ok(!log.entries.some((entry) => entry.msg === 'job_post_build_deferred'));
   });
 });
 
@@ -766,11 +790,12 @@ test('workspace cleanup failure is logged sanitized and does not mask the job ou
         }),
         cloneAtCommit: async ({ source, workspace }) => ({ commitSha: source.commit_sha, repository: source.repository, workspace }),
         buildImage: async ({ workspace }) => ({ outputPath: path.join(workspace, 'image.oci.tar'), durationMs: 5 }),
+        pushImage: async () => ({ status: 'completed', image_digest: `sha256:${'c'.repeat(64)}` }),
         ...createFakeTimers(),
       },
     });
 
-    assert.equal(outcome.status, 'building');
+    assert.equal(outcome.status, 'completed');
     const warn = log.entries.find((entry) => entry.msg === 'job_workspace_cleanup_failed');
     assert.ok(warn);
     assert.ok(!String(warn.fields.error).includes('dfw_worker_secret_value'));

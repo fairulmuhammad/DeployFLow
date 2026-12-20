@@ -35,6 +35,9 @@ use App\Infrastructure\Health\DatabaseProbe;
 use App\Infrastructure\Health\HealthChecker;
 use App\Infrastructure\Health\Probe;
 use App\Infrastructure\Health\RedisProbe;
+use App\Infrastructure\Registry\GhcrRegistry;
+use App\Infrastructure\Registry\LocalRegistry;
+use App\Infrastructure\Registry\RegistryGateway;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Auth\Access\Gate as GateContract;
 use Illuminate\Contracts\Foundation\Application;
@@ -70,6 +73,15 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(TenantContext::class);
 
         $this->app->bind(GitHubAppClient::class, GitHubAppClientAdapter::class);
+
+        // Registry verification driver (deployflow.registry.driver):
+        // 'ghcr' selects GHCR; 'local' and any unknown value fail safe
+        // to the local registry so a typo never silently targets GHCR.
+        $this->app->bind(RegistryGateway::class, function (Application $app): RegistryGateway {
+            $driver = (string) config('deployflow.registry.driver', 'local');
+
+            return $driver === 'ghcr' ? new GhcrRegistry : new LocalRegistry;
+        });
     }
 
     /**

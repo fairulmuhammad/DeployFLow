@@ -446,6 +446,12 @@ export class WorkerClient {
     return this.request('POST', `internal/jobs/${id}/fail`, payload);
   }
 
+  /** @param {string} jobId @param {Record<string, unknown>} payload */
+  async completeJob(jobId, payload) {
+    const id = encodeURIComponent(requireJobId(jobId));
+    return this.request('POST', `internal/jobs/${id}/complete`, payload);
+  }
+
   /** @param {Record<string, unknown>} [payload] */
   async workerHeartbeat(payload = {}) {
     return this.request('POST', 'internal/workers/heartbeat', payload);

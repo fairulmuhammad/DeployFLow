@@ -2,8 +2,8 @@
  * Step reporting and failure-code mapping for build jobs (DF-018e).
  *
  * Allowed worker steps for a build job are clone -> build -> push
- * (WORKER-CONTRACTS §8). Push is wired by DF-019; DF-018 reports clone/build
- * and maps any error to a WorkerFailureCode valid for the failing step
+ * (WORKER-CONTRACTS §8). The runner reports clone/build/push and maps any
+ * error to a WorkerFailureCode valid for the failing step
  * (docs/ERROR-CODES.md §2 step mapping).
  */
 

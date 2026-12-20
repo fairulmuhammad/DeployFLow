@@ -325,6 +325,17 @@ From blueprint §14, plus local additions:
   (`node --test`). Deliberate gaps: no `complete`/logs/config endpoints (DF-019/020/022–023), no events/outbox and
   `cancelled` state (DF-021; `CANCELLED` currently terminal `failed`), helper `workerWithCredential()` still in
   `WorkerHeartbeatTest.php`. Handoff: `docs/agents/DF-018-step-by-step.md`.
+- M4 in progress. DF-019 registry push + digest on `feat/DF-019-registry` (stacked on `feat/DF-018-build-worker`,
+  PR pending). `RegistryGateway` (`LocalRegistry` for `registry:2`, `GhcrRegistry` token flow, `FakeRegistryGateway`
+  for tests; allowlisted host enforced before any registry call) + `POST /internal/jobs/{job}/complete`:
+  verified digest → job completed, `image_uri`/`image_digest` persisted, deployment `pushing -> deploying`;
+  mismatch/auth/unavailable → failed with `DIGEST_MISMATCH`/`REGISTRY_AUTH_FAILED`/`REGISTRY_UNAVAILABLE`, no deploy
+  job; idempotent replay → `204`. No events/outbox (DF-021). Build worker now pushes by tag (creds only via
+  per-job `DOCKER_CONFIG`), reads the digest back from the registry (compared with the OCI tar local manifest
+  digest), bounded retries 5/15/45 s, then reports `/complete`. No migration. Gate: workers feature+unit
+  **262 passed**, worker **113 / 113**, Pint **299**, PHPStan L8. Reviewer REQUEST CHANGES (1 CRITICAL — registry
+  creds were inside the build context — plus 10 hardening findings) all fixed and re-verified. Handoff:
+  `docs/agents/DF-019-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

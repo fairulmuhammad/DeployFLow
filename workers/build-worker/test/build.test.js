@@ -257,6 +257,12 @@ test('buildImage builds the exact buildctl argv with sorted build args and OCI o
 
     assert.equal(result.outputPath, path.join(path.resolve(workspace), 'image.oci.tar'));
     assert.equal(result.durationMs, 25);
+    // DF-019: normalized spec returned (additive) for the push phase.
+    assert.equal(result.spec.dockerfilePath, 'Dockerfile');
+    assert.equal(result.spec.context, '.');
+    assert.equal(result.spec.platform, 'linux/amd64');
+    assert.equal(result.spec.target, 'runtime');
+    assert.deepEqual(result.spec.buildArgs, { ZED: 'last', ALPHA: 'first', NODE_ENV: 'production' });
 
     // Minimal env: no worker/host credential variables.
     assert.equal(call.env.BUILDKIT_PROGRESS, 'plain');
