@@ -331,6 +331,8 @@ Chunk index only. Content lives in object storage.
 - `unique (deployment_id, sequence)`
 - `index (deployment_id, step_id, sequence)`
 - Append-only; retention job deletes objects + rows after the configured window (default 30 days).
+- Note: no `organization_id` column (unlike §1's general tenant-table rule) — tenancy is inherited through
+  `deployment_id`, mirroring `deployment_steps`; the read path scopes through the deployment binding.
 
 ### releases
 

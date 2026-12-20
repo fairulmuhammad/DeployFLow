@@ -353,8 +353,10 @@ deployment (`DIGEST_MISMATCH` / `REGISTRY_AUTH_FAILED` / `REGISTRY_UNAVAILABLE`,
 verification the job completes, `image_uri`/`image_digest` are persisted, and the deployment moves
 `pushing -> deploying`; an identical replay from the same worker is a `204` no-op. No `deployment_events` or outbox
 row is written yet (DF-021, I-7). Worker liveness heartbeat was specced by DF-016
-(`worker-heartbeat-*.schema.json`); job claim/renewal by DF-017. `logs` and `config` remain with DF-020 and
-DF-022/DF-023.
+(`worker-heartbeat-*.schema.json`); job claim/renewal by DF-017. `logs` (DF-020) is implemented lease-guarded like the other callbacks (204,
+byte-limit 422, `409 LOG_SEQUENCE_CONFLICT` on conflicting reuse of a sequence, redacted before storage, never
+state-driving; retention prune runs daily) with the §5 cursor read path (`GET /deployments/{deployment}/logs`,
+signed URLs, cross-tenant 404). `config` remains with DF-022/DF-023.
 
 ---
 

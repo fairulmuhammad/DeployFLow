@@ -39,6 +39,7 @@ it('shows the current milestone and recent progress', function () {
             ->where('tasks.4.status', 'done')
             ->where('tasks.4.note', 'Local, stacked on DF-018')
             ->where('tasks.5.id', 'DF-020')
-            ->where('tasks.5.status', 'planned')
+            ->where('tasks.5.status', 'done')
+            ->where('tasks.5.note', 'Local, stacked on main')
             ->has('nextSteps'));
 });

@@ -26,6 +26,7 @@ import { CancelledError, CloneError } from './errors.js';
 import { createLogger, redactString, sanitizeFailureMessage } from './logger.js';
 import { mapStepFailure, reportStep } from './steps.js';
 import { pushAndComplete } from './push.js';
+import { LogStreamer } from './log-stream.js';
 
 /**
  * Registry secret values that must join every redaction list. Never logged.
@@ -83,6 +84,8 @@ class LeaseLostAbort extends Error {
  *     fetchImpl?: typeof fetch,
  *     setInterval?: typeof setInterval,
  *     clearInterval?: typeof clearInterval,
+ *     onOutput?: (stream: 'stdout' | 'stderr', chunk: string) => void,
+ *     logStreamer?: { write: (step: string, stream: string, chunk: string) => void, flush: (step?: string) => Promise<void>, stats?: any },
  *   },
  *   signal?: AbortSignal,
  * }} options
@@ -159,6 +162,46 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
   };
   const currentWorkspace = () => workspacePath ?? undefined;
 
+  // DF-020 log streaming: created after startJob succeeds (or injected via
+  // deps.logStreamer). Disabled when the client has no uploadLog so older
+  // fakes keep working. Log uploads must never fail the job, so every use
+  // below is guarded and best-effort.
+  /** @type {any} */
+  let logStreamer = deps.logStreamer
+    && typeof deps.logStreamer.write === 'function'
+    && typeof deps.logStreamer.flush === 'function'
+    ? deps.logStreamer
+    : null;
+
+  const handleOutput = (stream, chunk) => {
+    try {
+      if (logStreamer && typeof logStreamer.write === 'function') {
+        logStreamer.write(activeStep, stream, chunk);
+      }
+    } catch {
+      // Log capture must never break the step producing output.
+    }
+    if (typeof deps.onOutput === 'function') {
+      try {
+        // Clone output has no redaction wrapper upstream, so redact here
+        // before handing chunks to the legacy deps.onOutput hook.
+        deps.onOutput(stream, redactString(chunk, currentSecrets()));
+      } catch {
+        // Output callbacks must never break the job.
+      }
+    }
+  };
+
+  const flushLogsFor = async (step) => {
+    try {
+      if (logStreamer && typeof logStreamer.flush === 'function') {
+        await logStreamer.flush(step);
+      }
+    } catch {
+      // Log upload must never fail the job.
+    }
+  };
+
   const report = (step, status, options = {}) => reportStep({
     client,
     job,
@@ -220,6 +263,24 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     log.error('job_start_failed', { job_id: jobId, code: error?.code ?? null, error: message });
     externalSignal?.removeEventListener?.('abort', onExternalAbort);
     return { status: 'error', job_id: jobId, error: message };
+  }
+
+  // DF-020: stream clone/build/push output to POST /internal/jobs/{job}/logs.
+  if (!logStreamer && typeof client.uploadLog === 'function') {
+    try {
+      logStreamer = new LogStreamer({
+        client,
+        job: { job_id: jobId, lease_token: leaseToken },
+        // H1: sequences are per-deployment; attempt N starts at
+        // (N-1)*SEQUENCE_STRIDE so a reclaimed retry never collides.
+        attempt: Number.isInteger(job.attempt) && job.attempt >= 1 ? job.attempt : 1,
+        secretsFn: currentSecrets,
+        sleep: sleepFn,
+        log,
+      });
+    } catch {
+      logStreamer = null;
+    }
   }
 
   // 2. Heartbeat timer: renews the lease and pulls cancellation requests.
@@ -373,8 +434,10 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
       backoffMs: [...CLONE_BACKOFF_MS],
       sleep: sleepFn,
       signal: controller.signal,
+      onOutput: handleOutput,
     });
     assertActive();
+    await flushLogsFor('clone');
     const cloneDurationMs = Math.max(0, now() - cloneStartedAt);
     await report('clone', 'succeeded', {
       metadata: {
@@ -405,10 +468,11 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
       run: runFn,
       timeoutMs: spec.limits.timeoutSeconds * 1000,
       signal: controller.signal,
-      onOutput: typeof deps.onOutput === 'function' ? deps.onOutput : undefined,
+      onOutput: handleOutput,
       cacheDir: typeof deps.cacheDir === 'string' ? deps.cacheDir : undefined,
     });
     assertActive();
+    await flushLogsFor('build');
 
     const buildDurationMs = Number.isFinite(buildResult?.durationMs)
       ? Math.max(0, buildResult.durationMs)
@@ -453,6 +517,9 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
         reportStep: trackedReportStep,
         log,
         config,
+        onOutput: handleOutput,
+        flushLogs: async () => { await flushLogsFor('push'); },
+        flushLog: async () => { await flushLogsFor('push'); },
       });
       assertActive();
       const afterDigest = afterResult?.image_digest ?? afterResult?.imageDigest ?? afterResult?.digest;
@@ -478,7 +545,9 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
         reportStep: trackedReportStep,
         fetchImpl: deps.fetchImpl,
         secrets: currentSecrets(),
-        onOutput: typeof deps.onOutput === 'function' ? deps.onOutput : undefined,
+        onOutput: handleOutput,
+        flushLogs: async () => { await flushLogsFor('push'); },
+        flushLog: async () => { await flushLogsFor('push'); },
       });
       assertActive();
       const imageDigest = pushResult?.image_digest ?? pushResult?.imageDigest ?? pushResult?.digest;
@@ -489,6 +558,11 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
       };
     }
   } catch (error) {
+    // DF-020: best-effort flush of buffered logs before reporting failure.
+    // Never on lease loss (uploads would only be dropped); never throws.
+    if (!leaseLost && !(error instanceof LeaseLostError) && !(error instanceof LeaseLostAbort)) {
+      await flushLogsFor();
+    }
     if (leaseLost || error instanceof LeaseLostError || error instanceof LeaseLostAbort) {
       leaseLost = true;
       log.warn('job_aborted_lease_lost', { job_id: jobId, step: activeStep });
@@ -559,6 +633,20 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
       workspaceHandle = null;
     }
     externalSignal?.removeEventListener?.('abort', onExternalAbort);
+  }
+
+  try {
+    const stats = typeof logStreamer?.stats === 'function' ? logStreamer.stats() : logStreamer?.stats;
+    const dropped = stats?.dropped ?? stats?.droppedChunks ?? 0;
+    if (dropped > 0) {
+      log.warn('job_logs_dropped', {
+        job_id: jobId,
+        dropped_chunks: dropped,
+        dropped_bytes: stats?.droppedBytes ?? 0,
+      });
+    }
+  } catch {
+    // Logging stats must never affect the job outcome.
   }
 
   return outcome ?? { status: 'completed', job_id: jobId };

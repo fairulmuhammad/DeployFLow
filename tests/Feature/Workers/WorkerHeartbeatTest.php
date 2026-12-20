@@ -288,6 +288,20 @@ it('treats a credential expiring exactly now as expired', function (): void {
         ->assertUnauthorized();
 });
 
+it('does not count successful calls toward the failed-auth bucket', function (): void {
+    [$worker, $secret] = workerWithCredential();
+
+    // 65 > the 60/min failed-auth cap: if successes consumed the bucket
+    // the tail of this loop would 429. They must not (DF-020 residual).
+    foreach (range(1, 65) as $index) {
+        $response = workerSignedCall($this, 'POST', '/internal/workers/heartbeat', '{}', $worker->id, $secret);
+
+        if ($index === 65) {
+            $response->assertOk();
+        }
+    }
+});
+
 it('rate-limits failed authentication per IP', function (): void {
     [$worker] = workerWithCredential();
 

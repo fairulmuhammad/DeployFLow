@@ -8,6 +8,7 @@ use App\Domain\Environments\Exceptions\EnvironmentDisabled;
 use App\Domain\GitHub\Exceptions\IntegrationNotConfigured;
 use App\Domain\GitHub\Exceptions\RepositoryUnavailable;
 use App\Domain\Workers\Exceptions\LeaseLost;
+use App\Domain\Workers\Exceptions\LogSequenceConflict;
 use App\Domain\Workers\Exceptions\StateConflict;
 use App\Domain\Workers\Exceptions\WorkerNameTaken;
 use App\Domain\Workers\Exceptions\WorkerUnauthorized;
@@ -53,7 +54,9 @@ return Application::configure(basePath: dirname(__DIR__))
         // TrimStrings middleware would strip meaningful leading/trailing
         // whitespace, e.g. a trailing newline on a PEM signing key.
         // `except` entries are input-key patterns matched with `Str::is`.
-        $middleware->trimStrings(except: ['variables.*.value']);
+        // `content` (worker log chunks, DF-020) is likewise byte-for-byte:
+        // leading indentation and trailing newlines are log data.
+        $middleware->trimStrings(except: ['variables.*.value', 'content']);
 
         $middleware->alias([
             'ensure.role' => EnsureRole::class,
@@ -63,7 +66,9 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         // Environment variable values are write-only: never flash the submitted
         // payload into the session (Redis) when validation fails.
-        $exceptions->dontFlash(['variables']);
+        // `content` (worker log chunks, DF-020) gets the same protection:
+        // submitted log bytes must never be flashed into the session.
+        $exceptions->dontFlash(['variables', 'content']);
 
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->is('internal/*') || $request->expectsJson(),
@@ -172,6 +177,20 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         $exceptions->render(function (StateConflict $exception, Request $request) {
+            if (! $request->is('internal/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return response()->json([
+                'error' => [
+                    'code' => $exception->failureCode(),
+                    'message' => $exception->getMessage(),
+                ],
+                'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+            ], 409);
+        });
+
+        $exceptions->render(function (LogSequenceConflict $exception, Request $request) {
             if (! $request->is('internal/*') && ! $request->expectsJson()) {
                 return null;
             }

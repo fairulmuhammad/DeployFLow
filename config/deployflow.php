@@ -75,7 +75,10 @@ return [
     ],
 
     'logs' => [
-        'retention_days' => (int) env('LOG_RETENTION_DAYS', 30),
+        'disk' => (string) env('LOG_DISK', 's3'),
+        // Clamped at 0: a negative env value would future-date the prune
+        // cutoff and silently retain everything (review F4).
+        'retention_days' => max(0, (int) env('LOG_RETENTION_DAYS', 30)),
         'signed_url_ttl' => (int) env('LOG_SIGNED_URL_TTL', 300),
         'chunk_max_bytes' => (int) env('LOG_CHUNK_MAX_BYTES', 65536),
     ],

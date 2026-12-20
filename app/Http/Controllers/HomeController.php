@@ -119,8 +119,8 @@ final class HomeController extends Controller
             [
                 'id' => 'DF-020',
                 'title' => 'Build log capture + redaction',
-                'status' => 'planned',
-                'note' => null,
+                'status' => 'done',
+                'note' => 'Local, stacked on main',
             ],
         ];
     }
@@ -131,9 +131,8 @@ final class HomeController extends Controller
     private static function nextSteps(): array
     {
         return [
-            'Review and merge the open DF-015 to DF-018 pull requests (#14 to #17).',
-            'Start DF-020: stream redacted build logs to the control plane and object storage.',
-            'Start M5 — deployment engine: state machine, deployment agent, health gate and blue-green switch.',
+            'Review and merge the DF-019/DF-020 pull requests stacked on main.',
+            'Start M5 — DF-021: full deployment state machine, events, and outbox (then deployment agent, health gate, blue-green switch).',
         ];
     }
 }

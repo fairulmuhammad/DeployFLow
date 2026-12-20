@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\ApplicationController;
+use App\Http\Controllers\DeploymentLogController;
 use App\Http\Controllers\EnvironmentController;
 use App\Http\Controllers\EnvironmentVariableController;
 use App\Http\Controllers\GitHubIntegrationController;
@@ -110,6 +111,13 @@ Route::middleware(['auth'])->group(function (): void {
 
     Route::patch('/environments/{environment}', [EnvironmentController::class, 'update'])
         ->name('environments.update');
+
+    // Deployment log read (DF-020, docs/API.md §5). Tenant-scoped binding
+    // (DeploymentRouteBinding) resolves {deployment} inside the caller's
+    // memberships; other-tenant ids are 404.
+    Route::get('/deployments/{deployment}/logs', [DeploymentLogController::class, 'index'])
+        ->middleware('throttle:log-reads')
+        ->name('deployments.logs');
 });
 
 Route::get('/invitations/{token}', [InvitationController::class, 'accept'])

@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runJob, runOnce, runLoop } from '../src/runner.js';
-import { LeaseLostError } from '../src/http-client.js';
+import { HttpError, LeaseLostError } from '../src/http-client.js';
 import { BuildError, CancelledError, CloneError } from '../src/errors.js';
 
 const TOKEN = 'ghs_0123456789abcdef0123456789abcdef0123';
@@ -47,7 +47,7 @@ function makeJob(overrides = {}) {
 }
 
 function createFakeClient(overrides = {}) {
-  const calls = { claim: [], start: [], step: [], heartbeat: [], fail: [], complete: [] };
+  const calls = { claim: [], start: [], step: [], heartbeat: [], fail: [], complete: [], logs: [] };
   return {
     calls,
     async claimJob(types, capacity) {
@@ -75,6 +75,10 @@ function createFakeClient(overrides = {}) {
     async completeJob(jobId, payload) {
       calls.complete.push({ jobId, payload });
       return overrides.complete ? overrides.complete(payload, jobId) : null;
+    },
+    async uploadLog(jobId, payload) {
+      calls.logs.push({ jobId, payload });
+      return overrides.uploadLog ? overrides.uploadLog(payload, jobId) : null;
     },
   };
 }
@@ -896,4 +900,290 @@ test('runLoop claims once, idles, and stops when the shutdown signal aborts', as
   assert.deepEqual(outcome, { status: 'stopped' });
   assert.equal(sleepCalls, 2);
   assert.equal(client.calls.claim.length, 2);
+});
+
+// --- DF-020 log streaming ---------------------------------------------------
+
+test('log streaming: clone/build/push output is tagged per step with monotonic sequences and flushed before complete', async () => {
+  await withWorkspaceRoot(async ({ config }) => {
+    const job = makeJob();
+    const events = [];
+    const client = createFakeClient({
+      uploadLog: (payload) => {
+        events.push(`upload:${payload.sequence}:${payload.step}:${payload.stream}`);
+        return null;
+      },
+      complete: () => {
+        events.push('complete');
+        return null;
+      },
+    });
+    const digest = `sha256:${'a'.repeat(64)}`;
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        createWorkspace: async (workspaceRoot) => {
+          const ws = path.join(workspaceRoot, 'job-logs');
+          await fs.mkdir(ws, { recursive: true });
+          return { path: ws, cleanup: () => fs.rm(ws, { recursive: true, force: true }) };
+        },
+        cloneAtCommit: async ({ source, workspace, onOutput }) => {
+          onOutput?.('stdout', 'clone-out\n');
+          onOutput?.('stderr', 'clone-err\n');
+          return { commitSha: source.commit_sha, repository: source.repository, workspace };
+        },
+        buildImage: async ({ workspace, onOutput }) => {
+          onOutput?.('stdout', `build-out ${TOKEN}\n`);
+          return { outputPath: path.join(workspace, 'image.oci.tar'), durationMs: 5 };
+        },
+        pushImage: async (context) => {
+          await context.reportStep('push', 'running', { metadata: {} });
+          context.onOutput?.('stderr', 'push-out\n');
+          await context.flushLogs();
+          await context.reportStep('push', 'succeeded', { metadata: { duration_ms: 1, image_digest: digest } });
+          await context.client.completeJob(context.job.job_id, {
+            lease_token: context.job.lease_token,
+            image_uri: `registry.local:5000/acme/api@${digest}`,
+            image_digest: digest,
+            steps: [
+              { name: 'clone', status: 'succeeded' },
+              { name: 'build', status: 'succeeded' },
+              { name: 'push', status: 'succeeded' },
+            ],
+          });
+          return { status: 'completed', image_digest: digest };
+        },
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'completed');
+    assert.equal(client.calls.complete.length, 1);
+    assert.equal(client.calls.fail.length, 0);
+
+    assert.deepEqual(
+      client.calls.logs.map(({ payload }) => [payload.sequence, payload.step, payload.stream, payload.lease_token]),
+      [
+        [0, 'clone', 'stdout', job.lease_token],
+        [1, 'clone', 'stderr', job.lease_token],
+        [2, 'build', 'stdout', job.lease_token],
+        [3, 'push', 'stderr', job.lease_token],
+      ],
+    );
+    assert.ok(client.calls.logs.every(({ jobId }) => jobId === job.job_id));
+
+    // The installation token never reaches the control plane in a log chunk.
+    const joined = client.calls.logs.map(({ payload }) => payload.content).join('');
+    assert.ok(!joined.includes(TOKEN));
+    assert.ok(joined.includes('[REDACTED]'));
+
+    // Push logs were uploaded before /complete was called.
+    const pushUploadIndex = events.indexOf('upload:3:push:stderr');
+    const completeIndex = events.indexOf('complete');
+    assert.ok(pushUploadIndex >= 0 && completeIndex >= 0);
+    assert.ok(pushUploadIndex < completeIndex, `push upload (${pushUploadIndex}) must precede complete (${completeIndex})`);
+  });
+});
+
+test('log streaming: job still completes when uploadLog always rejects and drops are logged', async () => {
+  await withWorkspaceRoot(async ({ config }) => {
+    const job = makeJob();
+    const log = createCapturingLogger();
+    const client = createFakeClient({
+      uploadLog: () => {
+        throw new HttpError('Control plane request failed.', { status: 0, code: 'NETWORK_ERROR' });
+      },
+    });
+    const digest = `sha256:${'b'.repeat(64)}`;
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log,
+        sleep: async () => {},
+        createWorkspace: async (workspaceRoot) => {
+          const ws = path.join(workspaceRoot, 'job-logs-fail');
+          await fs.mkdir(ws, { recursive: true });
+          return { path: ws, cleanup: () => fs.rm(ws, { recursive: true, force: true }) };
+        },
+        cloneAtCommit: async ({ source, workspace, onOutput }) => {
+          onOutput?.('stdout', 'clone-out\n');
+          return { commitSha: source.commit_sha, repository: source.repository, workspace };
+        },
+        buildImage: async ({ workspace, onOutput }) => {
+          onOutput?.('stdout', 'build-out\n');
+          return { outputPath: path.join(workspace, 'image.oci.tar'), durationMs: 5 };
+        },
+        pushImage: async (context) => {
+          context.onOutput?.('stderr', 'push-out\n');
+          await context.flushLogs();
+          return { status: 'completed', image_digest: digest };
+        },
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'completed');
+    assert.equal(client.calls.fail.length, 0);
+    // 1 initial attempt + 2 retries per chunk, all rejected.
+    assert.equal(client.calls.logs.length, 9);
+
+    const droppedSummary = log.entries.find((entry) => entry.msg === 'job_logs_dropped');
+    assert.ok(droppedSummary, 'dropped log chunks are summarized');
+    assert.equal(droppedSummary.fields.job_id, job.job_id);
+    assert.equal(droppedSummary.fields.dropped_chunks, 3);
+    assert.ok(log.entries.some((entry) => entry.msg === 'log_upload_dropped'));
+  });
+});
+
+test('log streaming: buffered logs are flushed before the failure is reported', async () => {
+  await withWorkspaceRoot(async ({ config }) => {
+    const job = makeJob();
+    const events = [];
+    const client = createFakeClient({
+      uploadLog: (payload) => {
+        events.push(`upload:${payload.step}`);
+        return null;
+      },
+      fail: () => {
+        events.push('fail');
+        return null;
+      },
+    });
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        createWorkspace: async (workspaceRoot) => {
+          const ws = path.join(workspaceRoot, 'job-logs-buildfail');
+          await fs.mkdir(ws, { recursive: true });
+          return { path: ws, cleanup: () => fs.rm(ws, { recursive: true, force: true }) };
+        },
+        cloneAtCommit: async ({ source, workspace }) => ({
+          commitSha: source.commit_sha,
+          repository: source.repository,
+          workspace,
+        }),
+        buildImage: async ({ onOutput }) => {
+          onOutput?.('stderr', 'build exploded\n');
+          throw new BuildError('BUILD_FAILED', 'The build command failed.');
+        },
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'failed');
+    assert.equal(client.calls.fail.length, 1);
+    const uploadIndex = events.indexOf('upload:build');
+    const failIndex = events.indexOf('fail');
+    assert.ok(uploadIndex >= 0 && failIndex >= 0);
+    assert.ok(uploadIndex < failIndex, 'build logs land before /fail is reported');
+    assert.equal(client.calls.logs[0].payload.content, 'build exploded\n');
+  });
+});
+
+test('log streaming: injected deps.logStreamer receives per-step writes and flushes', async () => {
+  await withWorkspaceRoot(async ({ config }) => {
+    const job = makeJob();
+    const client = createFakeClient();
+    delete client.uploadLog; // injected streamer must work without client.uploadLog
+    const writes = [];
+    const flushes = [];
+    const digest = `sha256:${'c'.repeat(64)}`;
+    const fakeStreamer = {
+      write: (step, stream, chunk) => writes.push({ step, stream, chunk }),
+      flush: async (step) => { flushes.push(step); },
+      stats: { uploaded: 0, dropped: 0, droppedBytes: 0 },
+    };
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        logStreamer: fakeStreamer,
+        createWorkspace: async (workspaceRoot) => {
+          const ws = path.join(workspaceRoot, 'job-logs-injected');
+          await fs.mkdir(ws, { recursive: true });
+          return { path: ws, cleanup: () => fs.rm(ws, { recursive: true, force: true }) };
+        },
+        cloneAtCommit: async ({ source, workspace, onOutput }) => {
+          onOutput?.('stdout', 'clone-out\n');
+          return { commitSha: source.commit_sha, repository: source.repository, workspace };
+        },
+        buildImage: async ({ workspace, onOutput }) => {
+          onOutput?.('stdout', 'build-out\n');
+          return { outputPath: path.join(workspace, 'image.oci.tar'), durationMs: 5 };
+        },
+        pushImage: async (context) => {
+          context.onOutput?.('stdout', 'push-out\n');
+          await context.flushLogs();
+          return { status: 'completed', image_digest: digest };
+        },
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'completed');
+    assert.deepEqual(writes, [
+      { step: 'clone', stream: 'stdout', chunk: 'clone-out\n' },
+      { step: 'build', stream: 'stdout', chunk: 'build-out\n' },
+      { step: 'push', stream: 'stdout', chunk: 'push-out\n' },
+    ]);
+    assert.deepEqual(flushes, ['clone', 'build', 'push']);
+  });
+});
+
+test('log streaming: job.attempt=2 offsets upload sequences by the attempt stride (H1)', async () => {
+  await withWorkspaceRoot(async ({ config }) => {
+    const job = makeJob({ attempt: 2 });
+    const client = createFakeClient();
+    const digest = `sha256:${'d'.repeat(64)}`;
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        createWorkspace: async (workspaceRoot) => {
+          const ws = path.join(workspaceRoot, 'job-logs-attempt2');
+          await fs.mkdir(ws, { recursive: true });
+          return { path: ws, cleanup: () => fs.rm(ws, { recursive: true, force: true }) };
+        },
+        cloneAtCommit: async ({ source, workspace, onOutput }) => {
+          onOutput?.('stdout', 'clone-out\n');
+          return { commitSha: source.commit_sha, repository: source.repository, workspace };
+        },
+        buildImage: async ({ workspace }) => ({
+          outputPath: path.join(workspace, 'image.oci.tar'),
+          durationMs: 5,
+        }),
+        pushImage: async () => ({ status: 'completed', image_digest: digest }),
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'completed');
+    assert.deepEqual(
+      client.calls.logs.map(({ payload }) => payload.sequence),
+      [1_000_000],
+      'attempt 2 starts at 1 x SEQUENCE_STRIDE, never colliding with attempt 1',
+    );
+  });
 });

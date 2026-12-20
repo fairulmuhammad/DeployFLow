@@ -25,6 +25,7 @@ use App\Domain\Secrets\Policies\EnvironmentVariablePolicy;
 use App\Domain\Tenancy\TenantContext;
 use App\Domain\Workers\Models\Worker;
 use App\Http\RouteBinding\ApplicationRouteBinding;
+use App\Http\RouteBinding\DeploymentRouteBinding;
 use App\Http\RouteBinding\EnvironmentRouteBinding;
 use App\Http\RouteBinding\OrganizationRouteBinding;
 use App\Http\RouteBinding\TenantRouteBinding;
@@ -38,6 +39,8 @@ use App\Infrastructure\Health\RedisProbe;
 use App\Infrastructure\Registry\GhcrRegistry;
 use App\Infrastructure\Registry\LocalRegistry;
 use App\Infrastructure\Registry\RegistryGateway;
+use App\Infrastructure\Storage\LogStore;
+use App\Infrastructure\Storage\S3LogStore;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Auth\Access\Gate as GateContract;
 use Illuminate\Contracts\Foundation\Application;
@@ -46,6 +49,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
+use Symfony\Component\HttpFoundation\Response;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -82,6 +86,13 @@ class AppServiceProvider extends ServiceProvider
 
             return $driver === 'ghcr' ? new GhcrRegistry : new LocalRegistry;
         });
+
+        // Deployment log chunks (DF-020): object storage behind the
+        // configured disk (LOG_DISK, default s3). Tests instance() a
+        // FakeLogStore instead.
+        $this->app->bind(LogStore::class, function (Application $app): S3LogStore {
+            return new S3LogStore((string) config('deployflow.logs.disk', 's3'));
+        });
     }
 
     /**
@@ -114,6 +125,7 @@ class AppServiceProvider extends ServiceProvider
     private function bindRouteParameters(): void
     {
         (new ApplicationRouteBinding)->register();
+        (new DeploymentRouteBinding)->register();
         (new EnvironmentRouteBinding)->register();
         (new OrganizationRouteBinding)->register();
         (new TenantRouteBinding)->register();
@@ -149,6 +161,10 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('verification-send', fn (Request $request): Limit => Limit::perMinute(1)
             ->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
 
+        // Log reads: 120/min per user (API.md §6).
+        RateLimiter::for('log-reads', fn (Request $request): Limit => Limit::perMinute(120)
+            ->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
+
         // Worker registration: 5/min/IP (WORKER-CONTRACTS §2).
         RateLimiter::for('worker-register', fn (Request $request): Limit => Limit::perMinute(5)
             ->by((string) $request->ip()));
@@ -158,10 +174,20 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('worker-api', fn (Request $request): Limit => Limit::perMinute(600)
             ->by($this->workerKey($request)));
 
+        // Log uploads get a separate, larger budget (DF-020 review F1): a
+        // chatty build can emit many chunks per minute and must not starve
+        // heartbeat/claim/step traffic sharing the 600/min worker-api cap.
+        RateLimiter::for('worker-logs', fn (Request $request): Limit => Limit::perMinute(3600)
+            ->by($this->workerKey($request)));
+
         // Failed-auth flood guard (SECURITY §Worker authentication): runs
         // before worker.auth, so bad-signature storms are IP-limited too.
+        // `after` counts ONLY 401 responses: without it the bucket is hit
+        // on every request and successful calls would cap all internal
+        // traffic at 60/min/IP (DF-020 review residual).
         RateLimiter::for('worker-auth-fail', fn (Request $request): Limit => Limit::perMinute(60)
-            ->by((string) $request->ip()));
+            ->by((string) $request->ip())
+            ->after(fn (Response $response): bool => $response->getStatusCode() === 401));
     }
 
     private function workerKey(Request $request): string

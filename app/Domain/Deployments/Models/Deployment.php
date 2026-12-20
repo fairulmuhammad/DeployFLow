@@ -166,4 +166,12 @@ final class Deployment extends Model
     {
         return $this->hasMany(DeploymentStep::class);
     }
+
+    /**
+     * @return HasMany<DeploymentLog, $this>
+     */
+    public function logs(): HasMany
+    {
+        return $this->hasMany(DeploymentLog::class);
+    }
 }

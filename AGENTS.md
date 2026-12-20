@@ -336,6 +336,14 @@ From blueprint §14, plus local additions:
   **262 passed**, worker **113 / 113**, Pint **299**, PHPStan L8. Reviewer REQUEST CHANGES (1 CRITICAL — registry
   creds were inside the build context — plus 10 hardening findings) all fixed and re-verified. Handoff:
   `docs/agents/DF-019-step-by-step.md`.
+- M4 complete. DF-020 build logs on `feat/DF-020-logs` (off `main`, PR pending): `deployment_logs` index +
+  `LogStore` (S3/fake), lease-guarded `POST /internal/jobs/{job}/logs` (redact-before-store, 64 KiB byte limit
+  422, duplicate 204 / conflict `LOG_SEQUENCE_CONFLICT` 409), daily retention prune, cursor read
+  `GET /deployments/{deployment}/logs` with signed URLs (cross-tenant 404); worker `LogStreamer` (UTF-8-safe
+  slicing, monotonic sequence, retry-then-drop, never fails the job). Stack note: DF-015…019 landed on `main`
+  via #20 (`fe7c7d8`), digest fix #21, compose buildkit/build-worker wiring (profile `workers`, proven E2E
+  push+verify in compose) #22. Gate: PHP workers+deployments **280 passed**, worker **150 / 150** (Node 22 too),
+  Pint **316**, PHPStan L8. Handoff: `docs/agents/DF-020-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

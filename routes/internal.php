@@ -8,6 +8,7 @@ use App\Http\Controllers\FailJobController;
 use App\Http\Controllers\JobHeartbeatController;
 use App\Http\Controllers\ReportJobStepController;
 use App\Http\Controllers\StartJobController;
+use App\Http\Controllers\UploadJobLogController;
 use App\Http\Controllers\WorkerHeartbeatController;
 use App\Http\Controllers\WorkerRegistrationController;
 use Illuminate\Support\Facades\Route;
@@ -52,4 +53,10 @@ Route::prefix('internal')->group(function (): void {
     Route::post('/jobs/{job}/complete', [CompleteJobController::class, 'store'])
         ->middleware(['throttle:worker-auth-fail', 'worker.auth', 'throttle:worker-api'])
         ->name('jobs.complete');
+
+    // Separate 3600/min log budget (worker-logs limiter): log chunks must
+    // not share the 600/min worker-api budget with heartbeat/claim/step.
+    Route::post('/jobs/{job}/logs', [UploadJobLogController::class, 'store'])
+        ->middleware(['throttle:worker-auth-fail', 'worker.auth', 'throttle:worker-logs'])
+        ->name('jobs.logs');
 });

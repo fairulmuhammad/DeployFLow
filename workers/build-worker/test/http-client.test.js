@@ -258,6 +258,94 @@ test('WorkerClient encodes job ids and sends start/step/fail payload shapes', as
   assert.deepEqual(JSON.parse(fetchImpl.calls[3].init.body), completePayload);
 });
 
+test('WorkerClient uploadLog posts the log chunk shape and maps 409 conflicts generically', async () => {
+  const payload = {
+    lease_token: 'lease-1',
+    sequence: 3,
+    step: 'build',
+    stream: 'stderr',
+    content: 'some logs\n',
+    truncated: false,
+  };
+  const fetchImpl = fakeFetch(async () => new Response(JSON.stringify({ data: null, meta: {} }), { status: 200 }));
+  const client = new WorkerClient({
+    baseUrl: 'https://deployflow.internal',
+    workerId: WORKER_ID,
+    workerSecret: WORKER_SECRET,
+    fetchImpl,
+    now: () => 1762345678000,
+  });
+
+  await client.uploadLog('job-1', payload);
+  assert.equal(fetchImpl.calls.length, 1);
+  assert.equal(fetchImpl.calls[0].url, 'https://deployflow.internal/internal/jobs/job-1/logs');
+  assert.equal(fetchImpl.calls[0].init.method, 'POST');
+  assert.deepEqual(JSON.parse(fetchImpl.calls[0].init.body), payload);
+
+  const conflictClient = new WorkerClient({
+    baseUrl: 'https://deployflow.internal',
+    workerId: WORKER_ID,
+    workerSecret: WORKER_SECRET,
+    fetchImpl: fakeFetch(async () => new Response(
+      JSON.stringify({ error: { code: 'LOG_SEQUENCE_CONFLICT', message: 'Sequence conflict.' }, meta: {} }),
+      { status: 409 },
+    )),
+  });
+  await assert.rejects(
+    () => conflictClient.uploadLog('job-1', payload),
+    (error) => error instanceof HttpError && !(error instanceof LeaseLostError)
+      && error.status === 409 && error.code === 'LOG_SEQUENCE_CONFLICT',
+  );
+
+  const leaseClient = new WorkerClient({
+    baseUrl: 'https://deployflow.internal',
+    workerId: WORKER_ID,
+    workerSecret: WORKER_SECRET,
+    fetchImpl: fakeFetch(async () => new Response(
+      JSON.stringify({ error: { code: 'LEASE_LOST', message: 'Lease lost.' }, meta: {} }),
+      { status: 409 },
+    )),
+  });
+  await assert.rejects(
+    () => leaseClient.uploadLog('job-1', payload),
+    (error) => error instanceof LeaseLostError && error.code === 'LEASE_LOST',
+  );
+});
+
+test('WorkerClient parses Retry-After (delta-seconds and HTTP-date) into retryAfterMs', async () => {
+  const makeClient = (headers, now = () => 1762345678000) => new WorkerClient({
+    baseUrl: 'https://deployflow.internal',
+    workerId: WORKER_ID,
+    workerSecret: WORKER_SECRET,
+    now,
+    fetchImpl: fakeFetch(async () => new Response(
+      JSON.stringify({ error: { code: 'HTTP_429', message: 'Too many requests.' }, meta: {} }),
+      { status: 429, headers },
+    )),
+  });
+
+  await assert.rejects(
+    () => makeClient({ 'Retry-After': '2' }).claimJob(['build'], 1),
+    (error) => error instanceof HttpError && error.status === 429 && error.retryAfterMs === 2000,
+  );
+
+  const dateClient = makeClient({ 'Retry-After': new Date(1762345678000 + 3000).toUTCString() });
+  await assert.rejects(
+    () => dateClient.claimJob(['build'], 1),
+    (error) => error instanceof HttpError && error.retryAfterMs === 3000,
+  );
+
+  await assert.rejects(
+    () => makeClient({ 'Retry-After': 'not-a-date' }).claimJob(['build'], 1),
+    (error) => error instanceof HttpError && error.retryAfterMs === null,
+  );
+
+  await assert.rejects(
+    () => makeClient({}).claimJob(['build'], 1),
+    (error) => error instanceof HttpError && error.retryAfterMs === null,
+  );
+});
+
 test('WorkerClient request timeout and redirect refusal are sanitized', async () => {
   const hangingFetch = fetchImplNoop();
   function fetchImplNoop() {

@@ -36,6 +36,7 @@ Never invent a code at the call site. Add it here first (I-14), then use it.
 | `PAYLOAD_TOO_LARGE` | 413 | Webhook/body over limit | Do not retry |
 | `SIGNATURE_INVALID` | 401 | Webhook HMAC mismatch | Never retry; investigate |
 | `LEASE_LOST` | 409 | Worker no longer holds the lease | Stop work, discard |
+| `LOG_SEQUENCE_CONFLICT` | 409 | Log chunk sequence already stored with different content | Worker must never reuse a sequence for different content |
 | `JOB_NOT_CLAIMABLE` | 409 | Job taken/cancelled/not for this worker | Claim another |
 | `WORKER_UNAUTHORIZED` | 401 | Bad worker signature/credential | Re-register |
 | `WORKER_NAME_TAKEN` | 409 | Worker name already registered with an active credential (or different immutable type) | Revoke the old credential first, or pick another name |

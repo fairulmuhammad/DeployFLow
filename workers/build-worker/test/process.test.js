@@ -98,6 +98,29 @@ test('runCommand rejects invalid arguments', async () => {
   await assert.rejects(() => runCommand({ file: process.execPath, args: [1] }), TypeError);
 });
 
+test('onOutput decoding holds a codepoint split across pipe reads (StringDecoder)', async () => {
+  const texts = [];
+  const script = [
+    "const b = Buffer.from('€', 'utf8');",
+    "process.stdout.write('a');",
+    'process.stdout.write(b.subarray(0, 1));',
+    'setTimeout(() => { process.stdout.write(b.subarray(1)); process.stdout.write(\'z\'); }, 30);',
+  ].join('\n');
+  const result = await runCommand({
+    file: process.execPath,
+    args: ['-e', script],
+    timeoutMs: 5000,
+    onOutput: (stream, chunk) => {
+      if (stream === 'stdout') texts.push(chunk);
+    },
+  });
+  assert.equal(result.exitCode, 0);
+  const joined = texts.join('');
+  assert.equal(joined, 'a€z', 'split 3-byte codepoint is reassembled exactly');
+  assert.ok(!joined.includes('�'), 'no U+FFFD from pipe-boundary splits');
+  assert.equal(result.stdout, 'a€z');
+});
+
 test('sleep resolves early when aborted', async () => {
   const started = Date.now();
   const controller = new AbortController();
