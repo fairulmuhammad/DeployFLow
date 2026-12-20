@@ -15,6 +15,7 @@ use App\Domain\Deployments\Models\DeploymentStep;
 use App\Domain\Deployments\Models\Release;
 use App\Domain\Deployments\StateMachine\DeploymentStateMachine;
 use App\Domain\Environments\Models\Environment;
+use App\Domain\Notifications\Actions\NotifyDeploymentFailed;
 use App\Domain\Organizations\Models\Organization;
 use App\Domain\Tenancy\TenantContext;
 use App\Domain\Workers\Enums\WorkerFailureCode;
@@ -94,6 +95,7 @@ final class CompleteJob
         private readonly RegistryGateway $registry,
         private readonly AuditRecorder $auditRecorder,
         private readonly TenantContext $tenantContext,
+        private readonly NotifyDeploymentFailed $notifyDeploymentFailed,
     ) {}
 
     public function execute(Worker $worker, string $jobId, CompleteJobData $data): void
@@ -229,6 +231,12 @@ final class CompleteJob
                     self::failureReason($outcome),
                     $now,
                 );
+
+                // DF-029: verification failures (mismatch/auth/
+                // unavailable) notify every organization member inside
+                // this transaction. The deploy-complete path has no
+                // failure branch and never reaches this notify.
+                $this->notifyDeploymentFailed->execute($deployment);
 
                 return;
             }

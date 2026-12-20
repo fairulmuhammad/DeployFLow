@@ -246,6 +246,26 @@ export interface RollbackCreatedDeployment {
     environment_id: string;
 }
 
+/** Notification types emitted by the control plane (DF-029). */
+export type NotificationType = 'deployment.failed';
+
+/** Payload carried in a notification's `data` column (DF-029). */
+export interface NotificationData {
+    deployment_id?: string | null;
+    environment_id?: string | null;
+    application_id?: string | null;
+    status?: string | null;
+    failure_code?: string | null;
+}
+
+export interface AppNotification {
+    id: string;
+    type: NotificationType | string;
+    data: NotificationData;
+    read_at: string | null;
+    created_at: string | null;
+}
+
 export interface Paginator<T> {
     data: T[];
     current_page: number;
@@ -262,5 +282,7 @@ export interface SharedProps {
     status: string | null;
     error: string | null;
     organizations: OrganizationSummary[];
+    /** Unread notification count for the layout bell (DF-029); absent/0 when unauthenticated. */
+    notificationUnreadCount?: number;
     [key: string]: unknown;
 }

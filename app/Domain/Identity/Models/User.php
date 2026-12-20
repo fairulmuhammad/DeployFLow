@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domain\Identity\Models;
 
+use App\Domain\Notifications\Models\Notification as DomainNotification;
 use App\Domain\Organizations\Models\Organization;
 use Database\Factories\UserFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
@@ -12,6 +13,7 @@ use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
@@ -65,5 +67,24 @@ class User extends Authenticatable implements MustVerifyEmail
         return $this->belongsToMany(Organization::class, 'organization_members')
             ->withPivot('role')
             ->withTimestamps();
+    }
+
+    /**
+     * In-app notifications addressed to this user (DF-029).
+     *
+     * Overrides the Notifiable trait relation: DeployFlow's
+     * `notifications` table (DATA-MODEL §9) carries `user_id` /
+     * `organization_id` columns, not Laravel's morph columns, so the
+     * trait's DatabaseNotification relation cannot read it. User-facing
+     * inbox queries should run through
+     * {@see DomainNotification::scopeForUser()} (cross-organization,
+     * pinned to this user's id); this relation is the typed entry point
+     * for tenant-scoped contexts.
+     *
+     * @return HasMany<DomainNotification, $this>
+     */
+    public function notifications(): HasMany
+    {
+        return $this->hasMany(DomainNotification::class);
     }
 }

@@ -481,9 +481,10 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - Target selection, permission, new deployment record, digest reuse, health gate, audit.
 - Exit: FT-16/17; no rebuild occurs. See `docs/agents/DF-028-step-by-step.md`.
 
-**DF-029 — Notifications**
+**DF-029 — Notifications (implemented locally, PR pending)**
 - In-app failure notifications, dedupe per deployment, read state.
-- Exit: one notification per failed deployment; delivery failure recorded.
+- Exit: one notification per failed deployment; delivery failure recorded. See
+  `docs/agents/DF-029-step-by-step.md`.
 
 ### M7 — Hardening
 

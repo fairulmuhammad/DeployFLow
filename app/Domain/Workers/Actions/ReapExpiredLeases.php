@@ -7,6 +7,7 @@ namespace App\Domain\Workers\Actions;
 use App\Domain\Deployments\Models\Deployment;
 use App\Domain\Deployments\Models\DeploymentStep;
 use App\Domain\Deployments\StateMachine\DeploymentStateMachine;
+use App\Domain\Notifications\Actions\NotifyDeploymentFailed;
 use App\Domain\Tenancy\BelongsToOrganizationScope;
 use App\Domain\Workers\Enums\WorkerFailureCode;
 use App\Domain\Workers\Enums\WorkerJobStatus;
@@ -29,6 +30,7 @@ final class ReapExpiredLeases
 {
     public function __construct(
         private readonly DeploymentStateMachine $stateMachine,
+        private readonly NotifyDeploymentFailed $notifyDeploymentFailed,
     ) {}
 
     public function execute(int $limit = 100): int
@@ -162,5 +164,10 @@ final class ReapExpiredLeases
                 : 'Worker lease expired after maximum attempts.',
             $now,
         );
+
+        // DF-029: exhaustion failures notify every organization member
+        // inside this transaction; the cancelled branch above returns
+        // before this point and never notifies.
+        $this->notifyDeploymentFailed->execute($deployment);
     }
 }

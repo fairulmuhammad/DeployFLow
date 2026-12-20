@@ -9,6 +9,7 @@ use App\Domain\Deployments\Enums\DeploymentStepName;
 use App\Domain\Deployments\Enums\DeploymentStepStatus;
 use App\Domain\Deployments\Models\DeploymentStep;
 use App\Domain\Deployments\StateMachine\DeploymentStateMachine;
+use App\Domain\Notifications\Actions\NotifyDeploymentFailed;
 use App\Domain\Workers\Enums\WorkerFailureCode;
 use App\Domain\Workers\Enums\WorkerJobStatus;
 use App\Domain\Workers\Enums\WorkerJobType;
@@ -46,6 +47,7 @@ final class FailJob
         private readonly DeploymentStateMachine $stateMachine,
         private readonly WorkerFailureCodeResolver $failureCodes,
         private readonly Redactor $redactor,
+        private readonly NotifyDeploymentFailed $notifyDeploymentFailed,
     ) {}
 
     public function execute(Worker $worker, string $jobId, FailJobData $data): void
@@ -128,6 +130,12 @@ final class FailJob
                     $failureReason,
                     $now,
                 );
+
+                // DF-029: failed (non-cancelled) outcomes notify every
+                // organization member inside this transaction, savepoint-
+                // isolated per user so delivery cannot roll back the
+                // failure. The cancelled branch above never notifies.
+                $this->notifyDeploymentFailed->execute($deployment);
 
                 $this->recordFailedSteps($deployment->id, $job->attempts, $data, $code, $now, $sequence);
             }
