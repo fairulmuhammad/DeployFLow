@@ -379,6 +379,10 @@ From blueprint §14, plus local additions:
   content proxy (`GET /deployments/{id}/logs/content`, viewer+, no-store) + `DeploymentLogViewer` on the detail
   page (cursor pagination, step filter, follow polling, render caps). Gate: log tests **15 passed**,
   tsc/build clean. Handoff: `docs/agents/DF-027-step-by-step.md`.
+- M6 in progress. DF-028 rollback on `feat/DF-028-rollback` (off `main`, PR pending): creation unblocked
+  (digest copied from target release, no rebuild), `POST /deployments/{id}/rollback` (default = most recent
+  excluding source's own), rollback job via consumer, dialog UI. Gate: RollbackTest **9 passed**, tsc/build
+  clean. Handoff: `docs/agents/DF-028-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

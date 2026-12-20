@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import DeploymentLogViewer from '../../Components/DeploymentLogViewer';
 import DeploymentStatusBadge from '../../Components/DeploymentStatusBadge';
+import RollbackDialog from '../../Components/RollbackDialog';
 import {
     deploymentStatusLabel,
     durationBetween,
@@ -19,6 +20,8 @@ interface ShowProps {
     steps: DeploymentStep[];
     events: DeploymentEvent[];
     release: DeploymentRelease | null;
+    /** Releases available as rollback targets, most-recent-first (DF-028). */
+    releases: DeploymentRelease[];
     can: {
         cancel: boolean;
         rollback: boolean;
@@ -87,7 +90,7 @@ function transitionText(event: DeploymentEvent): string | null {
     return null;
 }
 
-export default function DeploymentsShow({ deployment, steps, events, release, can }: ShowProps) {
+export default function DeploymentsShow({ deployment, steps, events, release, releases = [], can }: ShowProps) {
     const [cancelling, setCancelling] = useState(false);
     const [cancelError, setCancelError] = useState<string | null>(null);
 
@@ -105,7 +108,7 @@ export default function DeploymentsShow({ deployment, steps, events, release, ca
         }
 
         const interval = window.setInterval(() => {
-            router.reload({ only: ['deployment', 'steps', 'events', 'release', 'can'] });
+            router.reload({ only: ['deployment', 'steps', 'events', 'release', 'releases', 'can'] });
         }, 2000);
 
         return () => window.clearInterval(interval);
@@ -123,7 +126,7 @@ export default function DeploymentsShow({ deployment, steps, events, release, ca
             const result = await postJson(`/deployments/${deployment.id}/cancel`, {});
 
             if (result.status >= 200 && result.status < 300) {
-                router.reload({ only: ['deployment', 'steps', 'events', 'release', 'can'] });
+                router.reload({ only: ['deployment', 'steps', 'events', 'release', 'releases', 'can'] });
                 return;
             }
 
@@ -183,6 +186,9 @@ export default function DeploymentsShow({ deployment, steps, events, release, ca
                             >
                                 Deployment history
                             </Link>
+                            {can.rollback && (
+                                <RollbackDialog deploymentId={deployment.id} releases={releases} />
+                            )}
                             {can.cancel && (
                                 <button
                                     type="button"

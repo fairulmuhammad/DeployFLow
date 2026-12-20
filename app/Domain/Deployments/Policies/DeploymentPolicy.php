@@ -60,6 +60,14 @@ final class DeploymentPolicy
             && $this->organizations->check($user, $organization, RolePermission::TriggerDeployments);
     }
 
+    public function rollback(?User $user, Deployment $deployment): bool
+    {
+        $organization = $this->organizationFor($deployment);
+
+        return $organization !== null
+            && $this->organizations->check($user, $organization, RolePermission::TriggerDeployments);
+    }
+
     private function organizationFor(Application|Deployment|Environment $model): ?Organization
     {
         /** @var Organization|null $organization */

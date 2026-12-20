@@ -129,6 +129,10 @@ Route::middleware(['auth'])->group(function (): void {
         ->middleware('throttle:deployment-cancel')
         ->name('deployments.cancel');
 
+    Route::post('/deployments/{deployment}/rollback', [DeploymentController::class, 'rollback'])
+        ->middleware('throttle:deployment-cancel')
+        ->name('deployments.rollback');
+
     // Deployment log read (DF-020, docs/API.md §5). Tenant-scoped binding
     // (DeploymentRouteBinding) resolves {deployment} inside the caller's
     // memberships; other-tenant ids are 404.

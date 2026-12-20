@@ -389,7 +389,7 @@ it('shows only the latest attempt steps, ordered, without metadata, plus events,
             ->where('release.status', 'active')
             ->where('release.image_digest', 'sha256:'.str_repeat('e', 64))
             ->where('can.cancel', false)
-            ->where('can.rollback', false)
+            ->where('can.rollback', true)
             ->etc());
 });
 
