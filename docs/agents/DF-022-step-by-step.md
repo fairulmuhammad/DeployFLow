@@ -1,6 +1,6 @@
 # DF-022 — deployment-agent auth groundwork + runtime config (step by step)
 
-Status: **implemented locally on `feat/DF-022-agent-auth` (off `main` @ `63da57d`), PR pending.**
+Status: **implemented locally on `feat/DF-022-agent-auth` (off `main` @ `63da57d`), merged #25.**
 
 Read first: `docs/WORKER-CONTRACTS.md` §6–§8/§10, `docs/STATE-MACHINES.md` §1/§3/§4, ADR-013.
 

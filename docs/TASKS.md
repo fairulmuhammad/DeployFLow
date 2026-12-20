@@ -443,11 +443,11 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - Exit: exhaustive transition tests; illegal transitions return 409. See §3 DF-021 snapshot and
   `docs/agents/DF-021-step-by-step.md`.
 
-**DF-022 — Agent auth (implemented locally, PR pending)**
+**DF-022 — Agent auth (merged #25)**
 - Same HMAC scheme, deploy-scoped credentials, lease ownership, config endpoint audit.
 - Exit: SEC-11/12; config access with no lease denied. See `docs/agents/DF-022-step-by-step.md`.
 
-**DF-023 — Container deployment (implemented locally, PR pending)**
+**DF-023 — Container deployment (merged #26)**
 - 023a: pull by digest only + registry allowlist.
 - 023b: container create with limits/caps/user/network; env file on tmpfs.
 - 023c: failure cleanup + idempotent reporting.
@@ -456,11 +456,11 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   `activate` step reports running then fails `TRAFFIC_SWITCH_FAILED` until DF-025. See
   `docs/agents/DF-023-step-by-step.md`.
 
-**DF-024 — Health gate (implemented locally, PR pending)**
+**DF-024 — Health gate (merged #27)**
 - Path/port validation, retries/timeouts/grace, success status set, failure blocks activation.
 - Exit: FT-09; SEC-16 (path injection rejected). See `docs/agents/DF-024-step-by-step.md`.
 
-**DF-025 — Blue-green (implemented locally, PR pending)**
+**DF-025 — Blue-green (merged #28)**
 - 025a: slot allocation, naming/labels/network contract.
 - 025b: Traefik file-provider render + atomic switch + route verification + revert.
 - 025c: retention/reaper for the previous slot; activation transaction with one-active-release index.

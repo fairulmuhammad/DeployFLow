@@ -27,8 +27,8 @@ final class HomeController extends Controller
     private static function currentMilestone(): array
     {
         return [
-            'id' => 'M5',
-            'name' => 'Deployment engine',
+            'id' => 'M6',
+            'name' => 'Visibility & recovery',
             'status' => 'in_progress',
         ];
     }
@@ -75,6 +75,12 @@ final class HomeController extends Controller
                 'id' => 'M5',
                 'name' => 'Deployment engine',
                 'detail' => 'State machine, deployment agent, health gate and blue-green switch.',
+                'status' => 'done',
+            ],
+            [
+                'id' => 'M6',
+                'name' => 'Visibility & recovery',
+                'detail' => 'Deployment history, log viewer, rollback and notifications.',
                 'status' => 'in_progress',
             ],
         ];
@@ -87,40 +93,40 @@ final class HomeController extends Controller
     {
         return [
             [
-                'id' => 'DF-015',
-                'title' => 'Worker contracts + schemas',
+                'id' => 'DF-021',
+                'title' => 'Deployment state machine + events + outbox',
                 'status' => 'done',
-                'note' => 'Merged #14',
+                'note' => 'Merged #24',
             ],
             [
-                'id' => 'DF-016',
-                'title' => 'Worker registration, HMAC auth + heartbeat',
+                'id' => 'DF-022',
+                'title' => 'Deployment-agent auth + runtime config',
                 'status' => 'done',
-                'note' => 'Merged #20',
+                'note' => 'Merged #25',
             ],
             [
-                'id' => 'DF-017',
-                'title' => 'Job leasing + expired-lease reaper',
+                'id' => 'DF-023',
+                'title' => 'Deployment agent (pull by digest, container create)',
                 'status' => 'done',
-                'note' => 'Merged #20',
+                'note' => 'Merged #26',
             ],
             [
-                'id' => 'DF-018',
-                'title' => 'Isolated build worker',
+                'id' => 'DF-024',
+                'title' => 'HTTP health gate',
                 'status' => 'done',
-                'note' => 'Merged #20',
+                'note' => 'Merged #27',
             ],
             [
-                'id' => 'DF-019',
-                'title' => 'Registry push + digest capture',
+                'id' => 'DF-025',
+                'title' => 'Blue-green activation (releases, Traefik switch)',
                 'status' => 'done',
-                'note' => 'Merged #20/#21',
+                'note' => 'Merged #28',
             ],
             [
-                'id' => 'DF-020',
-                'title' => 'Build log capture + redaction',
-                'status' => 'done',
-                'note' => 'Merged #23',
+                'id' => 'DF-026',
+                'title' => 'Deployment history + timeline',
+                'status' => 'planned',
+                'note' => null,
             ],
         ];
     }
@@ -131,8 +137,8 @@ final class HomeController extends Controller
     private static function nextSteps(): array
     {
         return [
-            'DF-021: complete the deployment state machine with events and outbox (I-7).',
-            'Then DF-022/023: deployment agent auth + container deployment (then health gate DF-024, blue-green DF-025).',
+            'DF-026: deployment history + timeline API/UI.',
+            'Then DF-028: rollback deployments (creation currently rejected since DF-021), DF-027 log viewer.',
         ];
     }
 }
