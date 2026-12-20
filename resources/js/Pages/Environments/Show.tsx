@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import DataTable from '../../Components/DataTable';
+import DeployDialog from '../../Components/DeployDialog';
 import FormField from '../../Components/FormField';
 import PrimaryButton from '../../Components/PrimaryButton';
 import TextInput from '../../Components/TextInput';
@@ -21,6 +22,7 @@ interface ShowProps {
     variables: EnvironmentVariableSummary[];
     can_update: boolean;
     can_manage_variables: boolean;
+    can_deploy?: boolean;
 }
 
 type VariableFormName = 'add' | 'replace';
@@ -65,7 +67,10 @@ export default function EnvironmentsShow({
     variables,
     can_update,
     can_manage_variables,
+    can_deploy,
 }: ShowProps) {
+    // Server enforces the policy; the role check only hides the action from viewers.
+    const showDeploy = can_deploy ?? organization.role !== 'viewer';
     const form = useForm({
         name: environment.name,
         branch: environment.branch,
@@ -245,6 +250,28 @@ export default function EnvironmentsShow({
                         </p>
                     )}
                 </section>
+
+                {showDeploy ? (
+                    <DeployDialog
+                        applicationId={application.id}
+                        environmentId={environment.id}
+                        environmentName={environment.name}
+                        defaultBranch={environment.branch}
+                        disabled={environment.is_disabled}
+                        disabledReason={
+                            environment.is_disabled
+                                ? 'This environment is disabled. Deployments are blocked until it is active again.'
+                                : undefined
+                        }
+                    />
+                ) : (
+                    <section className="rounded-xl border border-slate-200 bg-white p-6">
+                        <h2 className="text-base font-semibold text-slate-900">Deploy</h2>
+                        <p className="mt-4 text-sm text-slate-600">
+                            A developer or admin can deploy this environment.
+                        </p>
+                    </section>
+                )}
 
                 {can_update ? (
                     <section className="rounded-xl border border-slate-200 bg-white p-6">

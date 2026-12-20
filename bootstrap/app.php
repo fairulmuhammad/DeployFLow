@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Domain\Applications\Exceptions\ApplicationArchived;
 use App\Domain\Deployments\Exceptions\CannotCancelAfterActivation;
 use App\Domain\Deployments\Exceptions\DeploymentAlreadyRunning;
+use App\Domain\Deployments\Exceptions\IdempotencyKeyMissing;
 use App\Domain\Deployments\Exceptions\IdempotencyKeyReused;
 use App\Domain\Deployments\Exceptions\IllegalDeploymentTransition;
 use App\Domain\Environments\Exceptions\EnvironmentDisabled;
@@ -265,13 +266,33 @@ return Application::configure(basePath: dirname(__DIR__))
         // JSON envelope for API callers, Inertia flash otherwise.
         $exceptions->render(function (DeploymentAlreadyRunning $exception, Request $request) {
             if ($request->expectsJson()) {
+                $error = [
+                    'code' => $exception->failureCode(),
+                    'message' => $exception->getMessage(),
+                ];
+
+                if ($exception->deploymentId !== null) {
+                    $error['details'] = ['deployment_id' => $exception->deploymentId];
+                }
+
+                return response()->json([
+                    'error' => $error,
+                    'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+                ], 409);
+            }
+
+            return back()->with('error', $exception->failureCode().' — '.$exception->getMessage());
+        });
+
+        $exceptions->render(function (IdempotencyKeyMissing $exception, Request $request) {
+            if ($request->expectsJson()) {
                 return response()->json([
                     'error' => [
                         'code' => $exception->failureCode(),
                         'message' => $exception->getMessage(),
                     ],
                     'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
-                ], 409);
+                ], 422);
             }
 
             return back()->with('error', $exception->failureCode().' — '.$exception->getMessage());

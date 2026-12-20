@@ -236,7 +236,9 @@ Content-Type: application/json
 {"commit_sha":"0123456789abcdef0123456789abcdef01234567","branch":"main"}
 ```
 
-- `commit_sha` optional; defaults to the environment branch head resolved at creation time and persisted.
+- `commit_sha` required in the current implementation (40-hex): `GitHubAppClient` has no branch-head resolution
+  method yet, so branch-head defaulting is deferred (DF-026 deviation, tracked). `branch` defaults to the
+  environment branch. Creation is throttled 10/min per environment (§6); cancel/rollback 10/min per deployment.
 - Returns `202` with the deployment id and status `queued`. Never waits for a build.
 - Replay with the same key + same body returns `202` and the existing deployment (`Idempotency-Replayed: true`).
 - Replay with the same key + different body returns `409 IDEMPOTENCY_KEY_REUSED`.

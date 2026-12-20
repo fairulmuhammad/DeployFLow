@@ -370,6 +370,11 @@ From blueprint §14, plus local additions:
   render/verify/restore + post-activation retention (I-10 ordering), env `{}` encoding fix from live E2E.
   Gate: PHP Deployments **39 passed**, agent **162/162**, Pint **344**, PHPStan L8. Handoff:
   `docs/agents/DF-025-step-by-step.md`.
+- M6 in progress. DF-026 history on `feat/DF-026-history` (off `main`, PR pending): `DeploymentPolicy`,
+  history index/detail Inertia pages (filters, pagination, steps+events timelines, 2 s polling), store 202 +
+  cancel 202 endpoints with API §6 throttles; `commit_sha` required until GitHub branch-head resolution exists.
+  Gate: history tests **24 passed**, tsc/build clean. Handoff: `docs/agents/DF-026-step-by-step.md`; plan:
+  `docs/agents/M6-plan.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

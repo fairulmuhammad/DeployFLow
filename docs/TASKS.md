@@ -469,9 +469,9 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 
 ### M6 — Visibility and recovery
 
-**DF-026 — History**
+**DF-026 — History (implemented locally, PR pending)**
 - Paginated list, detail with steps/timeline, filters (status, env), tenant scoping.
-- Exit: history tests; no N+1 (assert query count).
+- Exit: history tests; no N+1 (assert query count). See `docs/agents/DF-026-step-by-step.md`.
 
 **DF-027 — Log viewer**
 - Cursor pagination, signed URLs, step filter, follow mode; SSE in a later PR.

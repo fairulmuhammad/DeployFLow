@@ -144,10 +144,11 @@ final class CreateDeployment
                         DeploymentStatus::Failed->value,
                         DeploymentStatus::Cancelled->value,
                     ])
-                    ->exists();
+                    ->orderBy('created_at')
+                    ->first();
 
-                if ($running) {
-                    throw new DeploymentAlreadyRunning;
+                if ($running !== null) {
+                    throw new DeploymentAlreadyRunning((string) $running->getKey());
                 }
 
                 $now = CarbonImmutable::now();
