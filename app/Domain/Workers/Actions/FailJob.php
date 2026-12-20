@@ -74,12 +74,10 @@ final class FailJob
                 throw new StateConflict('Only a running job may report failure.');
             }
 
-            if ($job->job_type !== WorkerJobType::Build) {
-                throw new StateConflict('Failure reporting is not supported for this job type.');
-            }
+            $sequence = self::sequenceFor($job->job_type);
 
-            if (! $data->step->isBuildStep()) {
-                throw new StateConflict('The reported step is not part of the build job sequence.');
+            if (! in_array($data->step, $sequence, true)) {
+                throw new StateConflict('The reported step is not part of the job sequence.');
             }
 
             $code = $this->failureCodes->resolveForStep($data->code, $data->step);
@@ -115,17 +113,32 @@ final class FailJob
                     $now,
                 );
 
-                $this->recordFailedSteps($deployment->id, $job->attempts, $data, $code, $now);
+                $this->recordFailedSteps($deployment->id, $job->attempts, $data, $code, $now, $sequence);
             }
         });
     }
 
+    /**
+     * @return list<DeploymentStepName>
+     */
+    private static function sequenceFor(WorkerJobType $jobType): array
+    {
+        return match ($jobType) {
+            WorkerJobType::Build => DeploymentStepName::buildSequence(),
+            WorkerJobType::Deploy, WorkerJobType::Rollback => DeploymentStepName::deploySequence(),
+        };
+    }
+
+    /**
+     * @param  list<DeploymentStepName>  $sequence
+     */
     private function recordFailedSteps(
         string $deploymentId,
         int $attempt,
         FailJobData $data,
         WorkerFailureCode $code,
         CarbonImmutable $now,
+        array $sequence,
     ): void {
         $steps = DeploymentStep::query()
             ->where('deployment_id', $deploymentId)
@@ -153,7 +166,7 @@ final class FailJob
             // Never downgrade a step that already succeeded (race with a
             // late failure/cancellation): fail the next non-succeeded step
             // in the build sequence instead, if any.
-            $failedStep = $this->nextNonSucceededBuildStep($steps, $data->step);
+            $failedStep = $this->nextNonSucceededStep($steps, $data->step, $sequence);
 
             if ($failedStep instanceof DeploymentStep) {
                 $failedStep->status = DeploymentStepStatus::Failed;
@@ -185,15 +198,15 @@ final class FailJob
     }
 
     /**
-     * Next step after the reported one in the build sequence that has not
+     * Next step after the reported one in the job sequence that has not
      * succeeded: the first Running step, otherwise the first Queued step
      * (DATA-MODEL §7 / STATE-MACHINES §4 order).
      *
      * @param  Collection<int, DeploymentStep>  $steps
+     * @param  list<DeploymentStepName>  $sequence
      */
-    private function nextNonSucceededBuildStep(Collection $steps, DeploymentStepName $reported): ?DeploymentStep
+    private function nextNonSucceededStep(Collection $steps, DeploymentStepName $reported, array $sequence): ?DeploymentStep
     {
-        $sequence = DeploymentStepName::buildSequence();
         $reportedIndex = array_search($reported, $sequence, true);
 
         if (! is_int($reportedIndex)) {

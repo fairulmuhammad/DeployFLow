@@ -21,7 +21,8 @@ uses(TestCase::class, RefreshDatabase::class);
 function stateMachineTestAllowed(): array
 {
     return [
-        'queued' => ['cloning', 'failed', 'cancelled'],
+        // DF-022: queued -> deploying is the rollback entry path.
+        'queued' => ['cloning', 'deploying', 'failed', 'cancelled'],
         'cloning' => ['building', 'failed', 'cancelled'],
         'building' => ['pushing', 'failed', 'cancelled'],
         'pushing' => ['deploying', 'failed', 'cancelled'],

@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
  * DeploymentStateMachine (STATE-MACHINES §1, completed in DF-021).
  *
  * The only writer of deployments.status. Allowed transitions:
- *   queued         -> cloning | failed | cancelled
+ *   queued         -> cloning | deploying | failed | cancelled
  *   cloning        -> building | failed | cancelled
  *   building       -> pushing | failed | cancelled
  *   pushing        -> deploying | failed | cancelled
@@ -24,6 +24,12 @@ use Illuminate\Support\Facades\DB;
  *
  * `queued -> failed` formalizes the DF-017 reaper-exhausted path (a job
  * that exhausts its attempts before ever starting a step).
+ * `queued -> deploying` is the rollback entry path (DF-022): a rollback
+ * deployment never clones/builds, so its agent starts it straight into
+ * deploying. The deploying guard still requires a non-empty image_digest
+ * (rollback deployments carry the target release digest; normal deploy
+ * jobs start from an already-deploying deployment whose digest was
+ * persisted by build completion).
  *
  * Guards (STATE-MACHINES §1):
  *  - failed requires a non-empty failure_code;
@@ -57,7 +63,7 @@ final class DeploymentStateMachine
 {
     /** @var array<string, list<string>> */
     private const ALLOWED = [
-        'queued' => ['cloning', 'failed', 'cancelled'],
+        'queued' => ['cloning', 'deploying', 'failed', 'cancelled'],
         'cloning' => ['building', 'failed', 'cancelled'],
         'building' => ['pushing', 'failed', 'cancelled'],
         'pushing' => ['deploying', 'failed', 'cancelled'],
@@ -123,7 +129,8 @@ final class DeploymentStateMachine
 
         $deployment->status = $to;
 
-        if ($to === DeploymentStatus::Cloning && $deployment->started_at === null) {
+        if (($to === DeploymentStatus::Cloning || $to === DeploymentStatus::Deploying)
+            && $deployment->started_at === null) {
             $deployment->started_at = $now;
         }
 

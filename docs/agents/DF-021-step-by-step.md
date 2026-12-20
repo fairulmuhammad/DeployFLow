@@ -1,6 +1,6 @@
 # DF-021 — deployment state machine, events, outbox (step by step)
 
-Status: **implemented locally on `feat/DF-021-state-machine` (off `main` @ `5a13711` incl. DF-015…020 + compose wiring), PR pending.**
+Status: **implemented locally on `feat/DF-021-state-machine` (off `main` @ `5a13711` incl. DF-015…020 + compose wiring), merged #24.**
 First commit on this branch is the docs status refresh (M4 complete / M5 in progress).
 
 Read first: `docs/STATE-MACHINES.md` (§1–§9), `docs/DATA-MODEL.md` §deployment_events/§outbox_messages, ADR-011,

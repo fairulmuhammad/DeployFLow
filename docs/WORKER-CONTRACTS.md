@@ -365,6 +365,12 @@ X-Worker-*: ...
 - Only for a deploy/rollback job with a live lease, and only for the worker holding it.
 - Response is `Cache-Control: no-store`; the control plane never logs the body.
 - Each access writes `audit_logs.action = worker.config_access` (keys only, never values).
+
+Implemented rules (DF-022): the GET carries no lease token (contract has no body/header for one), so holding is
+verified as signature-authenticated worker id == `job.worker_id` with a live (leased/running, unexpired) lease —
+uniform `409 LEASE_LOST` otherwise. Env values are filtered fail-closed to the payload's `runtime.env_keys`
+(missing/malformed/empty ⇒ no values, never all variables); malformed payload health/port is `409 STATE_CONFLICT`
+before any audit row. The audit metadata carries `env_keys`, `job_type`, and `worker_id` (never values).
 - The worker keeps values in memory, passes them to the container runtime via an env file created with `0600` in a
   `tmpfs`, and deletes it immediately after `docker create`.
 - The worker must never write values to its own logs, the job log stream, or disk outside the ephemeral file.
@@ -393,8 +399,13 @@ Mapping worker step names → deployment steps:
 The server validates order and rejects out-of-order reports with `409 STATE_CONFLICT`. `metadata` must not contain
 secrets or host paths.
 
-Implemented rules (DF-018):
-- Build jobs accept only `clone`, `build`, `push`; any other step name is `409 STATE_CONFLICT`.
+Implemented rules (DF-018 build sequence; DF-022 deploy/rollback sequence):
+- Build jobs accept only `clone`, `build`, `push`; deploy/rollback jobs accept only `pull`, `deploy`,
+  `health_check`, `activate`; any other step name for the job type is `409 STATE_CONFLICT`. Deploy-job `start`
+  promotes `pull` to running and advances the deployment to `deploying` (from `queued` for rollback jobs only —
+  plain deploy jobs on a `queued` deployment are rejected so the build pipeline cannot be skipped).
+  `health_check` running advances `deploying -> health_checking`. Deploy-job `fail` follows the same rules as
+  build-job `fail` (including requested-cancellation mapping).
 - The job must be `running`, `attempt` must equal `job.attempts` (the claim count), and the predecessor step must be
   `succeeded` before the next step may report `running` (or `succeeded`/`failed`).
 - Step progression drives the deployment through the partial `DeploymentStateMachine`:
@@ -499,7 +510,7 @@ rollback job reports step-specific codes, and the control plane derives rollback
 is derived from the `ERROR-CODES.md` retryable column (single PHP source: `WorkerFailureCode::isRetryable()`), so
 the worker's `retriable` field is advisory and must not drive control-plane retry decisions.
 
-Implemented failure rules (DF-018, build jobs):
+Implemented failure rules (DF-018 build jobs; DF-022 deploy/rollback jobs share the same rules with their own step sequence):
 - `204` on success. A terminal job of the same worker, or a terminal deployment, returns `204` unchanged (terminal
   states are immutable, I-6); a different worker on a terminal job gets `409 LEASE_LOST`.
 - Otherwise the job must be `running`: job -> `failed` (lease cleared), deployment -> `failed` via
@@ -512,7 +523,7 @@ Implemented failure rules (DF-018, build jobs):
   recorded as job `failed` and deployment `failed` with `failure_code = CANCELLED`. The job/deployment are
   terminal and immutable in the meantime.
 - A step that already reported `succeeded` is never downgraded by a later `fail`: the failure attaches to the next
-  non-succeeded step in the build sequence (running first, else queued) and remaining live steps are skipped.
+  non-succeeded step in the job sequence (running first, else queued) and remaining live steps are skipped.
 
 ---
 

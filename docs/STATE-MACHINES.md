@@ -14,6 +14,7 @@ same transaction (I-7).
 stateDiagram-v2
   [*] --> queued
   queued --> cloning
+  queued --> deploying
   cloning --> building
   building --> pushing
   pushing --> deploying
@@ -50,6 +51,7 @@ deployment with `trigger_type=rollback` (ADR-014).
 | `pushing` | `deploying` | build worker (complete) | `image_digest` set, registry push verified, digest matches manifest | step `push` succeeded, persist digest, outbox `deployment.deploy_requested` |
 | `deploying` | `health_checking` | deploy agent (step report) | container started, slot assigned, step `deploy` succeeded | step `health_check` running, release row `inactive` |
 | `health_checking` | `succeeded` | deploy agent (complete) | health passed **and** traffic switched **and** release activated | step `activate` succeeded, release active, previous inactive, `finished_at`, audit, notification |
+| `queued` | `deploying` | deploy agent (start/pull) | **rollback jobs only** (`trigger_type=rollback`); plain deploy jobs must already be `deploying` (build completion moved them there) | step `pull` → running |
 | `queued`…`deploying` (+ `health_checking` before traffic switch) | `cancelled` | user (cancel action) | no traffic switch yet | outbox `deployment.cancel_requested`, worker told to abort, steps → skipped |
 | `queued`…`health_checking` | `failed` | worker (fail) / reaper | `failure_code` provided | stop green container if created, steps → failed/skipped, `finished_at`, audit, notification |
 | terminal | terminal | — | never | rejected |

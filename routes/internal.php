@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Http\Controllers\ClaimJobController;
 use App\Http\Controllers\CompleteJobController;
 use App\Http\Controllers\FailJobController;
+use App\Http\Controllers\GetJobConfigController;
 use App\Http\Controllers\JobHeartbeatController;
 use App\Http\Controllers\ReportJobStepController;
 use App\Http\Controllers\StartJobController;
@@ -49,6 +50,10 @@ Route::prefix('internal')->group(function (): void {
     Route::post('/jobs/{job}/fail', [FailJobController::class, 'store'])
         ->middleware(['throttle:worker-auth-fail', 'worker.auth', 'throttle:worker-api'])
         ->name('jobs.fail');
+
+    Route::get('/jobs/{job}/config', [GetJobConfigController::class, 'show'])
+        ->middleware(['throttle:worker-auth-fail', 'worker.auth', 'throttle:worker-api'])
+        ->name('jobs.config');
 
     Route::post('/jobs/{job}/complete', [CompleteJobController::class, 'store'])
         ->middleware(['throttle:worker-auth-fail', 'worker.auth', 'throttle:worker-api'])

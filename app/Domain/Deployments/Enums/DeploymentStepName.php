@@ -35,6 +35,21 @@ enum DeploymentStepName: string
     }
 
     /**
+     * Ordered deploy/rollback-job steps (STATE-MACHINES §4).
+     *
+     * @return list<self>
+     */
+    public static function deploySequence(): array
+    {
+        return [self::Pull, self::Deploy, self::HealthCheck, self::Activate];
+    }
+
+    public function isDeployStep(): bool
+    {
+        return in_array($this, self::deploySequence(), true);
+    }
+
+    /**
      * Steps seeded at deployment creation for a trigger type
      * (STATE-MACHINES §4).
      *
