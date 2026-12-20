@@ -202,6 +202,30 @@ Runs every 30 s as a control-plane queue job (`ReconcileExecutionState`). All op
 Reconciliation never guesses intent from logs; it only enforces documented invariants and records an
 `deployment_events` row.
 
+DF-017 lease slice note: the lease rows above are implemented ahead of DF-021's full reconciliation. A job that
+exhausts its attempts before ever starting leaves its deployment still `queued`, so the DF-017 reaper performs
+`queued → failed` (not in the §1 table above, which assumes execution has begun) and cannot yet write the
+`deployment_events` row or the I-7 outbox message — those side effects are deferred to DF-021 and are not
+backfilled for deployments the interim reaper fails.
+
+DF-018 build-phase slice note: `DeploymentStateMachine` now exists and owns every deployment status change added by
+DF-018 (`queued -> cloning` on start, `cloning -> building` on `build` running, `building -> pushing` on `push`
+running, `cloning|building|pushing -> failed` on worker `fail`), with terminal states immutable and a same-state
+no-op. The transition table above still describes the complete machine; `deploying`, `health_checking`,
+`succeeded`, `cancelled`, failure propagation through steps, `deployment_events` and the I-7 outbox side effects
+remain DF-021, and the DF-017 reaper keeps its interim direct update until then. Retries (attempt > 1 after a reaped
+crash) are resume-aware: `start` and step reports only move the deployment forward, so a deployment already in
+`cloning`/`building`/`pushing` keeps its status while the new attempt's steps run. Worker-reported `CANCELLED`
+currently terminates as `failed` with `failure_code = CANCELLED` (documented in `WORKER-CONTRACTS.md` §10); the
+dedicated `cancelled` state and its outbox/event side effects land with DF-021.
+
+DF-019 registry slice note: `pushing -> deploying` is now implemented on build completion (guard: non-null
+`image_digest`, persisted before the transition, registry push verified by the control plane through
+`RegistryGateway`). Verification failure (`DIGEST_MISMATCH` / `REGISTRY_AUTH_FAILED` / `REGISTRY_UNAVAILABLE`)
+fails the deployment from `pushing` and creates no deploy job. The `deployment.deploy_requested` outbox row and
+the `deployment_events` row for this transition remain DF-021 (I-7) and are not backfilled for deployments this
+slice moves to `deploying`. `deploying -> health_checking`, `succeeded`, and `cancelled` are still DF-021.
+
 ---
 
 ## 9. Idempotency rules

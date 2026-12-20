@@ -287,6 +287,55 @@ From blueprint §14, plus local additions:
   step. `opis/json-schema` added dev-only (user-approved stack exception, AGENTS §5). Targeted Pest **61 / 416**;
   full Pest **399 / 1982**; Pint **208 files**; PHPStan L8; `tsc --noEmit`; `npm run build`; `composer audit` clean.
   No internal endpoints or payload builders yet (DF-016/017). Handoff: `docs/agents/DF-015-step-by-step.md`.
+- M4 in progress. DF-016 worker registration + heartbeat on `feat/DF-016-worker-registration`. `workers` +
+  `worker_credentials` migration (DATA-MODEL); `RegisterWorker` (bootstrap token fail-closed, secret returned once
+  and stored encrypted, rotation only after revocation/expiry, `type` immutable, duplicate active name →
+  `WORKER_NAME_TAKEN` 409); `VerifyWorkerSignature` HMAC middleware (canonical string pinned by test,
+  verify-before-nonce replay protection, generic `401 WORKER_UNAUTHORIZED`); `POST /internal/workers/heartbeat` +
+  schemas (offline revival exempt from the status check, `draining` preserved); `MarkOfflineWorkers` sweep every
+  minute; registration throttled 5/min/IP. Targeted Pest **108 / 605**; full Pest **446 / 2171**; Pint **233 files**;
+  PHPStan L8. No revocation endpoint or worker audit yet (DF-022). Handoff: `docs/agents/DF-016-step-by-step.md`.
+- M4 in progress. DF-017 job leasing + reaper on `feat/DF-017-leasing`. `deployments` substrate pulled forward per
+  DATA-MODEL (composite FKs, partial-unique idempotency, checks; state machine still DF-021) + `worker_jobs`
+  (composite FK, partial unique one-live-lease per `(deployment_id, job_type)`); claim via transactional
+  `FOR UPDATE SKIP LOCKED` (worker-type eligibility ∩ declared types, capacity-bounded, draining → 204, envelope
+  synthesized from the stored payload); lease renewal with uniform `409 LEASE_LOST`; `ReapExpiredLeases` every
+  30 s (backoff requeue with `LEASE_EXPIRED`, else `failed` + `WORKER_LOST` incl. deployment propagation).
+  Targeted Pest **138 / 722**; full Pest **476 / 2288**; Pint **257 files**; PHPStan L8. Review APPROVE; `SECURITY.md`
+  §3 allow-lists the three platform bypasses. Open PR #16. Handoff: `docs/agents/DF-017-step-by-step.md`.
+- M4 in progress. DF-018 isolated build worker + build-phase control plane on `feat/DF-018-build-worker` (open PR #17,
+  stacked on PR #16).
+  `deployment_steps` migration (DATA-MODEL §7, CHECKs, unique `(deployment_id, name, attempt)`) + `DeploymentStep`
+  model/enums/factory; partial `DeploymentStateMachine` (`queued -> cloning`, `cloning -> building`,
+  `building -> pushing`, `cloning|building|pushing -> failed`, terminal immutable, failure-code guard) and shared
+  `LeaseGuard` (platform-scoped lock, uniform `409 LEASE_LOST`); `POST /internal/jobs/{job}/start` (`leased ->
+  running`, `queued -> cloning`, seeds `clone` running + `build`/`push` queued), `/step` (build steps
+  `clone|build|push`, `attempt == job.attempts`, predecessor-succeeded order, idempotent `(step,status,attempt)`
+  repeat, metadata validation) and `/fail` (unknown/out-of-stage code -> `INTERNAL_ERROR`, advisory `retriable`
+  ignored, deployment/steps failed via state machine, terminal idempotent); `workers/build-worker` Node 22 ESM
+  zero-dependency service (signed client matching `WorkerRequestVerifier` byte-for-byte, workspace lifecycle,
+  safe clone at exact `commit_sha` with per-command auth header + retries, rootless `buildctl` build with
+  Dockerfile/context/build-arg validation, process-group timeout/cancel kill, 30 s heartbeat, step reporting,
+  `Dockerfile`, README). Resume-aware retry via `DeploymentStateMachine::advanceTo` (never moves backwards);
+  git credentials passed only via child-env `GIT_CONFIG_*` (never argv); `/fail` never downgrades a succeeded step;
+  segment-aware metadata traversal regex; `max:64` failure codes. Homepage overview (`HomeController` + `Home.tsx`)
+  now shows milestone/task status. Gate: targeted **198 / 1275**, full Pest **537 / 2898**, Pint **284 files**,
+  PHPStan L8, `tsc --noEmit`, `npm run build`, contract stub 38/38, worker **84 / 84**, migration fresh → rollback
+  → migrate. Review: REQUEST CHANGES resolved (2 HIGH, 3 MEDIUM, 2 LOW; verified by lead). CI gains a `worker` job
+  (`node --test`). Deliberate gaps: no `complete`/logs/config endpoints (DF-019/020/022–023), no events/outbox and
+  `cancelled` state (DF-021; `CANCELLED` currently terminal `failed`), helper `workerWithCredential()` still in
+  `WorkerHeartbeatTest.php`. Handoff: `docs/agents/DF-018-step-by-step.md`.
+- M4 in progress. DF-019 registry push + digest on `feat/DF-019-registry` (stacked on `feat/DF-018-build-worker`,
+  PR pending). `RegistryGateway` (`LocalRegistry` for `registry:2`, `GhcrRegistry` token flow, `FakeRegistryGateway`
+  for tests; allowlisted host enforced before any registry call) + `POST /internal/jobs/{job}/complete`:
+  verified digest → job completed, `image_uri`/`image_digest` persisted, deployment `pushing -> deploying`;
+  mismatch/auth/unavailable → failed with `DIGEST_MISMATCH`/`REGISTRY_AUTH_FAILED`/`REGISTRY_UNAVAILABLE`, no deploy
+  job; idempotent replay → `204`. No events/outbox (DF-021). Build worker now pushes by tag (creds only via
+  per-job `DOCKER_CONFIG`), reads the digest back from the registry (compared with the OCI tar local manifest
+  digest), bounded retries 5/15/45 s, then reports `/complete`. No migration. Gate: workers feature+unit
+  **262 passed**, worker **113 / 113**, Pint **299**, PHPStan L8. Reviewer REQUEST CHANGES (1 CRITICAL — registry
+  creds were inside the build context — plus 10 hardening findings) all fixed and re-verified. Handoff:
+  `docs/agents/DF-019-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

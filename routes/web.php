@@ -13,13 +13,10 @@ use App\Http\Controllers\Auth\VerifyEmailController;
 use App\Http\Controllers\GitHubIntegrationController;
 use App\Http\Controllers\GitHubWebhookController;
 use App\Http\Controllers\HealthController;
+use App\Http\Controllers\HomeController;
 use Illuminate\Support\Facades\Route;
-use Inertia\Inertia;
 
-Route::get('/', fn () => Inertia::render('Home', [
-    'laravelVersion' => app()->version(),
-    'phpVersion' => PHP_VERSION,
-]))->name('home');
+Route::get('/', HomeController::class)->name('home');
 
 // Infrastructure readiness (database + Redis). Liveness stays on the framework's `/up` route.
 Route::get('/healthz', HealthController::class)->name('healthz');

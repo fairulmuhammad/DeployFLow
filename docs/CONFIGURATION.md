@@ -136,6 +136,8 @@ chosen registry driver pushes to GHCR with installation tokens (verify in DF-009
 | `WORKER_LEASE_SECONDS` | `90` | | | |
 | `WORKER_HEARTBEAT_SECONDS` | `30` | | | |
 | `WORKER_OFFLINE_AFTER_SECONDS` | `60` | | | reaper threshold |
+| `WORKER_REAPER_INTERVAL_SECONDS` | `30` | | | lease reaper cadence (clamped 1–59) |
+| `WORKER_CANCELLATION_ACK_SECONDS` | `120` | | | cancel deadline after request |
 | `BUILD_TIMEOUT_SECONDS` | `1200` | | | per job |
 | `BUILD_MAX_TIMEOUT_SECONDS` | `3600` | | | config ceiling |
 | `BUILD_MAX_CONTEXT_MB` | `2048` | | | |
@@ -147,7 +149,6 @@ chosen registry driver pushes to GHCR with installation tokens (verify in DF-009
 | `HEALTH_STARTUP_GRACE_SECONDS` | `10` | | | |
 | `DEPLOYMENT_HARD_TIMEOUT_SECONDS` | `3600` | | | whole lifecycle |
 | `OUTBOX_MAX_ATTEMPTS` | `5` | | | |
-| `REAPER_INTERVAL_SECONDS` | `30` | | | |
 
 ## 10. Platform / operations
 

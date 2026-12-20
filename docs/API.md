@@ -15,7 +15,7 @@ are specified in `docs/WORKER-CONTRACTS.md`.
 | Auth (browser) | Laravel session, `auth` + `verified` middleware |
 | Auth (internal) | per-worker HMAC signature (`SECURITY.md` §Worker authentication) |
 | Auth (webhook) | `X-Hub-Signature-256` HMAC over the raw body |
-| CSRF | required for browser mutations; **exempt** only `/webhooks/github` |
+| CSRF | required for browser mutations; **exempt** only `/webhooks/github` and `/internal/*` (HMAC-authenticated) |
 | Identifiers | UUIDv7 in URLs and props; slugs only for organization scoping |
 | Response envelope (JSON errors) | `{"error":{"code","message","details?"},"meta":{"request_id"}}` |
 | Success envelope (JSON actions) | `{"data":{...},"meta":{"request_id"}}` |
@@ -309,6 +309,8 @@ needs an ADR reconciliation before any broader public API work.
 | Cancel/rollback | 10/min per deployment |
 | Webhook | 200/min per installation |
 | Internal worker API | 600/min per worker |
+| Worker registration | 5/min per IP |
+| Worker auth flood guard (pre-auth, signed endpoints) | 60/min per IP |
 | Log reads | 120/min per user |
 
 Responses include `Retry-After` and `429 RATE_LIMITED`.
@@ -322,18 +324,37 @@ Full request/response schemas: `docs/WORKER-CONTRACTS.md`. All require worker HM
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/internal/workers/register` | One-time registration with bootstrap token |
-| POST | `/internal/jobs/claim` | Atomically lease a job |
-| POST | `/internal/jobs/{job}/step` | Report step transition (addition to blueprint §4.8) |
-| GET | `/internal/jobs/{job}/config` | Fetch runtime env values + health rules (deploy only) |
-| POST | `/internal/jobs/{job}/logs` | Upload a log chunk |
-| POST | `/internal/jobs/{job}/heartbeat` | Renew lease / receive cancel flag |
-| POST | `/internal/jobs/{job}/complete` | Report success with artifact facts |
-| POST | `/internal/jobs/{job}/fail` | Report failure with a code |
+| POST | `/internal/workers/heartbeat` | Worker liveness + capability refresh (DF-016) |
+| POST | `/internal/jobs/claim` | Atomically lease a job (DF-017) |
+| POST | `/internal/jobs/{job}/start` | Job-start acknowledgement: `leased -> running`, `queued -> cloning`, seeds build steps (DF-018) |
+| POST | `/internal/jobs/{job}/step` | Report step transition, ordered server-side (DF-018; addition to blueprint §4.8) |
+| GET | `/internal/jobs/{job}/config` | Fetch runtime env values + health rules (deploy only, DF-022) |
+| POST | `/internal/jobs/{job}/logs` | Upload a log chunk (DF-020) |
+| POST | `/internal/jobs/{job}/heartbeat` | Renew lease / receive cancel flag (DF-017) |
+| POST | `/internal/jobs/{job}/complete` | Report success with artifact facts (DF-019) |
+| POST | `/internal/jobs/{job}/fail` | Report failure with a code (DF-018) |
 
-Worker endpoints return `204` for empty success, never redirect, and never render HTML. Worker liveness heartbeat
-(`POST /internal/workers/heartbeat`) and job-start acknowledgement (`POST /internal/jobs/{job}/start`) are
-intentionally absent from contract v1: they are specced by their implementing tasks (DF-016 registration/heartbeat,
-DF-017 leasing) rather than frozen here without payloads.
+Worker endpoints return `204` for empty success, never redirect, and never render HTML. `start`, `step`, and `fail`
+are implemented on the DF-016 signed-route stack with the shared `LeaseGuard` (uniform `409 LEASE_LOST`, I-12) and
+the partial `DeploymentStateMachine` build-phase slice (`409 STATE_CONFLICT`, I-6). `step` accepts only `clone`,
+`build`, `push` for build jobs, requires the predecessor succeeded and `attempt == job.attempts`, and treats an
+exact `(step, status, attempt)` repeat as a no-op. `fail` replaces unknown or out-of-stage codes with
+`INTERNAL_ERROR`, ignores the advisory `retriable` flag, and is idempotent (204 unchanged) for a terminal job of the
+same worker or a terminal deployment. Start/step are resume-aware for retry attempts (they never move the deployment
+backwards), `/fail` never downgrades a `succeeded` step (the failure attaches to the next live step), and worker
+`CANCELLED` is recorded as terminal `failed` with `failure_code = CANCELLED` until DF-021 introduces the `cancelled`
+state. `complete` (DF-019) is lease-guarded the same way: shape and `steps` status are `422`, malformed or
+non-allowlisted image references are `422` (`IMAGE_REFERENCE_INVALID` / `REGISTRY_NOT_ALLOWED`, no state change),
+and — after a lease pre-check (no registry traffic without a live lease; the reported image must also match the
+job payload's registry/repository) — the reported digest is verified against the registry through
+`RegistryGateway` before anything is applied, with bounded control-plane retries on transient unavailability. A
+missing/mismatched digest, registry auth failure, or unavailable registry fails the job, the push step, and the
+deployment (`DIGEST_MISMATCH` / `REGISTRY_AUTH_FAILED` / `REGISTRY_UNAVAILABLE`, no deploy job created). On
+verification the job completes, `image_uri`/`image_digest` are persisted, and the deployment moves
+`pushing -> deploying`; an identical replay from the same worker is a `204` no-op. No `deployment_events` or outbox
+row is written yet (DF-021, I-7). Worker liveness heartbeat was specced by DF-016
+(`worker-heartbeat-*.schema.json`); job claim/renewal by DF-017. `logs` and `config` remain with DF-020 and
+DF-022/DF-023.
 
 ---
 
