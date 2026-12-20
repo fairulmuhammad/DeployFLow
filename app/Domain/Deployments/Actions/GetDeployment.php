@@ -27,8 +27,11 @@ use App\Domain\Identity\Models\User;
  *
  * `can.cancel` is the policy cancel check (developer+) AND the
  * deployment not being terminal — succeeded/failed/cancelled cannot
- * be cancelled (CancelDeployment would throw or no-op). `can.rollback`
- * stays false until DF-028.
+ * be cancelled (CancelDeployment would throw or no-op).
+ * `can.rollback` is the policy rollback check (developer+) AND the
+ * deployment being terminal (succeeded/failed/cancelled, DF-028);
+ * the `releases` prop lists every release in the deployment's
+ * environment, most-recently-activated first, as rollback targets.
  */
 final class GetDeployment
 {
@@ -37,7 +40,7 @@ final class GetDeployment
     ) {}
 
     /**
-     * @return array{deployment: array<string, mixed>, steps: list<array<string, mixed>>, events: list<array<string, mixed>>, release: array<string, mixed>|null, can: array{cancel: bool, rollback: bool}}
+     * @return array{deployment: array<string, mixed>, steps: list<array<string, mixed>>, events: list<array<string, mixed>>, release: array<string, mixed>|null, releases: list<array<string, mixed>>, can: array{cancel: bool, rollback: bool}}
      */
     public function execute(Deployment $deployment, ?User $user): array
     {
@@ -57,9 +60,10 @@ final class GetDeployment
             'steps' => $this->steps($deployment),
             'events' => $this->events($deployment),
             'release' => $release !== null ? $this->releaseSummary($release) : null,
+            'releases' => $this->releases($deployment),
             'can' => [
                 'cancel' => $this->policy->cancel($user, $deployment) && ! $deployment->isTerminal(),
-                'rollback' => false,
+                'rollback' => $this->policy->rollback($user, $deployment) && $deployment->isTerminal(),
             ],
         ];
     }
@@ -181,6 +185,42 @@ final class GetDeployment
                 'message' => $event->message,
                 'metadata' => $event->metadata,
                 'created_at' => $event->created_at?->toIso8601String(),
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Releases in the deployment's environment, most recently
+     * activated first (activated_at desc, nulls last; created_at desc
+     * tiebreak), as rollback targets (DF-028), capped at the latest
+     * 50 so a long-lived environment cannot bloat the detail page
+     * payload — the rollback dialog only ever needs recent targets.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function releases(Deployment $deployment): array
+    {
+        $releases = Release::query()
+            ->where('organization_id', $deployment->organization_id)
+            ->where('environment_id', $deployment->environment_id)
+            ->orderByRaw('activated_at DESC NULLS LAST')
+            ->orderByDesc('created_at')
+            ->limit(50)
+            ->get();
+
+        $rows = [];
+
+        foreach ($releases as $release) {
+            $rows[] = [
+                'id' => (string) $release->getKey(),
+                'slot' => $release->slot->value,
+                'status' => $release->status->value,
+                'image_digest' => $release->image_digest,
+                'activated_at' => $release->activated_at?->toIso8601String(),
+                'deployment_id' => $release->deployment_id,
+                'is_current_source' => $release->deployment_id === $deployment->getKey(),
             ];
         }
 

@@ -18,6 +18,7 @@ use App\Domain\Environments\Models\Environment;
 use App\Domain\Identity\Models\User;
 use App\Domain\Organizations\Models\Organization;
 use App\Http\Requests\Deployments\ListDeploymentsRequest;
+use App\Http\Requests\Deployments\RollbackDeploymentRequest;
 use App\Http\Requests\Deployments\StoreDeploymentRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -31,7 +32,7 @@ use Inertia\Response;
  * (ApplicationRouteBinding / EnvironmentRouteBinding /
  * DeploymentRouteBinding): other-tenant ids are 404 before this
  * controller runs. Every action is re-authorized through
- * DeploymentPolicy here (I-3). Rollback lands in DF-028.
+ * DeploymentPolicy here (I-3).
  */
 final class DeploymentController extends Controller
 {
@@ -180,6 +181,70 @@ final class DeploymentController extends Controller
             'data' => [
                 'status' => $result->status->value,
                 'cancellation_requested_at' => $result->cancellation_requested_at?->toIso8601String(),
+            ],
+            'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+        ], 202);
+    }
+
+    /**
+     * POST /deployments/{deployment}/rollback (202, API §5, DF-028).
+     *
+     * Thin shell (DF-028 review): policy + DTO assembly + the create
+     * action. Target resolution lives in CreateDeployment — the DTO
+     * carries this deployment as the rollback SOURCE
+     * (sourceDeploymentId) plus the optional pinned
+     * targetReleaseId; an explicit cross-environment release id is a
+     * 404 from the action's scoped lookup, and no available default
+     * target is a 409 STATE_CONFLICT. Creates a NEW rollback
+     * deployment (ADR-014) reusing the target release's stored digest
+     * — never a rebuild (FT-16). The endpoint itself does not require
+     * the source deployment to be terminal: rolling back from a
+     * running deployment still hits the action's already-running
+     * guard (409 DEPLOYMENT_ALREADY_RUNNING). Policy (developer+) is
+     * checked BEFORE the create action. No Idempotency-Key is sent
+     * by design (the action's guard covers double-submit).
+     */
+    public function rollback(RollbackDeploymentRequest $request, Deployment $deployment): JsonResponse
+    {
+        $this->authorize('rollback', $deployment);
+
+        /** @var array<string, mixed> $validated */
+        $validated = $request->validated();
+
+        /** @var User $user */
+        $user = $request->user();
+
+        $releaseId = isset($validated['release_id']) && is_string($validated['release_id']) && $validated['release_id'] !== ''
+            ? $validated['release_id']
+            : null;
+
+        /** @var Environment $environment */
+        $environment = $deployment->environment()->firstOrFail();
+
+        // CreateDeployment ignores commit_sha for rollbacks (forced
+        // from the resolved target deployment); the source commit is
+        // passed only to satisfy the DTO shape.
+        $result = $this->createDeployment->execute(new CreateDeploymentData(
+            organizationId: (string) $deployment->organization_id,
+            applicationId: (string) $deployment->application_id,
+            environmentId: (string) $deployment->environment_id,
+            commitSha: $deployment->commit_sha,
+            branch: $environment->branch,
+            triggerType: DeploymentTrigger::Rollback,
+            triggeredBy: (string) $user->getKey(),
+            sourceDeploymentId: (string) $deployment->getKey(),
+            targetReleaseId: $releaseId,
+        ));
+
+        $created = $result->deployment;
+
+        return response()->json([
+            'data' => [
+                'id' => (string) $created->getKey(),
+                'status' => $created->status->value,
+                'rollback_of_deployment_id' => $created->rollback_of_deployment_id,
+                'target_release_id' => $result->targetReleaseId,
+                'environment_id' => (string) $created->environment_id,
             ],
             'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
         ], 202);

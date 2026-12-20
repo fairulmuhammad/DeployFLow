@@ -231,6 +231,19 @@ export interface DeploymentRelease {
     status: string;
     image_digest: string | null;
     activated_at: string | null;
+    /** Present on the rollback release list (DF-028). */
+    deployment_id?: string;
+    /** True for the release created by the deployment being viewed. */
+    is_current_source?: boolean;
+}
+
+/** `202` body of `POST /deployments/{id}/rollback` (DF-028). */
+export interface RollbackCreatedDeployment {
+    id: string;
+    status: 'queued';
+    rollback_of_deployment_id: string;
+    target_release_id: string | null;
+    environment_id: string;
 }
 
 export interface Paginator<T> {

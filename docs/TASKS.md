@@ -477,9 +477,9 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - Cursor pagination, signed URLs, step filter, follow mode; SSE in a later PR.
 - Exit: SEC-13; pagination + tenant denial. See `docs/agents/DF-027-step-by-step.md`.
 
-**DF-028 — Rollback**
+**DF-028 — Rollback (implemented locally, PR pending)**
 - Target selection, permission, new deployment record, digest reuse, health gate, audit.
-- Exit: FT-16/17; no rebuild occurs.
+- Exit: FT-16/17; no rebuild occurs. See `docs/agents/DF-028-step-by-step.md`.
 
 **DF-029 — Notifications**
 - In-app failure notifications, dedupe per deployment, read state.

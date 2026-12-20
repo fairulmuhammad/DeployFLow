@@ -58,7 +58,7 @@ function createDeploymentTestData(array $context, array $overrides = []): Create
         triggeredBy: $overrides['triggeredBy'] ?? null,
         idempotencyKey: $overrides['idempotencyKey'] ?? null,
         sourceEventId: $overrides['sourceEventId'] ?? null,
-        rollbackOfDeploymentId: $overrides['rollbackOfDeploymentId'] ?? null,
+        sourceDeploymentId: $overrides['sourceDeploymentId'] ?? null,
     );
 }
 
@@ -171,12 +171,12 @@ it('rejects creation while another deployment is active for the environment', fu
     ])))->toThrow(DeploymentAlreadyRunning::class);
 });
 
-it('rejects rollback-trigger creations until DF-028 (review M4)', function (): void {
+it('rejects rollback-trigger creations without a target deployment (DF-028)', function (): void {
     $context = createDeploymentTestContext();
 
     expect(fn () => app(CreateDeployment::class)->execute(createDeploymentTestData($context, [
         'triggerType' => DeploymentTrigger::Rollback,
-    ])))->toThrow(StateConflict::class, 'Rollback deployments are not yet supported.');
+    ])))->toThrow(StateConflict::class, 'Rollback deployments require a source deployment.');
 
     expect(DB::table('deployments')->count())->toBe(0);
 });

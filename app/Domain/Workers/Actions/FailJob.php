@@ -35,7 +35,9 @@ use Illuminate\Support\Facades\DB;
  * repeated fail callbacks from the holding worker return 204 unchanged.
  * Unknown or out-of-stage codes are replaced with INTERNAL_ERROR; the
  * worker's advisory `retriable` flag is ignored (retryability comes from
- * WorkerFailureCode::isRetryable()).
+ * WorkerFailureCode::isRetryable()). Rollback jobs derive
+ * ROLLBACK_FAILED as the deployment failure_code (FT-17, §10) while
+ * job/step evidence keeps the step-specific code.
  */
 final class FailJob
 {
@@ -106,10 +108,24 @@ final class FailJob
             } else {
                 // Includes an unrequested CANCELLED: DF-018 semantics
                 // (failed deployment, reported step failed).
+                //
+                // FT-17 derivation (WORKER-CONTRACTS §10): rollback-stage
+                // codes are control-plane-derived, never worker-reported,
+                // so a rollback job's deployment failure_code is always
+                // ROLLBACK_FAILED. The job's last_error_code and the step
+                // rows keep the step-specific resolved code (evidence
+                // preserved), and the reason prefixes it for operability.
+                $isRollback = $job->job_type === WorkerJobType::Rollback;
+                $deploymentFailureCode = $isRollback ? WorkerFailureCode::RollbackFailed->value : $code->value;
+                $redactedMessage = $this->redactor->redact($data->message);
+                $failureReason = $isRollback
+                    ? mb_substr('Rollback failed at '.$data->step->value.' ('.$code->value.'): '.$redactedMessage, 0, 200)
+                    : $redactedMessage;
+
                 $this->stateMachine->fail(
                     $deployment,
-                    $code->value,
-                    $this->redactor->redact($data->message),
+                    $deploymentFailureCode,
+                    $failureReason,
                     $now,
                 );
 

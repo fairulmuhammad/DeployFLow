@@ -10,6 +10,7 @@ use App\Domain\Deployments\StateMachine\DeploymentStateMachine;
 use App\Domain\Tenancy\BelongsToOrganizationScope;
 use App\Domain\Workers\Enums\WorkerFailureCode;
 use App\Domain\Workers\Enums\WorkerJobStatus;
+use App\Domain\Workers\Enums\WorkerJobType;
 use App\Domain\Workers\Models\WorkerJob;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -150,10 +151,15 @@ final class ReapExpiredLeases
             return;
         }
 
+        // Rollback deployments always derive ROLLBACK_FAILED (FT-17,
+        // mirroring FailJob); the lease-expiry cause stays in the reason.
+        $isRollback = $job->job_type === WorkerJobType::Rollback;
         $this->stateMachine->fail(
             $deployment,
-            WorkerFailureCode::WorkerLost->value,
-            'Worker lease expired after maximum attempts.',
+            $isRollback ? WorkerFailureCode::RollbackFailed->value : WorkerFailureCode::WorkerLost->value,
+            $isRollback
+                ? 'Rollback failed: worker lease expired after maximum attempts (WORKER_LOST).'
+                : 'Worker lease expired after maximum attempts.',
             $now,
         );
     }

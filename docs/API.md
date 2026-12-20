@@ -255,12 +255,18 @@ Content-Type: application/json
 
 ### Rollback
 
-`POST /deployments/{deployment}/rollback` with an optional `{"release_id": "..."}` (default: the most recent release
-before this deployment in the same environment).
+`POST /deployments/{deployment}/rollback` with an optional `{"release_id": "..."}` (default: the most recent
+release in the same environment excluding the source deployment's own release).
 
 - Creates a **new** deployment, `trigger_type=rollback`, `rollback_of_deployment_id` set.
 - Returns `202`; never rebuilds; reuses the release digest.
 - Target must be `inactive` or `active`, belong to the same environment, and have a stored digest.
+- Implemented (DF-028): developer+ (`deployments.rollback`, throttle 10/min per deployment);
+  response `{data:{id,status,rollback_of_deployment_id,target_release_id,environment_id}}`. Default target is
+  the most recent release in the environment excluding the source deployment's own; no target →
+  `409 STATE_CONFLICT`; an explicit `release_id` from another environment → `404`. The new deployment copies
+  `image_uri`/`image_digest` and `commit_sha` from the target at creation; dispatch creates a rollback job
+  only (no build job).
 
 ### Logs
 
