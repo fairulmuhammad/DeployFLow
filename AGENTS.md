@@ -370,20 +370,20 @@ From blueprint §14, plus local additions:
   render/verify/restore + post-activation retention (I-10 ordering), env `{}` encoding fix from live E2E.
   Gate: PHP Deployments **39 passed**, agent **162/162**, Pint **344**, PHPStan L8. Handoff:
   `docs/agents/DF-025-step-by-step.md`.
-- M6 in progress. DF-026 history on `feat/DF-026-history` (off `main`, PR pending): `DeploymentPolicy`,
+- M6 complete. DF-026 history on `feat/DF-026-history` (off `main`, merged #30): `DeploymentPolicy`,
   history index/detail Inertia pages (filters, pagination, steps+events timelines, 2 s polling), store 202 +
   cancel 202 endpoints with API §6 throttles; `commit_sha` required until GitHub branch-head resolution exists.
   Gate: history tests **24 passed**, tsc/build clean. Handoff: `docs/agents/DF-026-step-by-step.md`; plan:
   `docs/agents/M6-plan.md`.
-- M6 in progress. DF-027 log viewer on `feat/DF-027-log-viewer` (off `main`, PR pending): same-origin log
+- M6 complete. DF-027 log viewer on `feat/DF-027-log-viewer` (off `main`, merged #31): same-origin log
   content proxy (`GET /deployments/{id}/logs/content`, viewer+, no-store) + `DeploymentLogViewer` on the detail
   page (cursor pagination, step filter, follow polling, render caps). Gate: log tests **15 passed**,
   tsc/build clean. Handoff: `docs/agents/DF-027-step-by-step.md`.
-- M6 in progress. DF-028 rollback on `feat/DF-028-rollback` (off `main`, PR pending): creation unblocked
+- M6 complete. DF-028 rollback on `feat/DF-028-rollback` (off `main`, merged #32): creation unblocked
   (digest copied from target release, no rebuild), `POST /deployments/{id}/rollback` (default = most recent
   excluding source's own), rollback job via consumer, dialog UI. Gate: RollbackTest **9 passed**, tsc/build
   clean. Handoff: `docs/agents/DF-028-step-by-step.md`.
-- M6 in progress. DF-029 notifications on `feat/DF-029-notifications` (off `main`, PR pending): `notifications`
+- M6 complete. DF-029 notifications on `feat/DF-029-notifications` (off `main`, merged #33): `notifications`
   table + failure funnel (FailJob/reaper/CompleteJob, deduped per user+deployment, savepoint-isolated inserts),
   list/read endpoints + `notificationUnreadCount` shared prop, bell UI. Gate: NotificationTest **10 passed**,
   tsc/build clean. Handoff: `docs/agents/DF-029-step-by-step.md`.

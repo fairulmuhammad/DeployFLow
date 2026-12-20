@@ -1,7 +1,8 @@
 # M6 — Visibility & recovery (execution plan)
 
-Status: **in progress.** M5 complete (#24–#28 merged, docs #29). This note is the durable chunk plan
-(`breaking-down-tasks` skill): one DF per PR, each chunk verified before moving on.
+Status: **complete** (DF-026 #30, DF-027 #31, DF-028 #32, DF-029 #33, docs sweep after). M5 complete
+(#24–#28 merged, docs #29). This note is the durable chunk plan (`breaking-down-tasks` skill): one DF per
+PR, each chunk verified before moving on. M7 is next.
 
 ## Goal / exit (ROADMAP)
 A failed deployment is diagnosable from logs alone; rollback restores the previous digest without a rebuild

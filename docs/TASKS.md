@@ -303,6 +303,21 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   `previous_release: null` until releases (DF-025), `ResolvesDeploymentTenant` discovery reads allow-listed in
   `SECURITY.md` §3.
 
+**M6 — visibility & recovery (merged #30–#33)**
+- DF-026 history: `DeploymentPolicy` (viewer+ read, developer+ create/cancel), paginated/filtered index
+  (N+1-pinned), detail with latest-attempt steps + events timeline, store 202 (required `Idempotency-Key`,
+  replay header) + cancel 202, API §6 throttles; Inertia pages with deploy dialog and 2 s polling.
+  `commit_sha` required until GitHub branch-head resolution exists (deviation documented in API §5).
+- DF-027 log viewer: same-origin content proxy (dedicated 600/min limiter, byte-exact passthrough) + viewer
+  with cursor pagination, step filter, follow polling with terminal catch-up, render caps, signed-URL API unchanged.
+- DF-028 rollback: creation unblocked (digest copied from target release, no rebuild — FT-16), rollback job
+  via consumer, endpoint with default/explicit target selection, `ROLLBACK_FAILED` derivation in FailJob and
+  the reaper (FT-17), dialog UI. `rollback_of_deployment_id` stores the TARGET deployment (ADR-014).
+- DF-029 notifications: table + failure funnel (all members, deduped per deployment, savepoint-isolated
+  inserts, class-only failure logging), list/read endpoints, unread-count shared prop + bell UI.
+- Exit: failed deployment diagnosable from logs alone (detail + viewer); rollback restores previous digest
+  through health gate + activation; audit rows for create/cancel/rollback/succeed paths.
+
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.
 - `DatabaseSeeder` still uses Faker (a dev-only dependency), so plain `php artisan db:seed` cannot run inside the
@@ -469,19 +484,19 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 
 ### M6 — Visibility and recovery
 
-**DF-026 — History (implemented locally, PR pending)**
+**DF-026 — History (merged #30)**
 - Paginated list, detail with steps/timeline, filters (status, env), tenant scoping.
 - Exit: history tests; no N+1 (assert query count). See `docs/agents/DF-026-step-by-step.md`.
 
-**DF-027 — Log viewer (implemented locally, PR pending)**
+**DF-027 — Log viewer (merged #31)**
 - Cursor pagination, signed URLs, step filter, follow mode; SSE in a later PR.
 - Exit: SEC-13; pagination + tenant denial. See `docs/agents/DF-027-step-by-step.md`.
 
-**DF-028 — Rollback (implemented locally, PR pending)**
+**DF-028 — Rollback (merged #32)**
 - Target selection, permission, new deployment record, digest reuse, health gate, audit.
 - Exit: FT-16/17; no rebuild occurs. See `docs/agents/DF-028-step-by-step.md`.
 
-**DF-029 — Notifications (implemented locally, PR pending)**
+**DF-029 — Notifications (merged #33)**
 - In-app failure notifications, dedupe per deployment, read state.
 - Exit: one notification per failed deployment; delivery failure recorded. See
   `docs/agents/DF-029-step-by-step.md`.
