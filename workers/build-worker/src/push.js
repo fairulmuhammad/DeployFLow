@@ -163,6 +163,27 @@ function digestFromIndexJson(value) {
 }
 
 /**
+ * Extract `config.digest` from a manifest JSON document. The config digest
+ * is the cross-serialization identity of an image: the same config+layers
+ * serialize to different manifest digests under OCI vs Docker media types
+ * (verified live against registry:2 + BuildKit, DF-019 E2E), so config
+ * digests — not manifest digests — are what local and registry manifests
+ * can be compared by.
+ *
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+export function configDigestFromManifestJson(value) {
+  try {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    const digest = parsed?.config?.digest;
+    return typeof digest === 'string' && DIGEST_RE.test(digest) ? digest : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Minimal ustar reader (pure buffer): extract `manifests[0].digest` from
  * the `index.json` entry of an OCI image tar. Returns null when the
  * tar/index is unreadable or the index entry exceeds the 1 MiB cap (a
@@ -183,6 +204,39 @@ export function parseOciTarIndexDigest(buffer) {
       if (parsed.name === 'index.json') {
         if (parsed.size > MAX_INDEX_ENTRY_BYTES || dataStart + parsed.size > buffer.length) return null;
         return digestFromIndexJson(buffer.toString('utf8', dataStart, dataStart + parsed.size));
+      }
+      offset = dataStart + Math.ceil(parsed.size / 512) * 512;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure-buffer variant: resolve `index.json` → manifest blob
+ * (`blobs/sha256/<hex>`, capped at 1 MiB) → `config.digest`. Null when any
+ * step is unreadable. This is the identity the pushed registry manifest
+ * is compared by (see configDigestFromManifestJson).
+ *
+ * @param {Buffer} buffer
+ * @returns {string | null}
+ */
+export function parseOciTarConfigDigest(buffer) {
+  try {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 512) return null;
+    const manifestDigest = parseOciTarIndexDigest(buffer);
+    if (manifestDigest === null) return null;
+    const blobName = `blobs/sha256/${manifestDigest.slice('sha256:'.length)}`;
+    let offset = 0;
+    while (offset + 512 <= buffer.length) {
+      const parsed = parseUstarHeader(buffer.subarray(offset, offset + 512));
+      if (parsed === null) return null;
+      if (parsed.empty) break;
+      const dataStart = offset + 512;
+      if (parsed.name === blobName) {
+        if (parsed.size > MAX_INDEX_ENTRY_BYTES || dataStart + parsed.size > buffer.length) return null;
+        return configDigestFromManifestJson(buffer.toString('utf8', dataStart, dataStart + parsed.size));
       }
       offset = dataStart + Math.ceil(parsed.size / 512) * 512;
     }
@@ -236,6 +290,76 @@ export async function readLocalManifestDigest(tarPath) {
         await handle.close();
       } catch {
         // Ignore close errors; the digest outcome is already decided.
+      }
+    }
+  }
+}
+
+/**
+ * Streaming variant of parseOciTarConfigDigest: fd header reads with
+ * seeks past file data; only `index.json` and blobs up to the 1 MiB cap
+ * are read (layer blobs are skipped by size, and any small blob whose
+ * content does not parse as a manifest with a config digest is ignored).
+ * The manifest blob may precede or follow `index.json`; both orders are
+ * handled. Null when the config digest cannot be established.
+ *
+ * @param {string} tarPath
+ * @returns {Promise<string | null>}
+ */
+export async function readLocalConfigDigest(tarPath) {
+  let handle = null;
+  try {
+    handle = await fs.open(tarPath, 'r');
+    const headerBuffer = Buffer.alloc(512);
+    const readEntry = async (dataStart, size) => {
+      const entry = Buffer.alloc(size);
+      let readSoFar = 0;
+      while (readSoFar < size) {
+        const chunk = await handle.read(entry, readSoFar, size - readSoFar, dataStart + readSoFar);
+        if (chunk.bytesRead === 0) return null;
+        readSoFar += chunk.bytesRead;
+      }
+      return entry.toString('utf8');
+    };
+    let manifestHex = null;
+    /** @type {{ hex: string, configDigest: string } | null} */
+    let pending = null;
+    let offset = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(headerBuffer, 0, 512, offset);
+      if (bytesRead < 512) return null;
+      const parsed = parseUstarHeader(headerBuffer);
+      if (parsed === null || parsed.empty) return null;
+      const dataStart = offset + 512;
+      if (parsed.name === 'index.json') {
+        if (parsed.size > MAX_INDEX_ENTRY_BYTES) return null;
+        const text = await readEntry(dataStart, parsed.size);
+        if (text === null) return null;
+        const digest = digestFromIndexJson(text);
+        if (digest === null) return null;
+        manifestHex = digest.slice('sha256:'.length);
+        if (pending !== null && pending.hex === manifestHex) return pending.configDigest;
+      } else if (parsed.name.startsWith('blobs/sha256/') && parsed.size <= MAX_INDEX_ENTRY_BYTES) {
+        const text = await readEntry(dataStart, parsed.size);
+        if (text !== null) {
+          const configDigest = configDigestFromManifestJson(text);
+          if (configDigest !== null) {
+            const hex = parsed.name.slice('blobs/sha256/'.length);
+            if (manifestHex !== null && hex === manifestHex) return configDigest;
+            pending = { hex, configDigest };
+          }
+        }
+      }
+      offset = dataStart + Math.ceil(parsed.size / 512) * 512;
+    }
+  } catch {
+    return null;
+  } finally {
+    if (handle) {
+      try {
+        await handle.close();
+      } catch {
+        // Ignore close errors; the outcome is already decided.
       }
     }
   }
@@ -643,18 +767,36 @@ export async function pushImage(options = {}) {
     } catch {
       headerDigest = '';
     }
-    if (typeof headerDigest === 'string' && DIGEST_RE.test(headerDigest)) {
-      // Body is never read when the digest header is present.
+    const headerValid = typeof headerDigest === 'string' && DIGEST_RE.test(headerDigest);
+
+    // The body is read (capped) even when the digest header is present:
+    // the manifest's config digest is the identity compared against the
+    // local tar (manifest digests differ across OCI/Docker media types
+    // for the same image). Fakes/responses without a readable body fall
+    // back to the header alone, with configDigest unknown.
+    const hasReadableBody = typeof response?.arrayBuffer === 'function'
+      || typeof response?.text === 'function'
+      || typeof response?.body?.getReader === 'function';
+    /** @type {Buffer | null} */
+    let bytes = null;
+    if (hasReadableBody) {
+      bytes = await readBodyCapped(response);
+    }
+    /** @type {string | null} */
+    const configDigest = bytes !== null ? configDigestFromManifestJson(bytes.toString('utf8')) : null;
+
+    if (headerValid) {
       try {
         await response.body?.cancel?.();
       } catch {
-        // Best-effort socket cleanup only.
+        // Best-effort socket cleanup only; the body was already consumed.
       }
-      return headerDigest;
+      return { digest: headerDigest, configDigest };
     }
-
-    const bytes = await readBodyCapped(response);
-    return `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+    if (bytes !== null) {
+      return { digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`, configDigest };
+    }
+    throw registryUnavailable();
   };
 
   const attempt = async () => {
@@ -700,16 +842,22 @@ export async function pushImage(options = {}) {
       throw new PushError('PUSH_FAILED', 'Pushing the image failed.', { retriable: true });
     }
 
-    const registryDigest = await readBackDigest();
-    const localDigest = await readLocalManifestDigest(tarPath);
-    if (localDigest !== null && localDigest !== registryDigest) {
+    const { digest: registryDigest, configDigest: registryConfigDigest } = await readBackDigest();
+    // Compare CONFIG digests, not manifest digests: the OCI tar manifest
+    // and the pushed registry manifest serialize the same config+layers
+    // with different media types, so their manifest digests legitimately
+    // differ (proven live, DF-019 E2E). manifest_sha256 reported to the
+    // control plane is the REGISTRY manifest digest, which is what the
+    // control plane verifies against its own registry resolution.
+    const localConfigDigest = await readLocalConfigDigest(tarPath);
+    if (localConfigDigest !== null && registryConfigDigest !== null && localConfigDigest !== registryConfigDigest) {
       throw new PushError('DIGEST_MISMATCH', 'Image digest verification failed.', { retriable: false });
     }
 
     return {
       imageUri: `${host}/${repository}@${registryDigest}`,
       imageDigest: registryDigest,
-      ...(localDigest !== null ? { manifestSha256: localDigest } : {}),
+      manifestSha256: registryDigest,
       durationMs: Math.max(0, now() - startedAt),
     };
   };

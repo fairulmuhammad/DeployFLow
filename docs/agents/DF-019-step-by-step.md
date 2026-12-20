@@ -126,7 +126,12 @@ round by the same agents and re-verified by the lead (262 PHP workers, 112 worke
 2. DF-020: `deployment_logs` + `/logs` ingestion (redaction, S3, retention, cursor read) + worker log streaming.
 3. DF-021: `deployment_events` + outbox `deployment.deploy_requested` written in the same transaction as
    `pushing -> deploying` (I-7) — until then, DF-019 deployments rest in `deploying` with the verified digest.
-4. E2E exit proof (FT-06/07) needs a real rootless BuildKit + local `registry:2` run; unit/integration fakes
-   cover the contract paths here. Note the open question for that run: if BuildKit pushes a manifest list
-   instead of a single manifest, the registry tag digest differs from the tar's local manifest digest and the
-   worker's local compare will (correctly per spec, but noisily) report `DIGEST_MISMATCH` — confirm empirically.
+4. ~~E2E exit proof (FT-06/07) needs a real rootless BuildKit + local `registry:2` run; confirm empirically
+   whether the registry tag digest differs from the tar's local manifest digest.~~ **Resolved 2026-12-20:**
+   ran the real worker code (`buildImage` + `pushImage` in the worker image) against rootless BuildKit
+   (tcp) + local `registry:2`. BuildKit pushes a single Docker-v2 manifest whose digest differs from the OCI
+   tar index digest (same config+layers, different media types) — so the original manifest-digest compare
+   would have failed every real push. Fixed on `feat/DF-019-digest-fix`: compare config digests, report the
+   registry manifest digest as `manifest_sha256`. Re-ran E2E green (`MATCH true`) and verified the control
+   plane's `LocalRegistry` resolves the pushed digest live. Remaining E2E gap: a full `/complete` round-trip
+   needs a claimed job (payload builders land in DF-021; PHP feature tests cover that leg with fakes).

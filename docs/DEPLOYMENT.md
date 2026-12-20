@@ -176,7 +176,8 @@ node src/cli.js            # add --once to claim and run at most one job
   variables only (never argv or the remote URL) and never persisted or logged.
 - DF-018 builds an OCI tar in the ephemeral workspace. DF-019 then pushes by tag with rootless BuildKit
   (`type=image,name=<registry>/<repo>:<tag>,push=true`, same build inputs; cached layers make the re-run cheap),
-  reads the digest back from the registry, compares it with the tar's local manifest digest when readable, and
+  reads the digest back from the registry, compares the manifest **config** digest with the tar's (manifest
+  digests differ between OCI and Docker serialization for the same image), and
   reports `/complete`. Registry credentials reach `buildctl` only through a per-job `DOCKER_CONFIG` directory
   created with `mkdtemp` **outside** the workspace (0700/0600, deleted in `finally`) — never argv or logs, and
   never inside the build context where `COPY . .` could bake them into the image. The workspace is removed in a `finally` block on success,
