@@ -9,12 +9,11 @@
  *
  *   pull (25%) -> deploy (60%) -> health_check (85%) -> activate (95%)
  *
- * DF-024: `health_check` is the real HTTP gate (src/health.js). The seam
- * remains at `activate`, which reports running and then fails with
- * TRAFFIC_SWITCH_FAILED ("Traffic activation is not yet implemented
- * (DF-025)."). There is still NO /complete call. Every failure path
- * removes the container this attempt created (the previous healthy release
- * is never touched) and the per-job env file.
+ * DF-024: `health_check` is the real HTTP gate (src/health.js). DF-025:
+ * `activate` renders+writes the Traefik config (src/traefik.js), verifies
+ * the public route, reports succeeded, then completes the job via
+ * /complete. Every failure path removes the container this attempt created
+ * (the previous healthy release is never touched) and the per-job env file.
  *
  * Config-validation pin: fetched env values are validated right after the
  * config fetch, before the pull executes, while `pull` is the running step.
@@ -25,6 +24,13 @@
 
 import { DockerCliRuntime, environmentShortId, validateImageReference } from './docker.js';
 import { HEALTH_PATH_RE, probeHealth } from './health.js';
+import {
+  PUBLIC_HOST_RE,
+  buildTraefikConfig,
+  removeTraefikConfig,
+  verifyRoute,
+  writeTraefikConfig,
+} from './traefik.js';
 import { writeEnvFile } from './envfile.js';
 import { runCommand, sleep as defaultSleep } from './process.js';
 import { AuthError, LeaseLostError, StateConflictError } from './http-client.js';
@@ -82,6 +88,8 @@ export function validateFetchedEnv(env) {
     step: 'pull',
     retriable: false,
   });
+  // Tolerate a JSON [] empty-env encoding from older control planes.
+  if (Array.isArray(env) && env.length === 0) return {};
   if (!env || typeof env !== 'object' || Array.isArray(env)) throw invalid();
   for (const [key, value] of Object.entries(env)) {
     if (!/^[A-Z_][A-Z0-9_]*$/.test(key) || key.length > 255) throw invalid();
@@ -145,6 +153,13 @@ export function validatePayloadStrictness({ job, configData }) {
     const slot = previousRelease?.slot;
     if (slot !== undefined && slot !== null && slot !== 'blue' && slot !== 'green') throw invalid();
   }
+
+  // DF-025 activation inputs (pinned at the same config-validation stage):
+  // a routable public host and the blue-green strategy. Anything else is a
+  // contract violation by the payload builder, not a runtime failure.
+  const publicHost = job?.environment?.public_host;
+  if (typeof publicHost !== 'string' || !PUBLIC_HOST_RE.test(publicHost)) throw invalid();
+  if (job?.strategy?.type !== 'blue_green') throw invalid();
 }
 
 /**
@@ -242,8 +257,8 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
   }
   if (!client || typeof client.startJob !== 'function' || typeof client.reportStep !== 'function'
     || typeof client.heartbeatJob !== 'function' || typeof client.failJob !== 'function'
-    || typeof client.getJobConfig !== 'function') {
-    throw new TypeError('runJob requires a worker client with getJobConfig.');
+    || typeof client.getJobConfig !== 'function' || typeof client.completeJob !== 'function') {
+    throw new TypeError('runJob requires a worker client with getJobConfig and completeJob.');
   }
 
   /** @type {Record<string, string>} fetched at config stage; feeds redaction */
@@ -260,6 +275,21 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
   });
   const writeEnvFileFn = typeof deps.writeEnvFile === 'function' ? deps.writeEnvFile : writeEnvFile;
   const probeHealthFn = typeof deps.probeHealth === 'function' ? deps.probeHealth : probeHealth;
+  const verifyRouteFn = typeof deps.verifyRoute === 'function' ? deps.verifyRoute : verifyRoute;
+  const writeTraefikConfigFn = typeof deps.writeTraefikConfig === 'function'
+    ? deps.writeTraefikConfig
+    : writeTraefikConfig;
+  const removeTraefikConfigFn = typeof deps.removeTraefikConfig === 'function'
+    ? deps.removeTraefikConfig
+    : removeTraefikConfig;
+  const traefikDir = typeof deps.traefikDir === 'string' && deps.traefikDir !== ''
+    ? deps.traefikDir
+    : (typeof config?.traefikDynamicDir === 'string' && config.traefikDynamicDir !== ''
+      ? config.traefikDynamicDir
+      : '/etc/traefik/dynamic');
+  const slotRetentionSeconds = Number.isInteger(config?.slotRetentionSeconds) && config.slotRetentionSeconds >= 0
+    ? config.slotRetentionSeconds
+    : 900;
   const sleepFn = typeof deps.sleep === 'function' ? deps.sleep : defaultSleep;
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
   const log = deps.log ?? createLogger({
@@ -747,15 +777,258 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     percent = PERCENT.activate;
     assertActive();
 
-    // 8. DF-023 seam: traffic switching lands in DF-025. Report `activate`
-    // running, then fail with TRAFFIC_SWITCH_FAILED; NO /complete call.
+    // 8. DF-025 activation: render+write the Traefik config for the new
+    // slot, verify the public route through Traefik, report `activate`
+    // succeeded, then complete the job. On any switch/verify failure the
+    // previous route is restored (or the env config removed) BEFORE the
+    // failure path cleans up the new container; the previous release's
+    // container is never touched.
     await report('activate', 'running', { metadata: {} });
     startedStep = 'activate';
     assertActive();
-    throw new DeployError('TRAFFIC_SWITCH_FAILED', 'Traffic activation is not yet implemented (DF-025).', {
-      step: 'activate',
-      retriable: true,
-    });
+
+    const activateStartedAt = now();
+    const trafficFailed = (/** @type {string} */ message) => new DeployError(
+      'TRAFFIC_SWITCH_FAILED',
+      message,
+      { step: 'activate', retriable: false },
+    );
+    const publicHost = job.environment.public_host;
+    const routerName = `df-${envShort}`;
+    const containerPort = Number.isInteger(configData.container_port) && configData.container_port >= 1
+      ? configData.container_port
+      : (Number.isInteger(job.runtime?.container_port) && job.runtime.container_port >= 1
+        ? job.runtime.container_port
+        : health.port);
+
+    const restorePreviousRoute = async () => {
+      try {
+        let restored = false;
+        const prevSlot = job.strategy?.previous_release?.slot;
+        if ((prevSlot === 'blue' || prevSlot === 'green') && typeof docker.inspectByName === 'function') {
+          const previous = await docker.inspectByName(`df-${envShort}-${prevSlot}`, { network: networkName });
+          // Restore onto the PREVIOUS container's own exposed TCP port —
+          // it may differ from the new container's port. No exposed port
+          // (or uninspectable) means we cannot route safely: remove below.
+          const previousPort = Array.isArray(previous?.exposedPorts) && previous.exposedPorts.length > 0
+            && Number.isInteger(previous.exposedPorts[0])
+            ? previous.exposedPorts[0]
+            : null;
+          if (previous && previous.running === true && previousPort !== null
+            && typeof previous.ipAddress === 'string' && previous.ipAddress !== '') {
+            await writeTraefikConfigFn(traefikDir, environmentId, buildTraefikConfig({
+              routerName,
+              publicHost,
+              serviceUrl: `http://${previous.ipAddress}:${previousPort}`,
+            }));
+            restored = true;
+          }
+        }
+        if (!restored) {
+          await removeTraefikConfigFn(traefikDir, environmentId);
+        }
+      } catch (error) {
+        const message = sanitizeFailureMessage(
+          error instanceof Error ? error.message : 'Restoring the previous route failed.',
+          { secrets: currentSecrets(), fallback: 'Restoring the previous route failed.' },
+        );
+        log.warn('job_traefik_restore_failed', { job_id: jobId, step: 'activate', error: message });
+      }
+    };
+
+    try {
+      if (!ipAddress) {
+        throw trafficFailed('Traffic activation failed.');
+      }
+      const serviceUrl = `http://${ipAddress}:${containerPort}`;
+      await writeTraefikConfigFn(traefikDir, environmentId, buildTraefikConfig({
+        routerName,
+        publicHost,
+        serviceUrl,
+      }));
+      assertActive();
+      await verifyRouteFn({
+        traefikHost: typeof config?.traefikHost === 'string' && config.traefikHost !== ''
+          ? config.traefikHost
+          : 'traefik',
+        traefikPort: Number.isInteger(config?.traefikPort) && config.traefikPort >= 1
+          ? config.traefikPort
+          : 80,
+        publicHost,
+        path: health.path,
+        successStatuses: health.successStatuses,
+        retries: health.retries,
+        intervalSeconds: health.intervalSeconds,
+        timeoutSeconds: health.timeoutSeconds,
+        signal: controller.signal,
+        sleep: sleepFn,
+      });
+      assertActive();
+    } catch (error) {
+      // Restore first (best-effort, swallowed inside), then surface the
+      // activation failure through the existing runner failure path.
+      await restorePreviousRoute();
+      if (error instanceof CancelledError || error?.code === 'CANCELLED' || cancelled || externalSignal?.aborted) {
+        throw error instanceof CancelledError ? error : new CancelledError('Job was cancelled.', { step: 'activate' });
+      }
+      if (error instanceof LeaseLostError || leaseLost) {
+        throw error;
+      }
+      if (error instanceof DeployError
+        && (error.code === 'TRAFFIC_SWITCH_FAILED' || error.code === 'ROUTE_VERIFY_FAILED')) {
+        throw error;
+      }
+      throw trafficFailed('Traffic activation failed.');
+    }
+
+    // Slot retention (DF-025c, H1/I-10): runs ONLY after /complete has
+    // activated the new release — before that the previous container is
+    // still the active rollback target and must never be deleted. The
+    // sweep is label-verified, age-gated, and warn-only on any failure.
+    const runRetentionSweep = async () => {
+      const previousSlot = job.strategy?.previous_release?.slot;
+      if (!((previousSlot === 'blue' || previousSlot === 'green')
+        && previousSlot !== slot
+        && typeof docker.inspectByName === 'function')) {
+        return;
+      }
+      try {
+        const previousName = `df-${envShort}-${previousSlot}`;
+        const previous = await docker.inspectByName(previousName, { signal: controller.signal });
+        if (!previous) return;
+        const prevLabels = previous.labels && typeof previous.labels === 'object' ? previous.labels : {};
+        const labelsMatch = prevLabels['deployflow.managed'] === 'true'
+          && prevLabels['deployflow.environment'] === environmentId
+          && prevLabels['deployflow.slot'] === previousSlot;
+        const createdMs = typeof previous.createdAt === 'string' ? Date.parse(previous.createdAt) : NaN;
+        const ageSeconds = Number.isFinite(createdMs) ? (now() - createdMs) / 1000 : null;
+        if (!labelsMatch || ageSeconds === null || ageSeconds <= slotRetentionSeconds) return;
+        const previousId = typeof previous.id === 'string' && previous.id !== '' ? previous.id : previousName;
+        log.info('job_previous_slot_retention_expired', {
+          job_id: jobId, step: 'activate', container_name: previousName, age_seconds: Math.round(ageSeconds),
+        });
+        try {
+          await docker.stopContainer(previousId, CONTAINER_STOP_TIMEOUT_SEC);
+        } catch (error) {
+          const message = sanitizeFailureMessage(
+            error instanceof Error ? error.message : 'Previous container stop failed.',
+            { secrets: currentSecrets(), fallback: 'Previous container stop failed.' },
+          );
+          log.warn('job_previous_slot_stop_failed', { job_id: jobId, error: message });
+        }
+        try {
+          await docker.removeContainer(previousId, true);
+        } catch (error) {
+          const message = sanitizeFailureMessage(
+            error instanceof Error ? error.message : 'Previous container removal failed.',
+            { secrets: currentSecrets(), fallback: 'Previous container removal failed.' },
+          );
+          log.warn('job_previous_slot_remove_failed', { job_id: jobId, error: message });
+        }
+      } catch (error) {
+        const message = sanitizeFailureMessage(
+          error instanceof Error ? error.message : 'Previous slot retention check failed.',
+          { secrets: currentSecrets(), fallback: 'Previous slot retention check failed.' },
+        );
+        log.warn('job_previous_slot_retention_failed', { job_id: jobId, step: 'activate', error: message });
+      }
+    };
+
+    // Post-verify tail (H2/I-10): the route now targets the NEW container.
+    // Any failure below must restore the previous route BEFORE the outer
+    // failure path removes the new container — never delete a container
+    // the route still points at.
+    const isTransientHttpError = (/** @type {any} */ error) => {
+      if (!error || typeof error !== 'object') return false;
+      if (typeof error.status === 'number') return error.status === 0 || error.status >= 500;
+      return error.code === 'NETWORK_ERROR' || error.code === 'REQUEST_TIMEOUT';
+    };
+    const isLeaseLostError = (/** @type {any} */ error) => leaseLost
+      || error instanceof LeaseLostError || error instanceof LeaseLostAbort;
+    const isCancelledTailError = (/** @type {any} */ error) => cancelled || externalSignal?.aborted
+      || error instanceof CancelledError || error?.code === 'CANCELLED';
+
+    try {
+      // Report activate succeeded (server requires this DB state before
+      // /complete). Transient failure: retry exactly once.
+      const succeededMetadata = {
+        slot,
+        container_id: containerId,
+        duration_ms: Math.round(Math.max(0, now() - activateStartedAt)),
+      };
+      try {
+        await report('activate', 'succeeded', { metadata: succeededMetadata });
+      } catch (error) {
+        if (isLeaseLostError(error) || isCancelledTailError(error) || !isTransientHttpError(error)) {
+          throw error;
+        }
+        log.warn('job_activate_report_retry', {
+          job_id: jobId, step: 'activate', code: error?.code ?? null,
+        });
+        await sleepFn(1000, controller.signal);
+        if (controller.signal.aborted) {
+          throw new CancelledError('Job was cancelled.', { step: 'activate' });
+        }
+        await report('activate', 'succeeded', { metadata: succeededMetadata });
+      }
+      startedStep = null;
+      assertActive();
+
+      // Complete with bounded retries on TRANSIENT errors only (network /
+      // timeout / 5xx): 3 attempts total, 1s/2s backoff between them.
+      // Definitive errors (409 STATE_CONFLICT, other 4xx) never retry.
+      const completePayload = {
+        lease_token: leaseToken,
+        slot,
+        container_id: containerId,
+        health: {
+          status: 'succeeded',
+          ...(Number.isInteger(lastHealthAttempts) && lastHealthAttempts >= 1
+            ? { attempts: lastHealthAttempts }
+            : {}),
+        },
+      };
+      const completeBackoffs = [1000, 2000, 4000];
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await client.completeJob(jobId, completePayload);
+          break;
+        } catch (error) {
+          if (isLeaseLostError(error) || isCancelledTailError(error)) {
+            throw error;
+          }
+          if (!isTransientHttpError(error) || attempt >= 2) {
+            throw error;
+          }
+          log.warn('job_complete_retry', {
+            job_id: jobId, step: 'activate', attempt: attempt + 1, code: error?.code ?? null,
+          });
+          await sleepFn(completeBackoffs[attempt] ?? 4000, controller.signal);
+          if (controller.signal.aborted) {
+            throw new CancelledError('Job was cancelled.', { step: 'activate' });
+          }
+        }
+      }
+    } catch (error) {
+      // Restore FIRST (best-effort inside), then let the outer failure
+      // path clean up the new container. LeaseLost propagates for the
+      // existing silent-discard semantics; everything else surfaces as
+      // TRAFFIC_SWITCH_FAILED at activate.
+      await restorePreviousRoute();
+      if (isLeaseLostError(error)) {
+        throw error;
+      }
+      if (isCancelledTailError(error)) {
+        throw error instanceof CancelledError
+          ? error
+          : new CancelledError('Job was cancelled.', { step: 'activate' });
+      }
+      throw trafficFailed('Traffic activation failed.');
+    }
+
+    // Retention sweep: only now is the previous slot inactive (H1/I-10).
+    await runRetentionSweep();
+    outcome = { status: 'completed', job_id: jobId, slot, container_id: containerId };
   } catch (error) {
     // Failure cleanup first (DF-023c): remove the container this attempt
     // created on every failure path — including cancellation and lease

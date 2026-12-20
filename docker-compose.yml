@@ -304,14 +304,15 @@ services:
     networks:
       - deployflow
 
-  # Deployment agent (profile `workers`, DF-023). The ONLY service allowed
-  # the Docker socket (DEPLOYMENT.md §6): it pulls digest-pinned images,
-  # creates/starts the blue-green container on the environment network, and
-  # TCP-probes its health port. DF-025 adds Traefik switching; until then
-  # jobs fail at `activate` with TRAFFIC_SWITCH_FAILED by design. Register
-  # it first (POST /internal/workers/register with type=deploy), then put
-  # the issued id/secret in DEPLOY_AGENT_ID / DEPLOY_AGENT_SECRET and run
-  # `make workers`. Without them the agent fails closed at startup.
+  # Deployment agent (profile `workers`, DF-023/024/025). The ONLY service
+  # allowed the Docker socket (DEPLOYMENT.md §6): it pulls digest-pinned
+  # images, creates/starts the blue-green container on the environment
+  # network, runs the HTTP health gate, then switches traffic by writing
+  # the environment's Traefik dynamic config (rw mount below; Traefik keeps
+  # its existing :ro mount of the same host dir) and completing the job.
+  # Register it first (POST /internal/workers/register with type=deploy),
+  # then put the issued id/secret in DEPLOY_AGENT_ID / DEPLOY_AGENT_SECRET
+  # and run `make workers`. Without them the agent fails closed at startup.
   deployment-agent:
     build:
       context: ./workers/deployment-agent
@@ -327,8 +328,12 @@ services:
       REGISTRY_HOST: registry:5000
       REGISTRY_PULL_HOST: localhost:5000
       DEPLOY_ENV_DIR: /run/deployflow-env
+      TRAEFIK_DYNAMIC_DIR: /etc/traefik/dynamic
+      TRAEFIK_HOST: traefik
+      SLOT_RETENTION_SECONDS: ${SLOT_RETENTION_SECONDS:-900}
     volumes:
       - /var/run/docker.sock:/run/docker.sock
+      - ./infrastructure/traefik/dynamic:/etc/traefik/dynamic
       - type: tmpfs
         target: /run/deployflow-env
         tmpfs:

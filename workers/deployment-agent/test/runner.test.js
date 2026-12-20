@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { mkdtempSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { FakeDockerRuntime, environmentShortId } from '../src/docker.js';
 import { writeEnvFile } from '../src/envfile.js';
 import { createLogger } from '../src/logger.js';
@@ -70,8 +73,10 @@ function makeConfigData(overrides = {}) {
 const BASE_CONFIG = {
   workerSecret: 'dfw_test_secret_value',
   registryHost: 'registry:5000',
-  registryScheme: 'http',
   heartbeatIntervalMs: 60_000,
+  traefikHost: 'traefik',
+  traefikPort: 80,
+  slotRetentionSeconds: 900,
 };
 
 class FakeClient {
@@ -83,8 +88,12 @@ class FakeClient {
     this.stepCalls = [];
     this.heartbeatCalls = [];
     this.failCalls = [];
+    this.completeCalls = [];
     this.workerHeartbeatCalls = [];
     this._claimQueue = [...(options.claimQueue ?? [])];
+    this._completeErrors = [...(options.completeErrors ?? [])];
+    this._stepFailures = [...(options.stepFailures ?? [])];
+    this.stepAttempts = [];
   }
 
   async claimJob(types, capacity) {
@@ -105,6 +114,14 @@ class FakeClient {
   }
 
   async reportStep(jobId, payload) {
+    this.stepAttempts.push({ jobId, payload });
+    const idx = this._stepFailures.findIndex(
+      (f) => f.step === payload.step && f.status === payload.status,
+    );
+    if (idx >= 0) {
+      const [failure] = this._stepFailures.splice(idx, 1);
+      throw failure.error;
+    }
     this.stepCalls.push({ jobId, payload });
     return null;
   }
@@ -119,6 +136,13 @@ class FakeClient {
 
   async failJob(jobId, payload) {
     this.failCalls.push({ jobId, payload });
+    return null;
+  }
+
+  async completeJob(jobId, payload) {
+    this.completeCalls.push({ jobId, payload });
+    if (this._completeErrors.length > 0) throw this._completeErrors.shift();
+    if (this.options.completeError) throw this.options.completeError;
     return null;
   }
 
@@ -137,16 +161,27 @@ function makeDeps(options = {}) {
     probeCalls.push(probeOptions);
     return { attempts: 1, status: 200 };
   });
+  const verifyCalls = [];
+  const verifyRoute = options.verifyRoute ?? (async (verifyOptions) => {
+    verifyCalls.push(verifyOptions);
+    return { attempts: 1, status: 200 };
+  });
+  const traefikDir = options.traefikDir
+    ?? mkdtempSync(path.join(os.tmpdir(), 'df-agent-traefik-'));
   return {
     deps: {
       docker: options.docker ?? new FakeDockerRuntime(),
       probeHealth,
+      verifyRoute,
+      traefikDir,
       sleep: async () => {},
       log,
       ...(options.extraDeps ?? {}),
     },
     logLines,
     probeCalls,
+    verifyCalls,
+    traefikDir,
   };
 }
 
@@ -155,9 +190,9 @@ function stepSummary(client) {
   return client.stepCalls.map(({ payload }) => `${payload.step}:${payload.status}`);
 }
 
-test('happy path reaches the DF-025 activate seam, fails TRAFFIC_SWITCH_FAILED, cleans up', async () => {
+test('happy path completes: activate writes config, verifies, reports succeeded, completes job', async () => {
   const docker = new FakeDockerRuntime();
-  const { deps, logLines, probeCalls } = makeDeps({ docker });
+  const { deps, logLines, probeCalls, verifyCalls, traefikDir } = makeDeps({ docker });
   const envFileModes = [];
   let envContentDuringCreate = null;
   docker.hooks.create = async ({ spec }) => {
@@ -170,14 +205,13 @@ test('happy path reaches the DF-025 activate seam, fails TRAFFIC_SWITCH_FAILED, 
 
   const outcome = await runJob({ job, client, config: BASE_CONFIG, deps });
 
-  assert.equal(outcome.status, 'failed');
-  assert.equal(outcome.failure.code, 'TRAFFIC_SWITCH_FAILED');
-  assert.equal(outcome.failure.step, 'activate');
-  assert.equal(outcome.failure.retriable, true);
-  assert.equal(outcome.failure.message, 'Traffic activation is not yet implemented (DF-025).');
+  assert.equal(outcome.status, 'completed');
+  assert.equal(outcome.slot, 'blue');
+  assert.equal(outcome.container_id, docker.startCalls[0].id);
+  assert.equal(client.failCalls.length, 0, 'no failure reported on the happy path');
 
   // start -> config -> pull (already running server-side) -> deploy ->
-  // health_check -> activate running -> activate failed.
+  // health_check -> activate running -> activate succeeded -> complete.
   assert.equal(client.startCalls.length, 1);
   assert.equal(client.configCalls.length, 1);
   assert.deepEqual(stepSummary(client), [
@@ -187,19 +221,26 @@ test('happy path reaches the DF-025 activate seam, fails TRAFFIC_SWITCH_FAILED, 
     'health_check:running',
     'health_check:succeeded',
     'activate:running',
-    'activate:failed',
+    'activate:succeeded',
   ]);
   assert.ok(!stepSummary(client).includes('pull:running'), 'pull running is seeded by start, not re-reported');
 
-  // fail payload (step failure reported BEFORE /fail, both recorded)
-  assert.equal(client.failCalls.length, 1);
-  assert.deepEqual(client.failCalls[0].payload, {
+  // Complete payload pinned by workers/contracts/deploy-complete.schema.json.
+  assert.equal(client.completeCalls.length, 1);
+  assert.deepEqual(client.completeCalls[0].payload, {
     lease_token: job.lease_token,
-    code: 'TRAFFIC_SWITCH_FAILED',
-    message: 'Traffic activation is not yet implemented (DF-025).',
-    step: 'activate',
-    retriable: true,
+    slot: 'blue',
+    container_id: docker.startCalls[0].id,
+    health: { status: 'succeeded', attempts: 1 },
   });
+
+  // Traefik config written for the new container and route verified.
+  const written = await fs.readFile(path.join(traefikDir, `${ENV_ID}.yml`), 'utf8');
+  assert.ok(written.includes('rule: Host(`api.staging.deployflow.test`)'));
+  assert.ok(written.includes('- url: http://172.28.0.2:8080'));
+  assert.equal(verifyCalls.length, 1);
+  assert.equal(verifyCalls[0].publicHost, 'api.staging.deployflow.test');
+  assert.equal(verifyCalls[0].traefikHost, 'traefik');
 
   // Docker interactions
   assert.equal(docker.pullCalls.length, 1);
@@ -236,13 +277,11 @@ test('happy path reaches the DF-025 activate seam, fails TRAFFIC_SWITCH_FAILED, 
   if (process.platform !== 'win32') assert.equal(envFileModes[0], 0o600);
   await assert.rejects(() => fs.stat(createSpec.envFile), /ENOENT/);
 
-  // Failure cleanup: created container stopped + force-removed.
-  assert.equal(docker.stopCalls.length, 1);
-  assert.equal(docker.stopCalls[0].id, docker.startCalls[0].id);
-  assert.equal(docker.removeCalls.length, 1);
-  assert.equal(docker.removeCalls[0].id, docker.startCalls[0].id);
-  assert.equal(docker.removeCalls[0].force, true);
-  assert.equal(docker.containers.size, 0);
+  // Success keeps the new container running for the previous slot beside it.
+  assert.equal(docker.stopCalls.length, 0);
+  assert.equal(docker.removeCalls.length, 0);
+  assert.equal(docker.containers.size, 1);
+  assert.ok(docker.containers.has(docker.startCalls[0].id));
 
   // No secret leakage anywhere observable.
   assert.ok(!logLines.join('').includes(SECRET_ENV), 'secret env value must not appear in logs');
@@ -266,7 +305,9 @@ test('slot flips to green when previous release occupies blue', async () => {
       },
     },
   });
-  await runJob({ job, client, config: BASE_CONFIG, deps });
+  const outcome = await runJob({ job, client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.status, 'completed');
+  assert.equal(outcome.slot, 'green');
   assert.equal(docker.createCalls[0].spec.name, `df-${ENV_SHORT}-green`);
   assert.equal(docker.createCalls[0].spec.labels['deployflow.slot'], 'green');
 });
@@ -276,7 +317,7 @@ test('wrapped {data} config responses are unwrapped', async () => {
   const { deps } = makeDeps({ docker });
   const client = new FakeClient({ configData: { data: makeConfigData() } });
   const outcome = await runJob({ job: makeJob(), client, config: BASE_CONFIG, deps });
-  assert.equal(outcome.failure.code, 'TRAFFIC_SWITCH_FAILED');
+  assert.equal(outcome.status, 'completed');
 });
 
 test('tag-only image uri -> IMAGE_NOT_ALLOWED at pull, before any docker pull', async () => {
@@ -407,7 +448,8 @@ test('DF-024: probeHealth result metadata carries attempts + status', async () =
   const client = new FakeClient();
 
   const outcome = await runJob({ job: makeJob(), client, config: BASE_CONFIG, deps });
-  assert.equal(outcome.failure.code, 'TRAFFIC_SWITCH_FAILED', 'reached the activate seam');
+  assert.equal(outcome.status, 'completed');
+  assert.equal(client.completeCalls[0].payload.health.attempts, 3, 'health attempts flow into /complete');
   assert.equal(probeCalls.length, 1);
   assert.equal(probeCalls[0].host, '172.28.0.2');
   assert.equal(probeCalls[0].port, 8080);
@@ -635,7 +677,7 @@ test('H1: existing network with foreign labels hard-fails, creates nothing', asy
   assert.equal(docker.createCalls.length, 0);
 });
 
-test('H2: own orphan is reconciled (stop+rm) and the job proceeds to the seam', async () => {
+test('H2: own orphan is reconciled (stop+rm) and the job completes', async () => {
   const docker = new FakeDockerRuntime();
   const job = makeJob();
   docker.seedContainer({
@@ -653,12 +695,12 @@ test('H2: own orphan is reconciled (stop+rm) and the job proceeds to the seam', 
   const client = new FakeClient();
   const outcome = await runJob({ job, client, config: BASE_CONFIG, deps });
 
-  assert.equal(outcome.failure.code, 'TRAFFIC_SWITCH_FAILED', 'reached the activate seam after reconciliation');
+  assert.equal(outcome.status, 'completed', 'reconciliation unblocked completion');
   assert.ok(docker.stopCalls.some((c) => c.id === 'orphan-1'), 'orphan stopped');
   assert.ok(docker.removeCalls.some((c) => c.id === 'orphan-1' && c.force === true), 'orphan force-removed');
   assert.equal(docker.createCalls.length, 1, 'fresh container created');
   assert.equal(docker.containers.has('orphan-1'), false);
-  assert.equal(docker.containers.size, 0, 'new container cleaned up at the seam too');
+  assert.equal(docker.containers.size, 1, 'only the new container remains');
 });
 
 test('H2: foreign orphan (label mismatch) hard-fails and is never touched', async () => {
@@ -723,7 +765,7 @@ test('M1 (runner): post-create env cleanup failure keeps the handle; finally ret
   const client = new FakeClient();
   const outcome = await runJob({ job: makeJob(), client, config: BASE_CONFIG, deps });
 
-  assert.equal(outcome.failure.code, 'TRAFFIC_SWITCH_FAILED', 'cleanup hiccup must not fail the deploy flow');
+  assert.equal(outcome.status, 'completed', 'cleanup hiccup must not fail the deploy flow');
   assert.ok(rmCalls >= 2, 'finally retried the removal');
   const envFile = docker.createCalls[0].spec.envFile;
   await assert.rejects(() => fs.stat(envFile), /ENOENT/, 'env file gone after finally retry');
@@ -752,14 +794,15 @@ test('M2: null IP on the environment network fails fast, without probing', async
   assert.equal(docker.inspectCalls.at(-1).options.network, NETWORK_NAME);
 });
 
-test('activate seam: container cleanup still runs after TRAFFIC_SWITCH_FAILED', async () => {
+test('DF-025 happy path: new container kept running after completion', async () => {
   const docker = new FakeDockerRuntime();
   const { deps } = makeDeps({ docker });
   const client = new FakeClient();
-  await runJob({ job: makeJob(), client, config: BASE_CONFIG, deps });
-  assert.equal(docker.containers.size, 0);
-  assert.equal(docker.stopCalls.length, 1);
-  assert.equal(docker.removeCalls[0].force, true);
+  const outcome = await runJob({ job: makeJob(), client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.status, 'completed');
+  assert.equal(docker.containers.size, 1);
+  assert.equal(docker.stopCalls.length, 0);
+  assert.equal(docker.removeCalls.length, 0);
 });
 
 test('runOnce claims deploy+rollback with capacity 1', async () => {
@@ -769,7 +812,8 @@ test('runOnce claims deploy+rollback with capacity 1', async () => {
 
   const outcome = await runOnce({ client, config: BASE_CONFIG, deps });
   assert.deepEqual(client.claimCalls, [{ types: ['deploy', 'rollback'], capacity: 1 }]);
-  assert.equal(outcome.status, 'failed');
+  assert.equal(outcome.status, 'completed');
+  assert.equal(client.completeCalls.length, 1);
 });
 
 test('runOnce returns idle when no job is claimed', async () => {
@@ -806,4 +850,333 @@ test('runJob rejects build jobs and clients without getJobConfig', async () => {
     () => runJob({ job: makeJob(), client: incomplete, config: BASE_CONFIG, deps }),
     TypeError,
   );
+});
+
+// ---------- DF-025 activation + retention ----------
+
+function previousBlueJob(overrides = {}) {
+  return makeJob({
+    strategy: {
+      type: 'blue_green',
+      slots: ['blue', 'green'],
+      previous_release: {
+        release_id: '0192f0c4-6666-4777-8888-9999aaaabbbb',
+        slot: 'blue',
+        image_uri: `registry:5000/acme/api@${DIGEST}`,
+      },
+    },
+    ...overrides,
+  });
+}
+
+test('DF-025 happy path: exact complete payload (green, attempts=3), config written, container kept', async () => {
+  const docker = new FakeDockerRuntime();
+  const { deps, traefikDir, verifyCalls } = makeDeps({
+    docker,
+    probeHealth: async () => ({ attempts: 3, status: 200 }),
+  });
+  const client = new FakeClient();
+  const job = previousBlueJob();
+
+  const outcome = await runJob({ job, client, config: BASE_CONFIG, deps });
+
+  assert.equal(outcome.status, 'completed');
+  assert.equal(outcome.slot, 'green');
+  assert.equal(client.failCalls.length, 0);
+  assert.equal(client.completeCalls.length, 1);
+  assert.deepEqual(client.completeCalls[0].payload, {
+    lease_token: job.lease_token,
+    slot: 'green',
+    container_id: docker.startCalls[0].id,
+    health: { status: 'succeeded', attempts: 3 },
+  });
+  const activateSucceeded = client.stepCalls.find(
+    (c) => c.payload.step === 'activate' && c.payload.status === 'succeeded',
+  );
+  assert.ok(activateSucceeded, 'activate succeeded reported BEFORE /complete');
+  assert.equal(activateSucceeded.payload.metadata.slot, 'green');
+  assert.equal(activateSucceeded.payload.metadata.container_id, docker.startCalls[0].id);
+  assert.equal(verifyCalls.length, 1);
+  assert.equal(verifyCalls[0].path, '/healthz');
+
+  const written = await fs.readFile(path.join(traefikDir, `${ENV_ID}.yml`), 'utf8');
+  assert.ok(written.includes('- url: http://172.28.0.2:8080'));
+  assert.equal(docker.containers.size, 1, 'new green container kept running');
+  assert.ok(docker.containers.has(docker.startCalls[0].id));
+});
+
+test('DF-025/M1/M2 verify failure: ROUTE_VERIFY_FAILED preserved; route restored on PREV exposed port (8080 vs new 80)', async () => {
+  const docker = new FakeDockerRuntime();
+  docker.seedContainer({
+    id: 'prev-1',
+    name: `df-${ENV_SHORT}-blue`,
+    imageUri: `registry:5000/acme/api@${DIGEST}`,
+    network: NETWORK_NAME,
+    running: true,
+    ipAddress: '172.28.0.99',
+    exposedPorts: [8080],
+    labels: {
+      'deployflow.managed': 'true',
+      'deployflow.organization': '0192f0c4-5555-4666-8777-88889999aaaa',
+      'deployflow.environment': ENV_ID,
+      'deployflow.slot': 'blue',
+    },
+  });
+  const { deps, traefikDir } = makeDeps({
+    docker,
+    verifyRoute: async () => {
+      throw new DeployError('ROUTE_VERIFY_FAILED', 'Verifying the activated route failed.', { step: 'activate', retriable: true });
+    },
+  });
+  // New container serves on 80 (config container_port); prev exposed 8080.
+  const client = new FakeClient({ configData: makeConfigData({ container_port: 80 }) });
+
+  const outcome = await runJob({ job: previousBlueJob(), client, config: BASE_CONFIG, deps });
+
+  assert.equal(outcome.failure.code, 'ROUTE_VERIFY_FAILED');
+  assert.equal(outcome.failure.step, 'activate');
+  assert.equal(outcome.failure.retriable, true);
+  assert.equal(client.failCalls[0].payload.code, 'ROUTE_VERIFY_FAILED');
+  assert.equal(client.failCalls[0].payload.step, 'activate');
+  assert.equal(client.completeCalls.length, 0);
+  const restored = await fs.readFile(path.join(traefikDir, `${ENV_ID}.yml`), 'utf8');
+  assert.ok(restored.includes('- url: http://172.28.0.99:8080'), `prev route restored, got:\n${restored}`);
+  assert.ok(docker.containers.has('prev-1'), 'previous container untouched');
+  assert.equal(docker.containers.size, 1, 'new container cleaned up');
+  assert.ok(!docker.containers.has(docker.startCalls[0]?.id));
+});
+
+test('DF-025 verify failure without previous: env config removed, new container cleaned', async () => {
+  const docker = new FakeDockerRuntime();
+  const { deps, traefikDir } = makeDeps({
+    docker,
+    verifyRoute: async () => {
+      throw new DeployError('TRAFFIC_SWITCH_FAILED', 'Verifying the activated route failed.', { step: 'activate', retriable: false });
+    },
+  });
+  const client = new FakeClient();
+
+  const outcome = await runJob({ job: makeJob(), client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.failure.code, 'TRAFFIC_SWITCH_FAILED');
+  assert.equal(outcome.failure.step, 'activate');
+  assert.equal(client.completeCalls.length, 0);
+  await assert.rejects(() => fs.stat(path.join(traefikDir, `${ENV_ID}.yml`)), /ENOENT/);
+  assert.equal(docker.containers.size, 0, 'new container cleaned up');
+});
+
+test('DF-025/H2 complete 409 STATE_CONFLICT -> route config removed BEFORE new container cleaned', async () => {
+  const docker = new FakeDockerRuntime();
+  const { deps, traefikDir } = makeDeps({ docker });
+  const client = new FakeClient({ completeError: new StateConflictError('slot mismatch') });
+
+  const outcome = await runJob({ job: makeJob(), client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.status, 'failed');
+  assert.equal(outcome.failure.code, 'TRAFFIC_SWITCH_FAILED');
+  assert.equal(outcome.failure.step, 'activate');
+  assert.equal(client.completeCalls.length, 1);
+  assert.equal(client.failCalls.length, 1);
+  assert.equal(client.failCalls[0].payload.code, 'TRAFFIC_SWITCH_FAILED');
+  assert.equal(client.failCalls[0].payload.step, 'activate');
+  // activate succeeded was reported before complete (server ordering pin);
+  // the failed step report is skipped for an already-succeeded step.
+  assert.ok(stepSummary(client).includes('activate:succeeded'));
+  assert.ok(!stepSummary(client).includes('activate:failed'));
+  // H2 invariant: route no longer targets the new container before cleanup.
+  await assert.rejects(() => fs.stat(path.join(traefikDir, `${ENV_ID}.yml`)), /ENOENT/);
+  assert.equal(docker.containers.size, 0, 'new container cleaned up after conflict (post-restore)');
+});
+
+test('H2: complete transient 500 twice then success -> completed, NO restore, route stays new', async () => {
+  const docker = new FakeDockerRuntime();
+  const sleeps = [];
+  const { deps, traefikDir } = makeDeps({
+    docker,
+    extraDeps: { sleep: async (ms) => { sleeps.push(ms); } },
+  });
+  const transient = () => new HttpError('Control plane request failed.', { status: 500, code: 'HTTP_500' });
+  const client = new FakeClient({ completeErrors: [transient(), transient()] });
+
+  const outcome = await runJob({ job: makeJob(), client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.status, 'completed');
+  assert.equal(client.completeCalls.length, 3, '3 attempts total');
+  assert.deepEqual(sleeps, [1000, 2000], 'backoff between attempts');
+  assert.equal(client.failCalls.length, 0);
+  const written = await fs.readFile(path.join(traefikDir, `${ENV_ID}.yml`), 'utf8');
+  assert.ok(written.includes('- url: http://172.28.0.2:8080'), 'route still targets the NEW container (no restore)');
+  assert.equal(docker.containers.size, 1);
+});
+
+test('H2: complete 409 with previous -> route restored to prev BEFORE new container cleaned', async () => {
+  const docker = new FakeDockerRuntime();
+  seedPrevious(docker, { createdAt: new Date(Date.now() - 60 * 1000).toISOString() });
+  const { deps, traefikDir } = makeDeps({ docker });
+  const client = new FakeClient({ completeError: new StateConflictError('slot mismatch') });
+
+  const outcome = await runJob({ job: previousBlueJob(), client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.failure.code, 'TRAFFIC_SWITCH_FAILED');
+  assert.equal(outcome.failure.step, 'activate');
+  const restored = await fs.readFile(path.join(traefikDir, `${ENV_ID}.yml`), 'utf8');
+  assert.ok(restored.includes('- url: http://172.28.0.99:8080'), 'prev route restored before cleanup');
+  assert.ok(docker.containers.has('prev-1'), 'previous intact');
+  assert.equal(docker.containers.size, 1, 'only prev remains (new cleaned after restore)');
+  assert.equal(client.completeCalls.length, 1, 'definitive 409 is never retried');
+});
+
+test('H2: activate-succeeded report transient failure retried once, then completes', async () => {
+  const docker = new FakeDockerRuntime();
+  const { deps } = makeDeps({ docker });
+  const client = new FakeClient({
+    stepFailures: [{
+      step: 'activate',
+      status: 'succeeded',
+      error: new HttpError('Control plane request failed.', { status: 503, code: 'HTTP_503' }),
+    }],
+  });
+
+  const outcome = await runJob({ job: makeJob(), client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.status, 'completed');
+  const succeededAttempts = client.stepAttempts.filter(
+    (c) => c.payload.step === 'activate' && c.payload.status === 'succeeded',
+  );
+  assert.equal(succeededAttempts.length, 2, 'report retried exactly once');
+  assert.equal(client.completeCalls.length, 1);
+  assert.equal(client.failCalls.length, 0);
+});
+
+test('H1: aged previous SURVIVES a failed deploy (retention runs only post-complete)', async () => {
+  const docker = new FakeDockerRuntime();
+  seedPrevious(docker); // aged way beyond retention
+  const { deps, traefikDir } = makeDeps({
+    docker,
+    verifyRoute: async () => {
+      throw new DeployError('ROUTE_VERIFY_FAILED', 'Verifying the activated route failed.', { step: 'activate', retriable: true });
+    },
+  });
+  const client = new FakeClient();
+
+  const outcome = await runJob({ job: previousBlueJob(), client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.status, 'failed');
+  assert.ok(docker.containers.has('prev-1'), 'aged prev intact after failed deploy (I-10)');
+  assert.ok(!docker.stopCalls.some((c) => c.id === 'prev-1'), 'prev never stopped');
+  const restored = await fs.readFile(path.join(traefikDir, `${ENV_ID}.yml`), 'utf8');
+  assert.ok(restored.includes('- url: http://172.28.0.99:8080'), 'route restored to surviving prev');
+});
+
+test('M2: previous without exposed ports -> config file removed on restore', async () => {
+  const docker = new FakeDockerRuntime();
+  seedPrevious(docker, { exposedPorts: [] });
+  const { deps, traefikDir } = makeDeps({
+    docker,
+    verifyRoute: async () => {
+      throw new DeployError('ROUTE_VERIFY_FAILED', 'Verifying the activated route failed.', { step: 'activate', retriable: true });
+    },
+  });
+  const client = new FakeClient();
+
+  const outcome = await runJob({ job: previousBlueJob(), client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.failure.code, 'ROUTE_VERIFY_FAILED');
+  await assert.rejects(() => fs.stat(path.join(traefikDir, `${ENV_ID}.yml`)), /ENOENT/);
+  assert.ok(docker.containers.has('prev-1'), 'prev container itself untouched');
+});
+
+function seedPrevious(docker, overrides = {}) {
+  docker.seedContainer({
+    id: 'prev-1',
+    name: `df-${ENV_SHORT}-blue`,
+    imageUri: `registry:5000/acme/api@${DIGEST}`,
+    network: NETWORK_NAME,
+    running: true,
+    ipAddress: '172.28.0.99',
+    exposedPorts: [8080],
+    createdAt: new Date(Date.now() - 10000 * 1000).toISOString(),
+    labels: {
+      'deployflow.managed': 'true',
+      'deployflow.organization': '0192f0c4-5555-4666-8777-88889999aaaa',
+      'deployflow.environment': ENV_ID,
+      'deployflow.slot': 'blue',
+    },
+    ...overrides,
+  });
+}
+
+test('DF-025c retention: aged previous (> retention) removed AFTER successful complete', async () => {
+  const docker = new FakeDockerRuntime();
+  seedPrevious(docker);
+  const { deps } = makeDeps({ docker });
+  const client = new FakeClient();
+
+  const outcome = await runJob({ job: previousBlueJob(), client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.status, 'completed');
+  assert.ok(docker.stopCalls.some((c) => c.id === 'prev-1'), 'aged prev stopped');
+  assert.ok(docker.removeCalls.some((c) => c.id === 'prev-1' && c.force === true), 'aged prev removed');
+  assert.ok(!docker.containers.has('prev-1'));
+  assert.equal(docker.containers.size, 1, 'only the new container remains');
+});
+
+test('DF-025c retention: young previous (within retention) is kept', async () => {
+  const docker = new FakeDockerRuntime();
+  seedPrevious(docker, { createdAt: new Date(Date.now() - 60 * 1000).toISOString() });
+  const { deps } = makeDeps({ docker });
+  const client = new FakeClient();
+
+  const outcome = await runJob({ job: previousBlueJob(), client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.status, 'completed');
+  assert.ok(docker.containers.has('prev-1'), 'young prev kept as rollback target');
+  assert.ok(!docker.stopCalls.some((c) => c.id === 'prev-1'));
+  assert.equal(docker.containers.size, 2);
+});
+
+test('DF-025c retention: label-mismatch previous is kept even when aged', async () => {
+  const docker = new FakeDockerRuntime();
+  seedPrevious(docker, {
+    labels: {
+      'deployflow.managed': 'true',
+      'deployflow.environment': 'some-other-environment',
+      'deployflow.slot': 'blue',
+    },
+  });
+  const { deps } = makeDeps({ docker });
+  const client = new FakeClient();
+
+  const outcome = await runJob({ job: previousBlueJob(), client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.status, 'completed');
+  assert.ok(docker.containers.has('prev-1'), 'foreign/old prev untouched');
+  assert.ok(!docker.stopCalls.some((c) => c.id === 'prev-1'));
+});
+
+test('DF-025c retention: stop failure is swallowed, job still completes', async () => {
+  const docker = new FakeDockerRuntime({ failures: { stop: new Error('stop boom') } });
+  seedPrevious(docker);
+  const { deps, logLines } = makeDeps({ docker });
+  const client = new FakeClient();
+
+  const outcome = await runJob({ job: previousBlueJob(), client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.status, 'completed');
+  assert.ok(logLines.join('').includes('job_previous_slot_stop_failed'));
+  assert.ok(!docker.containers.has('prev-1'), 'removal still attempted after stop failure');
+});
+
+test('DF-025 strictness: invalid public_host -> INTERNAL_ERROR at pull, no pull call', async () => {
+  const docker = new FakeDockerRuntime();
+  const { deps } = makeDeps({ docker });
+  const client = new FakeClient();
+  const job = makeJob({
+    environment: { id: ENV_ID, name: 'staging', public_host: 'evil host!' },
+  });
+  const outcome = await runJob({ job, client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.failure.code, 'INTERNAL_ERROR');
+  assert.equal(outcome.failure.step, 'pull');
+  assert.equal(docker.pullCalls.length, 0);
+  assert.equal(client.completeCalls.length, 0);
+});
+
+test('DF-025 strictness: non-blue_green strategy -> INTERNAL_ERROR at pull', async () => {
+  const docker = new FakeDockerRuntime();
+  const { deps } = makeDeps({ docker });
+  const client = new FakeClient();
+  const job = makeJob({ strategy: { type: 'rolling', slots: ['blue', 'green'], previous_release: null } });
+  const outcome = await runJob({ job, client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.failure.code, 'INTERNAL_ERROR');
+  assert.equal(outcome.failure.step, 'pull');
+  assert.equal(docker.pullCalls.length, 0);
 });

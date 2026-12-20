@@ -32,7 +32,7 @@ use Illuminate\Support\Facades\DB;
  * (worker.config_access). The response carries Cache-Control: no-store
  * (set by the controller).
  *
- * @return array{env: array<string, string>, health: array<string, mixed>, container_port: int}
+ * @return array{env: object, health: array<string, mixed>, container_port: int}
  */
 final class GetJobConfig
 {
@@ -43,7 +43,7 @@ final class GetJobConfig
     ) {}
 
     /**
-     * @return array{env: array<string, string>, health: array<string, mixed>, container_port: int}
+     * @return array{env: object, health: array<string, mixed>, container_port: int}
      */
     public function execute(Worker $worker, string $jobId): array
     {
@@ -113,7 +113,9 @@ final class GetJobConfig
                 );
 
                 return [
-                    'env' => $env,
+                    // (object): an empty env must encode as JSON {} not []
+                    // (config-response contract: env is an object).
+                    'env' => (object) $env,
                     'health' => $health,
                     'container_port' => $containerPort,
                 ];

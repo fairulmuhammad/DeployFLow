@@ -365,6 +365,11 @@ From blueprint §14, plus local additions:
   deployment agent (`probeHealth`: grace + retries×interval, per-attempt timeouts, manual redirects,
   `HEALTH_CHECK_FAILED`/`HEALTH_CHECK_TIMEOUT`/`PORT_NOT_LISTENING` precedence, SEC-16 path validation, timing
   caps). Gate: **135/135** (Node 22 + local), review APPROVE. Handoff: `docs/agents/DF-024-step-by-step.md`.
+- M5 in progress. DF-025 blue-green activation on `feat/DF-025-blue-green` (off `main`, PR pending): `releases`
+  table + activation transaction in deploy `/complete` (slot flip, prev→inactive, audit), agent Traefik
+  render/verify/restore + post-activation retention (I-10 ordering), env `{}` encoding fix from live E2E.
+  Gate: PHP Deployments **39 passed**, agent **162/162**, Pint **344**, PHPStan L8. Handoff:
+  `docs/agents/DF-025-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

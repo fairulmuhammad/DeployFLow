@@ -500,6 +500,21 @@ export class WorkerClient {
     return this.request('GET', `internal/jobs/${id}/config`);
   }
 
+  /**
+   * Complete a deploy/rollback job after successful activation (DF-025).
+   * Payload: `{lease_token, slot, container_id, health:{status, attempts?}}`
+   * (workers/contracts/deploy-complete.schema.json). 409 LEASE_LOST maps to
+   * LeaseLostError and 409 STATE_CONFLICT to StateConflictError via
+   * request() like every endpoint; the runner treats a conflict as an
+   * activation failure.
+   *
+   * @param {string} jobId @param {Record<string, unknown>} payload
+   */
+  async completeJob(jobId, payload) {
+    const id = encodeURIComponent(requireJobId(jobId));
+    return this.request('POST', `internal/jobs/${id}/complete`, payload);
+  }
+
   /** @param {Record<string, unknown>} [payload] */
   async workerHeartbeat(payload = {}) {
     return this.request('POST', 'internal/workers/heartbeat', payload);

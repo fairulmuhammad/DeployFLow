@@ -5,11 +5,18 @@ declare(strict_types=1);
 namespace App\Domain\Workers\Actions;
 
 use App\Application\DTOs\Workers\CompleteJobData;
+use App\Domain\Audit\Enums\AuditAction;
 use App\Domain\Deployments\Enums\DeploymentStatus;
 use App\Domain\Deployments\Enums\DeploymentStepName;
 use App\Domain\Deployments\Enums\DeploymentStepStatus;
+use App\Domain\Deployments\Enums\ReleaseSlot;
+use App\Domain\Deployments\Enums\ReleaseStatus;
 use App\Domain\Deployments\Models\DeploymentStep;
+use App\Domain\Deployments\Models\Release;
 use App\Domain\Deployments\StateMachine\DeploymentStateMachine;
+use App\Domain\Environments\Models\Environment;
+use App\Domain\Organizations\Models\Organization;
+use App\Domain\Tenancy\TenantContext;
 use App\Domain\Workers\Enums\WorkerFailureCode;
 use App\Domain\Workers\Enums\WorkerJobStatus;
 use App\Domain\Workers\Enums\WorkerJobType;
@@ -18,6 +25,7 @@ use App\Domain\Workers\Exceptions\StateConflict;
 use App\Domain\Workers\Models\Worker;
 use App\Domain\Workers\Models\WorkerJob;
 use App\Domain\Workers\Support\LeaseGuard;
+use App\Infrastructure\Audit\AuditRecorder;
 use App\Infrastructure\Registry\Exceptions\ImageReferenceInvalid;
 use App\Infrastructure\Registry\Exceptions\RegistryAuthFailed;
 use App\Infrastructure\Registry\Exceptions\RegistryUnavailable;
@@ -84,10 +92,24 @@ final class CompleteJob
         private readonly LeaseGuard $leaseGuard,
         private readonly DeploymentStateMachine $stateMachine,
         private readonly RegistryGateway $registry,
+        private readonly AuditRecorder $auditRecorder,
+        private readonly TenantContext $tenantContext,
     ) {}
 
     public function execute(Worker $worker, string $jobId, CompleteJobData $data): void
     {
+        // Deploy/rollback reports carry a slot and no image fields
+        // (deploy-complete.schema.json); build reports are unchanged.
+        if ($data->slot !== null) {
+            $this->completeDeploy($worker, $jobId, $data);
+
+            return;
+        }
+
+        if ($data->imageUri === null || $data->imageDigest === null) {
+            throw new StateConflict('A build completion requires an image uri and digest.');
+        }
+
         // (1) Parse + allow-list + cross-checks needing no DB. Malformed
         // shape, non-allowlisted host, and uri-digest != image_digest are
         // 422s. A manifest_sha256 disagreeing with image_digest is NOT
@@ -262,6 +284,200 @@ final class CompleteJob
     }
 
     /**
+     * Deploy/rollback completion (DF-025, ADR-009): the agent has
+     * pulled the digest, started the idle slot, passed health checks,
+     * and verified the traffic switch. Activation is one transaction:
+     * the previous active release (if any) goes inactive, the new
+     * release becomes active on the opposite slot (green first),
+     * the job completes, and the deployment moves
+     * health_checking -> succeeded through the state machine (event +
+     * finished_at), with a deployment.succeeded audit row. A payload
+     * slot that is not the expected idle slot is STATE_CONFLICT with
+     * no changes. Idempotent replay: a Completed job from the same
+     * worker whose release exists with the same slot and container
+     * (recorded in the audit metadata) is a 204 no-op; a mismatch is
+     * STATE_CONFLICT, another worker LEASE_LOST.
+     */
+    private function completeDeploy(Worker $worker, string $jobId, CompleteJobData $data): void
+    {
+        $slot = $data->slot;
+        $containerId = $data->containerId;
+
+        if ($slot === null || $containerId === null || $containerId === '') {
+            throw new StateConflict('A deploy completion requires a slot and container id.');
+        }
+
+        DB::transaction(function () use ($worker, $jobId, $data, $slot, $containerId): void {
+            $job = $this->leaseGuard->lockJob($jobId);
+
+            if ($job->status === WorkerJobStatus::Completed) {
+                if ($job->worker_id !== $worker->id) {
+                    throw new LeaseLost;
+                }
+
+                $completed = $this->leaseGuard->lockDeployment($job);
+
+                $isReplay = $this->tenantContext->run($completed->organization_id, function () use ($completed, $slot, $containerId): bool {
+                    $release = Release::query()
+                        ->where('deployment_id', $completed->id)
+                        ->first();
+
+                    if ($release === null || $release->slot !== $slot) {
+                        return false;
+                    }
+
+                    $rawMetadata = DB::table('audit_logs')
+                        ->where('organization_id', $completed->organization_id)
+                        ->where('action', AuditAction::DeploymentSucceeded->value)
+                        ->where('resource_type', 'Deployment')
+                        ->where('resource_id', $completed->id)
+                        ->orderBy('created_at')
+                        ->value('metadata');
+
+                    $metadata = is_string($rawMetadata) ? json_decode($rawMetadata, true) : null;
+                    $recordedContainer = is_array($metadata) ? ($metadata['container_id'] ?? null) : null;
+
+                    // Activation writes the audit row in the same
+                    // transaction, so a missing recorded container is
+                    // corrupt/pruned evidence, never an honest replay.
+                    return $recordedContainer === $containerId;
+                });
+
+                if ($isReplay === true) {
+                    return;
+                }
+
+                throw new StateConflict('The job was already completed with a different slot or container.');
+            }
+
+            if ($job->status === WorkerJobStatus::Failed || $job->status === WorkerJobStatus::Cancelled) {
+                throw new LeaseLost;
+            }
+
+            $this->leaseGuard->assertLiveLease($worker, $job, $data->leaseToken);
+
+            if ($job->job_type !== WorkerJobType::Deploy && $job->job_type !== WorkerJobType::Rollback) {
+                throw new StateConflict('Deploy completion is only supported for deploy or rollback jobs.');
+            }
+
+            $deployment = $this->leaseGuard->lockDeployment($job);
+
+            if ($deployment->isTerminal()) {
+                throw new StateConflict('The deployment is terminal.');
+            }
+
+            if ($job->status !== WorkerJobStatus::Running) {
+                throw new StateConflict('Only a running job may report completion.');
+            }
+
+            if ($deployment->status !== DeploymentStatus::HealthChecking) {
+                throw new StateConflict('Only a health_checking deployment may complete its deploy.');
+            }
+
+            if ($deployment->image_digest === null || $deployment->image_digest === ''
+                || $deployment->image_uri === null || $deployment->image_uri === '') {
+                throw new StateConflict('A deploy completion requires a persisted image uri and digest.');
+            }
+
+            $steps = DeploymentStep::query()
+                ->where('deployment_id', $deployment->id)
+                ->where('attempt', $job->attempts)
+                ->lockForUpdate()
+                ->get();
+
+            /** @var array<string, DeploymentStep> $byName */
+            $byName = [];
+
+            foreach ($steps as $step) {
+                $byName[$step->name->value] = $step;
+            }
+
+            foreach (DeploymentStepName::deploySequence() as $required) {
+                $step = $byName[$required->value] ?? null;
+
+                if (! $step instanceof DeploymentStep || $step->status !== DeploymentStepStatus::Succeeded) {
+                    throw new StateConflict('The '.$required->value.' step has not succeeded.');
+                }
+            }
+
+            $now = CarbonImmutable::now();
+
+            // Activation writes tenant-owned rows: establish the
+            // deployment's tenant (DF-022 pattern) instead of any
+            // platform bypass; the LeaseGuard locks above remain the
+            // allow-listed platform-scoped reads.
+            $this->tenantContext->run($deployment->organization_id, function () use ($job, $deployment, $slot, $containerId, $data, $now): void {
+                // Serialize concurrent activations per environment
+                // even when no active release row exists to lock yet;
+                // the partial-unique index remains the backstop, the
+                // slot check below runs under this lock.
+                $environment = Environment::query()
+                    ->where('organization_id', $deployment->organization_id)
+                    ->whereKey($deployment->environment_id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($environment === null) {
+                    throw new StateConflict('The deployment environment no longer exists.');
+                }
+
+                $activeRelease = Release::query()
+                    ->where('organization_id', $deployment->organization_id)
+                    ->where('environment_id', $deployment->environment_id)
+                    ->where('status', ReleaseStatus::Active->value)
+                    ->lockForUpdate()
+                    ->first();
+
+                $expected = $activeRelease === null ? ReleaseSlot::Green : $activeRelease->slot->opposite();
+
+                if ($slot !== $expected) {
+                    throw new StateConflict('The reported slot is not the idle slot for this environment.');
+                }
+
+                if ($activeRelease !== null) {
+                    $activeRelease->status = ReleaseStatus::Inactive;
+                    $activeRelease->deactivated_at = $now;
+                    $activeRelease->save();
+                }
+
+                Release::query()->create([
+                    'organization_id' => $deployment->organization_id,
+                    'deployment_id' => $deployment->id,
+                    'environment_id' => $deployment->environment_id,
+                    'image_uri' => $deployment->image_uri,
+                    'image_digest' => $deployment->image_digest,
+                    'slot' => $slot,
+                    'status' => ReleaseStatus::Active,
+                    'activated_at' => $now,
+                    'deactivated_at' => null,
+                ]);
+
+                $job->status = WorkerJobStatus::Completed;
+                $job->lease_token = null;
+                $job->lease_expires_at = null;
+                $job->save();
+
+                $this->stateMachine->transition($deployment, DeploymentStatus::Succeeded, $now);
+
+                $organization = Organization::query()->findOrFail($deployment->organization_id);
+                $this->auditRecorder->record(
+                    $organization,
+                    null,
+                    AuditAction::DeploymentSucceeded,
+                    'Deployment',
+                    $deployment->id,
+                    [
+                        'slot' => $slot->value,
+                        'container_id' => $containerId,
+                        'health_attempts' => $data->healthAttempts,
+                        'job_type' => $job->job_type->value,
+                    ],
+                );
+            });
+        });
+    }
+
+    /**
      * Short lease/job pre-check (step 2). Returns false when the report
      * is an idempotent completed replay that must not reach the
      * registry; true when verification may proceed.
@@ -335,6 +551,10 @@ final class CompleteJob
      */
     private function verify(CompleteJobData $data): string
     {
+        if ($data->imageUri === null || $data->imageDigest === null) {
+            return 'mismatch';
+        }
+
         for ($attempt = 1; $attempt <= self::MAX_VERIFY_ATTEMPTS; $attempt++) {
             try {
                 $resolved = $this->registry->resolveDigest($data->imageUri);

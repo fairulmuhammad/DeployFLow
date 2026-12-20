@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 
 /**
@@ -181,5 +182,13 @@ final class Deployment extends Model
     public function events(): HasMany
     {
         return $this->hasMany(DeploymentEvent::class);
+    }
+
+    /**
+     * @return HasOne<Release, $this>
+     */
+    public function release(): HasOne
+    {
+        return $this->hasOne(Release::class);
     }
 }
