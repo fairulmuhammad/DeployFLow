@@ -96,10 +96,10 @@ flowchart LR
 
 ---
 
-## 3. Current position (2026-12-17)
+## 3. Current position (2026-12-19)
 
-M0–M3 complete, M4 in progress. Everything below the DF-015 entry is merged on `main`; the handoff doc for each task
-holds the implementation detail.
+M0–M3 complete, M4 in progress. DF-015, DF-016, DF-017 and DF-018 are implemented and pushed as stacked PRs #14,
+#15, #16 and #17 (`main ← 015 ← 016 ← 017 ← 018`). The handoff doc for each task holds the implementation detail.
 
 | Task | Status | PR / commit | Handoff |
 |---|---|---|---|
@@ -112,7 +112,8 @@ holds the implementation detail.
 | Dev tooling — test database + demo seeder | Merged | #11 | `docs/TESTING.md` §1, `AGENTS.md` §6 |
 
 **DF-014 — encrypted environment variables merged (PR #13).** It was the last M3 task and unblocked M4. DF-015
-(worker contract + schemas) is implemented on `feat/DF-015-worker-contracts`.
+(worker contract + schemas) is open as PR #14, DF-016 (worker registration + heartbeat) as PR #15, and DF-017
+(job leasing + reaper) as PR #16 — stacked `main ← 015 ← 016 ← 017`. DF-018 is implemented on top of that stack.
 
 ### 3.1 Carry-over notes
 
@@ -162,9 +163,102 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - Gate: targeted Pest **61 / 416**, full Pest **399 / 1982**, Pint **208 files**, PHPStan L8, `tsc --noEmit`,
   `npm run build`, contract stub 33 cases / 0 mismatches, `composer audit` clean, `git diff --check`.
 - Deliberate gaps: no payload builders or internal endpoints yet (DF-016/017) — the harness validates manifest
-  fixtures in their place; `POST /internal/workers/heartbeat` and `POST /internal/jobs/{job}/start` were removed
-  from `API.md` §7 until DF-016/017 spec their payloads; the log `content` limit is character-based in schema
+  fixtures in their place; `POST /internal/jobs/{job}/start` was removed from `API.md` §7 until DF-017 specs its
+  payload (`workers/heartbeat` was specced by DF-016); the log `content` limit is character-based in schema
   (byte limit enforced in DF-020); digest/uri cross-field equality is asserted by the harness, not schema.
+
+**DF-016 — worker registration + heartbeat**
+- Implemented on `feat/DF-016-worker-registration`: `workers` + `worker_credentials` migration (DATA-MODEL);
+  `RegisterWorker` (bootstrap token fail-closed, 32-byte secret returned once and stored encrypted, rotation only
+  after revocation/expiry, `type` immutable, duplicate active name → `WORKER_NAME_TAKEN` 409);
+  `VerifyWorkerSignature` HMAC middleware (canonical string pinned by test, signature verified before nonce
+  consumption, per-worker nonce cache, generic `401 WORKER_UNAUTHORIZED`); `POST /internal/workers/heartbeat` +
+  schemas (offline-revival exempt from the status check, `draining` preserved); `MarkOfflineWorkers` sweep
+  scheduled every minute; registration throttled 5/min/IP, signed API 600/min/worker post-auth.
+- Gate: targeted Pest **108 / 605**, full Pest **446 / 2171**, Pint **233 files**, PHPStan L8, `tsc --noEmit`,
+  `npm run build`, contract stub 38/38, migration fresh → rollback → migrate, `git diff --check`.
+- Deliberate gaps: no revocation endpoint yet (operator action deferred; middleware honors `revoked_at` and
+  rotation is tested via seeded revocation); registration/heartbeat not audited (`AuditRecorder` requires an
+  organization — platform audit lands with DF-022); the sweep transitions only `online` → `offline` (DF-017 owns
+  lease reaping and full state reconciliation).
+
+**DF-017 — job leasing + reaper**
+- Implemented on `feat/DF-017-leasing`: `deployments` substrate pulled forward per DATA-MODEL (full columns,
+  composite FKs, partial-unique idempotency, checks; state machine remains DF-021) + `worker_jobs` (composite FK,
+  partial unique one-live-lease per `(deployment_id, job_type)`); `POST /internal/jobs/claim`
+  (`FOR UPDATE SKIP LOCKED`, worker-type eligibility ∩ declared types, capacity = min(claim, max_concurrency) −
+  live leases, draining → 204, envelope synthesized from stored payload); `POST /internal/jobs/{job}/heartbeat`
+  renewal (uniform `409 LEASE_LOST`, cancellation from `deployments.cancellation_requested_at`);
+  `ReapExpiredLeases` every 30 s (requeue + backoff `min(30·2^(attempts-1),600)` with `LEASE_EXPIRED`, else
+  `failed` + `WORKER_LOST` incl. deployment propagation).
+- Gate: targeted Pest **138 / 722**, full Pest **476 / 2288**, Pint **257 files**, PHPStan L8, `tsc --noEmit`,
+  `npm run build`, contract stub 38/38, migration fresh → rollback → migrate, `git diff --check`.
+- Deliberate gaps: no `start` endpoint (leased → running lands in DF-018; renewal/reaper already accept both
+  states); payload builders and deployment creation are DF-021/023 (tests seed `worker_jobs` rows directly);
+  claim-time schema validation is test-time only (`opis/json-schema` is dev-only — runtime validation would need
+  it promoted); full §8 reconciliation table is DF-021.
+
+**DF-018 — build worker + build-phase control plane (PR #17 open)**
+- Control plane: `deployment_steps` migration (DATA-MODEL §7, CHECKs, unique `(deployment_id, name, attempt)`),
+  `DeploymentStep` model/enums/factory + `Deployment::steps()`, partial `DeploymentStateMachine` (build-phase
+  transitions, terminal immutability, failure-code guard, `IllegalDeploymentTransition` → 409), shared `LeaseGuard`
+  (platform-scoped lock + uniform `409 LEASE_LOST`), and `POST /internal/jobs/{job}/start`, `/step`, `/fail` on the
+  DF-016 signed-route stack. `/step` enforces build-job steps `clone|build|push`, `attempt == job.attempts`,
+  predecessor-succeeded ordering, idempotent `(step,status,attempt)` repeats, metadata secret/path validation;
+  `/fail` maps unknown/out-of-stage codes to `INTERNAL_ERROR`, ignores the advisory `retriable` flag, fails the
+  deployment via the state machine, marks the reported step failed and other live steps skipped, and is idempotent
+  for terminal jobs/deployments.
+- Build worker (`workers/build-worker`, Node 22 ESM, zero dependencies, `node --test`): config validation, HMAC
+  signed HTTP client matching `WorkerRequestVerifier` byte-for-byte (pinned vector), JSON logger with redaction,
+  no-shell process runner with process-group kill on timeout/abort, mkdtemp workspace removed in `finally`, safe
+  clone at exact `commit_sha` (per-command auth header, never persisted/logged; 2 retries with 5/15 s backoff,
+  `GIT_AUTH_FAILED`/`COMMIT_NOT_FOUND`/`GIT_CLONE_FAILED`), Dockerfile/context/build-arg validation,
+  `buildctl` rootless BuildKit build to an OCI tar (`DOCKERFILE_MISSING`/`BUILD_TIMEOUT`/`BUILD_OOM`/`BUILD_FAILED`),
+  runner with 30 s heartbeat, cancel (`CANCELLED`), `LEASE_LOST` discard, step reporting, graceful SIGTERM/SIGINT.
+  DF-018 stops after `build` succeeds (job stays `building`; push/digest/`complete` is DF-019, logs DF-020).
+- Homepage overview (`HomeController` + `Home.tsx`) refreshed to show milestones/tasks (M4 in progress, PRs #14–#16
+  open, DF-018 in progress).
+- Gate: targeted (`tests/Feature/Workers` + `tests/Unit/Workers`) **198 / 1275**, full Pest **537 / 2898**, Pint
+  **284 files**, PHPStan L8 clean, `tsc --noEmit`, `npm run build`, contract stub 38/38, worker **84 / 84**,
+  migration fresh → rollback → migrate on `deployflow_test`.
+- Review: initial REQUEST CHANGES (2 HIGH, 3 MEDIUM, 2 LOW), all fixed: retry resume (`advanceTo` never moves the
+  deployment backwards, attempt-2 test), installation token moved from git argv to child-env `GIT_CONFIG_*`,
+  `CANCELLED` recorded as terminal `failed`/`CANCELLED` until DF-021 (documented + tested), `/fail` never downgrades
+  a succeeded step, segment-aware metadata traversal check, `max:64` failure codes, README/DEPLOYMENT corrections.
+- Deliberate gaps: no `complete`/logs/config endpoints (DF-019/020/022–023); `DeploymentStateMachine` is a partial
+  build-phase slice (DF-021 owns the full table, events, and I-7 outbox); no retry semantics or reaper integration
+  for worker-reported failures; `workerWithCredential()` helper still lives in `WorkerHeartbeatTest.php` so the
+  new feature files need the directory/full suite run.
+
+**DF-019 — registry push + digest capture (local, stacked on DF-018; PR pending)**
+- Control plane: `RegistryGateway` (`app/Infrastructure/Registry/`) with `RegistryReference` parsing (allowlisted
+  host checked before any network call), `LocalRegistry` (`registry:2` HTTP API, digest from
+  `Docker-Content-Digest` or sha256 of the manifest body), `GhcrRegistry` (token flow + manifest GET), and
+  `FakeRegistryGateway` for tests; bound by `deployflow.registry.driver`. `POST /internal/jobs/{job}/complete`:
+  422 `REGISTRY_NOT_ALLOWED` / `IMAGE_REFERENCE_INVALID` with no state change; registry verification outside the
+  transaction, applied only inside the lease-validated one — verified completes the job, persists
+  `image_uri`/`image_digest`, and transitions `pushing -> deploying` (state machine guard requires the digest);
+  missing/mismatched/auth/unavailable fails job + push step + deployment
+  (`DIGEST_MISMATCH`/`REGISTRY_AUTH_FAILED`/`REGISTRY_UNAVAILABLE`), no deploy job. Idempotent replay → `204`.
+  No events/outbox (DF-021, I-7). No migration: digest columns exist since DF-017.
+- Build worker: default post-build is now push + `/complete` (the DF-018 stop-after-build default is removed;
+  `deps.afterBuild` still overrides in tests). Re-runs the same `buildctl` inputs with
+  `type=image,name=<host>/<repo>:<tag>,push=true`; credentials only via a per-job `DOCKER_CONFIG` dir (0700/0600,
+  deleted in `finally`), never argv/logs. Digest read back from the registry and compared with the OCI tar's local
+  manifest digest (`index.json`, minimal ustar reader). 600 s timeout; retriable failures retry 3 times after the
+  first attempt (5/15/45 s backoff); auth/digest failures never retry. Config: `REGISTRY_HOST` (required, must
+  equal payload registry), `REGISTRY_SCHEME`, optional credentials/prefix/timeout/retries.
+- Gate (lead-run): workers feature+unit **262 passed** (incl. `JobCompleteTest`, `RegistryGatewayTest`,
+  contract harness), worker **113 / 113**, Pint **299 files**, PHPStan L8 clean. Reviewer REQUEST CHANGES
+  (CRITICAL: docker-config inside the build context could bake registry creds into the image; HIGH: worker GHCR
+  read-back lacked the Bearer flow, `GhcrRegistry` didn't bind the URI host, `/complete` didn't bind the reported
+  image to the job payload; MEDIUM/LOW: lease-before-registry ordering, CP verification retry, read-back
+  timeout/body cap, streamed tar reads, classification regexes, redirect/scheme hardening, pushing-status assert)
+  — all fixed in a second round and re-verified. Full-suite note: on this host's
+  container mount, unrelated pre-existing failures (e.g. `TenantIsolationTest`) reproduce identically on clean
+  DF-018 HEAD — environment artifact, not DF-019.
+- Deliberate gaps: no `/logs` (DF-020), no events/outbox/deploy dispatch (DF-021), no `ghcr` credentials required
+  in dev (anonymous token attempt only when unconfigured).
 
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.
@@ -290,9 +384,9 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - 018e: step reporting + log streaming to the control plane.
 - Exit: FT-01…05; workspace removed in all paths.
 
-**DF-019 — Registry**
+**DF-019 — Registry (implemented locally, stacked on DF-018)**
 - `RegistryGateway` (local registry, GHCR), push by tag, read digest from registry, allowlist, bounded retries.
-- Exit: FT-06/07; digest stored and validated.
+- Exit: FT-06/07; digest stored and validated. See §3 DF-019 snapshot and `docs/agents/DF-019-step-by-step.md`.
 
 **DF-020 — Logs**
 - Chunk upload, sequence/idempotency, S3 write, index row, double redaction, retention job.

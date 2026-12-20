@@ -38,6 +38,7 @@ Never invent a code at the call site. Add it here first (I-14), then use it.
 | `LEASE_LOST` | 409 | Worker no longer holds the lease | Stop work, discard |
 | `JOB_NOT_CLAIMABLE` | 409 | Job taken/cancelled/not for this worker | Claim another |
 | `WORKER_UNAUTHORIZED` | 401 | Bad worker signature/credential | Re-register |
+| `WORKER_NAME_TAKEN` | 409 | Worker name already registered with an active credential (or different immutable type) | Revoke the old credential first, or pick another name |
 | `INTERNAL_ERROR` | 500 | Unexpected | Retry with backoff; report with request ID |
 
 Validation errors keep Laravel's shape but under `error.details`:

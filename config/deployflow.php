@@ -31,6 +31,7 @@ return [
         'username' => env('REGISTRY_USERNAME'),
         'password' => env('REGISTRY_PASSWORD'),
         'push_retries' => (int) env('REGISTRY_PUSH_RETRIES', 3),
+        'scheme' => env('REGISTRY_SCHEME'),
         'allowed_hosts' => array_values(array_filter(array_map(
             static fn (string $host): string => trim($host),
             explode(',', is_string($allowedHosts) ? $allowedHosts : 'registry.local:5000'),
@@ -54,6 +55,8 @@ return [
         'lease_seconds' => (int) env('WORKER_LEASE_SECONDS', 90),
         'heartbeat_seconds' => (int) env('WORKER_HEARTBEAT_SECONDS', 30),
         'offline_after_seconds' => (int) env('WORKER_OFFLINE_AFTER_SECONDS', 60),
+        'reaper_interval_seconds' => (int) env('WORKER_REAPER_INTERVAL_SECONDS', 30),
+        'cancellation_ack_seconds' => (int) env('WORKER_CANCELLATION_ACK_SECONDS', 120),
     ],
 
     'limits' => [

@@ -59,7 +59,30 @@ Rules:
 - `type` is immutable after registration.
 - `worker_secret` is returned **once**, stored encrypted server-side, and never retrievable again.
 - Bootstrap token comes from `WORKER_BOOTSTRAP_TOKEN` (env/secret store), rotatable, rate-limited 5/min/IP.
-- Re-registration with the same name requires operator revocation of the old credential.
+- Re-registration with the same name requires the old credential to be revoked or expired (operator revocation, or
+  natural expiry); rotation then issues a fresh secret on the same `worker_id`. `type` stays immutable.
+
+### Worker heartbeat
+
+```http
+POST /internal/workers/heartbeat
+X-Worker-*: ... (§3)
+Content-Type: application/json
+
+{"version": "0.2.0", "capabilities": {"buildkit": "rootless"}, "labels": {"host": "df-host-1"}, "max_concurrency": 2}
+```
+
+- Body fields are all optional (schemas: `worker-heartbeat-request/response.schema.json`, DF-016): an empty body is
+  a pure liveness heartbeat; present fields refresh the stored registration values. `type` and `name` are not
+  accepted here — identity comes from `X-Worker-Id`.
+- Updates `last_heartbeat_at`. An `offline` worker returns to `online` (STATE-MACHINES); a `draining` worker stays
+  `draining`. This endpoint is exempt from the §3 `status != offline` check — a heartbeat is how an offline worker
+  returns. Revoked or expired credentials still fail with `401`.
+- Response `200`: `{data: {worker_id, status, last_heartbeat_at}, meta}`.
+- Workers heartbeat every 30 s (`deployflow.workers.heartbeat_seconds`); the offline sweep marks `online` workers
+  stale for over `offline_after_seconds` (60 s) as `offline` (DF-016 sweep; DF-017 owns lease reaping).
+- Heartbeats are not audited (high frequency); registration revocation/rotation will be audited with the
+  platform-admin surface.
 
 ---
 
@@ -84,11 +107,14 @@ NONCE
 SHA256_HEX(RAW_BODY)
 ```
 
-- `PATH` is the request path only (no query string; internal endpoints use none).
+- `PATH` is the request path only, without a leading slash (e.g. `internal/jobs/claim`; pinned by DF-016 tests),
+  and no query string (internal endpoints use none).
 - `RAW_BODY` is the exact bytes sent; empty body hashes as `e3b0c442...b855`.
 - `signature = hex(HMAC_SHA256(worker_secret, canonical))`.
-- Server checks: credential exists and not revoked/expired → skew ≤ 300 s → nonce unseen (Redis `SET NX EX 600`) →
-  `hash_equals` compare → worker `status != offline` → lease ownership when applicable.
+- Server checks: credential exists and not revoked/expired → skew ≤ 300 s → `hash_equals` compare → nonce unseen
+  (Redis `SET NX EX 600`, keyed by the canonical worker id) → worker `status != offline` → lease ownership when
+  applicable. The nonce is consumed only after signature verification succeeds, so failed attempts cannot burn a
+  victim worker's nonces (DF-016).
 - Every failure returns `401 WORKER_UNAUTHORIZED` with no detail about which check failed.
 - Clocks must be NTP-synced. A worker with persistent skew fails registration health checks.
 
@@ -108,6 +134,21 @@ POST /internal/jobs/claim
 - Marks `leased`, sets `worker_id`, `lease_token`, `lease_expires_at = now() + 90s`, `attempts += 1`.
 - Returns `200` with the full job payload, or `204` with no body when nothing is claimable.
 - Never returns a job of a type the worker did not declare.
+
+### Job start acknowledgement (DF-018)
+
+```http
+POST /internal/jobs/{job}/start
+{"lease_token": "..."}
+```
+
+- Lease-guarded like every job callback (I-12): any mismatch is `409 LEASE_LOST`.
+- Build jobs only. Moves the job `leased -> running` and the deployment `queued -> cloning` (same-state repeats are
+  idempotent `204`), then seeds the attempt's steps: `clone` running, `build` and `push` queued.
+- Retry/resume (attempt > 1, e.g. after a reaped crash): the deployment may already be `cloning`, `building`, or
+  `pushing`. Start then only advances the deployment forward (never backwards) and seeds the new attempt's steps; the
+  job's `attempts` counter is the step `attempt` for the new rows.
+- `204` on success. A terminal deployment or an out-of-slice state is `409 STATE_CONFLICT` (no change).
 
 ```json
 {
@@ -214,6 +255,38 @@ POST /internal/jobs/{job}/complete
 Server verifies: digest format, registry host allowlist, digest belongs to the pushed manifest (worker also reports
 `manifest_sha256` optionally). Mismatch → `DIGEST_MISMATCH`, deployment fails.
 
+Implemented completion rules (DF-019, build jobs):
+- `204` on success. A short lease pre-check runs **before** any registry call (a completed-job replay returns
+  `204` without contacting the registry; wrong lease/worker is `409 LEASE_LOST` with zero registry traffic), then
+  verification runs against the registry (`RegistryGateway`) outside the main transaction and changes no state;
+  only the lease-validated transaction applies the outcome. The reported host/repository must match the job
+  payload's `image.registry`/`image.repository` when present, else `422 IMAGE_REFERENCE_INVALID` (no state
+  change). Transient `REGISTRY_UNAVAILABLE` during verification is retried by the control plane (3 attempts,
+  short backoff) before failing terminally.
+- `422` with no state change for malformed references, a non-allowlisted registry host
+  (`REGISTRY_NOT_ALLOWED`), or an `image_uri` digest that disagrees with `image_digest`
+  (`IMAGE_REFERENCE_INVALID`). Shape, unknown fields, duplicate steps, and non-`succeeded` step statuses are also
+  `422`.
+- A missing/mismatched registry digest, or a `manifest_sha256` that disagrees with the registry digest, fails the
+  job, the push step (even if it already reported `succeeded` — verification invalidates it), and the deployment
+  with `DIGEST_MISMATCH`; registry auth failure / unavailability fail the same way with `REGISTRY_AUTH_FAILED` /
+  `REGISTRY_UNAVAILABLE`. No deploy job is created. An incomplete reported step set, or DB steps other than
+  clone/build succeeded with push running-or-succeeded, is `409 STATE_CONFLICT`.
+- Verified: job `completed` (lease cleared), push step `succeeded`, `deployments.image_uri`/`image_digest`
+  persisted, deployment `pushing -> deploying` through `DeploymentStateMachine` (which requires a non-null
+  `image_digest`). An identical replay from the same worker is a `204` no-op; the same job completed with a
+  different digest is `409 STATE_CONFLICT`, another worker `409 LEASE_LOST`.
+- Push mechanics (worker): 600 s timeout; retriable failures (`REGISTRY_UNAVAILABLE`, `PUSH_FAILED`, timeout)
+  retry up to `REGISTRY_PUSH_RETRIES` (default 3) times after the first attempt with 5/15/45 s backoff;
+  `REGISTRY_AUTH_FAILED` and `DIGEST_MISMATCH` never retry. The worker reads the digest back from the registry
+  (`GET /v2/<repo>/manifests/<tag>`) and compares it with the local OCI tar manifest digest; registry credentials
+  are supplied only through a per-job `DOCKER_CONFIG` directory created with `mkdtemp` **outside** the workspace
+  (never inside the build context, so `COPY . .` cannot bake credentials into the image), never argv/logs. The
+  read-back supports the Bearer challenge flow (GHCR) as well as Basic/anonymous registries, with a per-request
+  timeout and a 1 MiB body cap.
+- Nothing is written to `deployment_events` or the outbox, and no deploy job is dispatched, in this slice
+  (DF-021, I-7).
+
 ---
 
 ## 6. Deploy and rollback job payload
@@ -317,6 +390,23 @@ Mapping worker step names → deployment steps:
 The server validates order and rejects out-of-order reports with `409 STATE_CONFLICT`. `metadata` must not contain
 secrets or host paths.
 
+Implemented rules (DF-018):
+- Build jobs accept only `clone`, `build`, `push`; any other step name is `409 STATE_CONFLICT`.
+- The job must be `running`, `attempt` must equal `job.attempts` (the claim count), and the predecessor step must be
+  `succeeded` before the next step may report `running` (or `succeeded`/`failed`).
+- Step progression drives the deployment through the partial `DeploymentStateMachine`:
+  `build running` -> `cloning -> building`; `push running` -> `building -> pushing`. Reporting a failed step records
+  `error_code` and `finished_at` without failing the deployment (the worker follows with `fail`).
+- An exact repeat of `(step, status, attempt)` is an idempotent `204`; any other conflicting report is
+  `409 STATE_CONFLICT`.
+- Request `status` is limited to `running | succeeded | failed` by `common.schema.json#/$defs/stepStatus`; `queued`
+  and `skipped` are control-plane-owned row states (seeded on start / on failure).
+- `error_code` is required for a failed step and validated against `ERROR-CODES.md` (unknown -> `INTERNAL_ERROR`).
+- `metadata`: encoded JSON <= 4096 bytes; rejects secret-like keys (`secret`, `token`, `password`, `credential`,
+  `authorization`, `private_key`), values that are absolute paths (leading `/` or Windows drive) and `..` traversal
+  segments (`../x`, `a/../b`, `..`) anywhere recursively (`422`). Ordinary values containing dots (e.g. `1..2`) are
+  allowed.
+
 ---
 
 ## 9. Logs
@@ -376,6 +466,19 @@ The code must exist in `docs/ERROR-CODES.md` and be valid for the step. Unknown 
 rollback job reports step-specific codes, and the control plane derives rollback failures itself; (2) retryability
 is derived from the `ERROR-CODES.md` retryable column (single PHP source: `WorkerFailureCode::isRetryable()`), so
 the worker's `retriable` field is advisory and must not drive control-plane retry decisions.
+
+Implemented failure rules (DF-018, build jobs):
+- `204` on success. A terminal job of the same worker, or a terminal deployment, returns `204` unchanged (terminal
+  states are immutable, I-6); a different worker on a terminal job gets `409 LEASE_LOST`.
+- Otherwise the job must be `running`: job -> `failed` (lease cleared), deployment -> `failed` via
+  `DeploymentStateMachine` with `failure_code`, redacted `failure_reason`, `finished_at`; the reported step ->
+  `failed` with `error_code` + `finished_at`; any other `running`/`queued` step -> `skipped` (no `finished_at`).
+- Nothing is written to `deployment_events` or the outbox in this slice (DF-021 owns events and I-7 dispatch).
+- `CANCELLED` (worker stops on `cancel_requested` or shutdown) is recorded as job `failed` and deployment
+  `failed` with `failure_code = CANCELLED` until DF-021 introduces the `cancelled` terminal state and the
+  `deployment.cancel_requested` outbox message. The job/deployment are terminal and immutable in the meantime.
+- A step that already reported `succeeded` is never downgraded by a later `fail`: the failure attaches to the next
+  non-succeeded step in the build sequence (running first, else queued) and remaining live steps are skipped.
 
 ---
 
@@ -467,4 +570,7 @@ enum, pins step vocabulary/order, and asserts digest cross-field agreement beyon
 `workers/contracts/bin/validate-fixtures.php` (CI step in the PHP job) validates the same manifest outside Laravel.
 Until DF-017, item 1 above is satisfied by the manifest fixtures (no payload builders exist yet). Strictness
 decision for v1: `additionalProperties: false` on contract objects; adding an optional field is additive but still
-requires both sides updated in the same PR.
+requires both sides updated in the same PR. **DF-017 update:** claim/renewal/reaper are implemented — stored
+`worker_jobs.payload` holds the job-specific fields and claim synthesizes the envelope (`job_id`, `lease_token`,
+`attempt`, …); claim-time schema validation is test-time only (`opis/json-schema` is dev-only; payload builders
+land with DF-021/023). Nonce consumption happens after signature verification (§3).

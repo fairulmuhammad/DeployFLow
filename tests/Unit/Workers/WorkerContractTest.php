@@ -173,6 +173,8 @@ it('ships well-formed draft 2020-12 schemas', function (string $file): void {
     'heartbeat-response.schema.json',
     'fail.schema.json',
     'config-response.schema.json',
+    'worker-heartbeat-request.schema.json',
+    'worker-heartbeat-response.schema.json',
 ]);
 
 it('validates manifest fixtures against their schemas', function (string $fixture, string $schemaFile, bool $valid, ?string $stage): void {
@@ -299,6 +301,8 @@ it('covers every schema and fixture file on disk', function (): void {
         'registration-response.schema.json',
         'rollback-job.schema.json',
         'step-report.schema.json',
+        'worker-heartbeat-request.schema.json',
+        'worker-heartbeat-response.schema.json',
     ];
 
     $onDisk = array_map('basename', glob(base_path('workers/contracts/*.schema.json')) ?: []);

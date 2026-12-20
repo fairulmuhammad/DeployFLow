@@ -121,6 +121,26 @@ jobs:
       - name: Build assets
         run: npm run build
 
+  worker:
+    name: Build worker (node --test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Syntax check
+        run: |
+          for file in workers/build-worker/src/*.js workers/build-worker/test/*.js; do
+            node --check "$file"
+          done
+
+      - name: Unit tests
+        run: node --test
+        working-directory: workers/build-worker
+
   compose:
     name: Compose configuration
     runs-on: ubuntu-latest
