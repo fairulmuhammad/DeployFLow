@@ -1,6 +1,6 @@
 # DF-024 — HTTP health gate (deployment agent)
 
-Status: **implemented locally on `feat/DF-024-health-gate` (off `main` @ `dc52f8c`), PR pending.**
+Status: **implemented locally on `feat/DF-024-health-gate` (off `main` @ `dc52f8c`), merged #27.**
 
 Read first: `docs/WORKER-CONTRACTS.md` §6 (health block), `docs/ERROR-CODES.md` §2 (health codes),
 `workers/contracts/common.schema.json` health definition.

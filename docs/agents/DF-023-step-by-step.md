@@ -1,6 +1,6 @@
 # DF-023 — deployment agent (pull by digest, container create, cleanup)
 
-Status: **implemented locally on `feat/DF-023-deployment-agent` (off `main` @ `98803c8`), PR pending.**
+Status: **implemented locally on `feat/DF-023-deployment-agent` (off `main` @ `98803c8`), merged #26.**
 
 Read first: `docs/WORKER-CONTRACTS.md` §6/§7/§8/§13, `docs/STATE-MACHINES.md` §1/§4, `docs/DEPLOYMENT.md` §6/§6.1,
 ADR-007/008/009.

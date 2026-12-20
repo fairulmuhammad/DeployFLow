@@ -351,21 +351,21 @@ From blueprint §14, plus local additions:
   ADR-022 cancellation (`cancellation_requested_at`, machine `cancelled`, reaper/FailJob propagation). Rollback
   creation rejected until DF-028. Gate: workers+deployments **308 passed**, Pint **334**, PHPStan L8. Handoff:
   `docs/agents/DF-021-step-by-step.md`.
-- M5 in progress. DF-022 agent auth groundwork on `feat/DF-022-agent-auth` (off `main`, PR pending): runtime
+- M5 in progress. DF-022 agent auth groundwork on `feat/DF-022-agent-auth` (off `main`, merged #25): runtime
   config endpoint `GET /internal/jobs/{job}/config` (lease-holder check, fail-closed `env_keys`, decrypted values
   to holder only, `worker.config_access` audit keys-only, `no-store`) + deploy/rollback generalization of
   start/step/fail (`queued -> deploying` rollback-only). Gate: Feature/Workers **162 passed**, Pint **338**,
   PHPStan L8. Handoff: `docs/agents/DF-022-step-by-step.md`.
-- M5 in progress. DF-023 deployment agent on `feat/DF-023-deployment-agent` (off `main`, PR pending): new
+- M5 in progress. DF-023 deployment agent on `feat/DF-023-deployment-agent` (off `main`, merged #26): new
   zero-dep Node service `workers/deployment-agent` (docker CLI runtime + fake, pull-by-digest w/ pull-host alias,
   env-file tmpfs lifecycle, §13 create argv, orphan reconciliation, TCP health probe, activate seam failing
   `TRAFFIC_SWITCH_FAILED` until DF-025) + compose service (socket mount, profile `workers`). Proven live against
   Docker Desktop + `registry:2`. Gate: **119/119** (Node 22 + local). Handoff: `docs/agents/DF-023-step-by-step.md`.
-- M5 in progress. DF-024 health gate on `feat/DF-024-health-gate` (off `main`, PR pending): HTTP probe in the
+- M5 in progress. DF-024 health gate on `feat/DF-024-health-gate` (off `main`, merged #27): HTTP probe in the
   deployment agent (`probeHealth`: grace + retries×interval, per-attempt timeouts, manual redirects,
   `HEALTH_CHECK_FAILED`/`HEALTH_CHECK_TIMEOUT`/`PORT_NOT_LISTENING` precedence, SEC-16 path validation, timing
   caps). Gate: **135/135** (Node 22 + local), review APPROVE. Handoff: `docs/agents/DF-024-step-by-step.md`.
-- M5 in progress. DF-025 blue-green activation on `feat/DF-025-blue-green` (off `main`, PR pending): `releases`
+- M5 in progress. DF-025 blue-green activation on `feat/DF-025-blue-green` (off `main`, merged #28): `releases`
   table + activation transaction in deploy `/complete` (slot flip, prev→inactive, audit), agent Traefik
   render/verify/restore + post-activation retention (I-10 ordering), env `{}` encoding fix from live E2E.
   Gate: PHP Deployments **39 passed**, agent **162/162**, Pint **344**, PHPStan L8. Handoff:

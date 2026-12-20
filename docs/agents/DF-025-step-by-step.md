@@ -1,6 +1,6 @@
 # DF-025 — blue-green activation (releases, slot allocation, traffic switch)
 
-Status: **implemented locally on `feat/DF-025-blue-green` (off `main` @ `cc4481a`), PR pending.**
+Status: **implemented locally on `feat/DF-025-blue-green` (off `main` @ `cc4481a`), merged #28.**
 
 Read first: `docs/STATE-MACHINES.md` §1/§5, `docs/DATA-MODEL.md` §releases, ADR-009, ADR-014,
 `workers/contracts/deploy-complete.schema.json`, `docs/WORKER-CONTRACTS.md` §6/§13.
