@@ -8,6 +8,7 @@ use App\Application\DTOs\Environments\CreateEnvironmentData;
 use App\Application\DTOs\Environments\UpdateEnvironmentData;
 use App\Domain\Applications\Actions\ListApplications;
 use App\Domain\Applications\Models\Application;
+use App\Domain\Deployments\Models\Deployment;
 use App\Domain\Environments\Actions\CreateEnvironment;
 use App\Domain\Environments\Actions\ListEnvironments;
 use App\Domain\Environments\Actions\UpdateEnvironment;
@@ -91,6 +92,7 @@ final class EnvironmentController extends Controller
             'environment' => $this->listEnvironments->summary($environment),
             'variables' => $canViewVariables ? $this->listEnvironmentVariables->execute($environment) : [],
             'can_update' => Gate::forUser($request->user())->allows('update', $environment),
+            'can_deploy' => Gate::forUser($request->user())->allows('create', [Deployment::class, $environment]),
             'can_manage_variables' => $canViewVariables
                 && Gate::forUser($request->user())->allows('upsert', [EnvironmentVariable::class, $environment]),
         ]);

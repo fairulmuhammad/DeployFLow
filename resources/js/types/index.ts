@@ -117,6 +117,104 @@ export interface EnvironmentVariableSummary {
     updated_at: string | null;
 }
 
+export type DeploymentStatus =
+    | 'queued'
+    | 'cloning'
+    | 'building'
+    | 'pushing'
+    | 'deploying'
+    | 'health_checking'
+    | 'succeeded'
+    | 'failed'
+    | 'cancelled';
+
+export interface DeploymentActor {
+    id: string;
+    name: string;
+}
+
+export interface DeploymentSummary {
+    id: string;
+    status: DeploymentStatus;
+    commit_sha: string;
+    branch: string | null;
+    trigger_type: string;
+    image_digest: string | null;
+    image_uri: string | null;
+    environment: {
+        id: string;
+        name: string;
+    };
+    actor: DeploymentActor | null;
+    failure_code: string | null;
+    created_at: string | null;
+    started_at: string | null;
+    finished_at: string | null;
+}
+
+export interface DeploymentDetail {
+    id: string;
+    status: DeploymentStatus;
+    commit_sha: string;
+    branch: string | null;
+    trigger_type: string;
+    image_digest: string | null;
+    image_uri: string | null;
+    actor: DeploymentActor | null;
+    environment: {
+        id: string;
+        name: string;
+        public_host: string | null;
+    };
+    application: {
+        id: string;
+        name: string;
+        slug: string;
+    };
+    failure_code: string | null;
+    failure_reason: string | null;
+    cancellation_requested_at: string | null;
+    created_at: string | null;
+    started_at: string | null;
+    finished_at: string | null;
+    duration_seconds: number | null;
+}
+
+export interface DeploymentStep {
+    id: string;
+    name: string;
+    attempt: number;
+    status: string;
+    started_at: string | null;
+    finished_at: string | null;
+    error_code: string | null;
+}
+
+export interface DeploymentEvent {
+    sequence: number;
+    type: string;
+    message: string | null;
+    metadata: Record<string, unknown> | null;
+    created_at: string | null;
+}
+
+export interface DeploymentRelease {
+    id: string;
+    slot: string;
+    status: string;
+    image_digest: string | null;
+    activated_at: string | null;
+}
+
+export interface Paginator<T> {
+    data: T[];
+    current_page: number;
+    last_page: number;
+    per_page: number;
+    total: number;
+    links?: Array<{ url: string | null; label: string; active: boolean }> | null;
+}
+
 export interface SharedProps {
     auth: {
         user: User | null;

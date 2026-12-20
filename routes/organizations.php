@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\ApplicationController;
+use App\Http\Controllers\DeploymentController;
 use App\Http\Controllers\DeploymentLogController;
 use App\Http\Controllers\EnvironmentController;
 use App\Http\Controllers\EnvironmentVariableController;
@@ -111,6 +112,22 @@ Route::middleware(['auth'])->group(function (): void {
 
     Route::patch('/environments/{environment}', [EnvironmentController::class, 'update'])
         ->name('environments.update');
+
+    // Deployment history + lifecycle (DF-026, docs/API.md §5). Policies are
+    // re-checked in the controller; tenant-scoped bindings 404 cross-tenant.
+    Route::get('/applications/{application}/deployments', [DeploymentController::class, 'index'])
+        ->name('deployments.index');
+
+    Route::post('/environments/{environment}/deployments', [DeploymentController::class, 'store'])
+        ->middleware('throttle:deployment-create')
+        ->name('deployments.store');
+
+    Route::get('/deployments/{deployment}', [DeploymentController::class, 'show'])
+        ->name('deployments.show');
+
+    Route::post('/deployments/{deployment}/cancel', [DeploymentController::class, 'cancel'])
+        ->middleware('throttle:deployment-cancel')
+        ->name('deployments.cancel');
 
     // Deployment log read (DF-020, docs/API.md §5). Tenant-scoped binding
     // (DeploymentRouteBinding) resolves {deployment} inside the caller's
