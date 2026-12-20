@@ -356,6 +356,11 @@ From blueprint §14, plus local additions:
   to holder only, `worker.config_access` audit keys-only, `no-store`) + deploy/rollback generalization of
   start/step/fail (`queued -> deploying` rollback-only). Gate: Feature/Workers **162 passed**, Pint **338**,
   PHPStan L8. Handoff: `docs/agents/DF-022-step-by-step.md`.
+- M5 in progress. DF-023 deployment agent on `feat/DF-023-deployment-agent` (off `main`, PR pending): new
+  zero-dep Node service `workers/deployment-agent` (docker CLI runtime + fake, pull-by-digest w/ pull-host alias,
+  env-file tmpfs lifecycle, §13 create argv, orphan reconciliation, TCP health probe, activate seam failing
+  `TRAFFIC_SWITCH_FAILED` until DF-025) + compose service (socket mount, profile `workers`). Proven live against
+  Docker Desktop + `registry:2`. Gate: **119/119** (Node 22 + local). Handoff: `docs/agents/DF-023-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

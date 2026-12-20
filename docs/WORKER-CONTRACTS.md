@@ -593,6 +593,12 @@ Traffic switching (Traefik file provider):
 - If verification fails, atomically restore the previous router config and report `ROUTE_VERIFY_FAILED`.
 
 Container names, labels, and network names are contract: the agent must not invent a different scheme.
+`<env-short>` is `substr(sha256(environment_id), 0, 16)` (hex) in both the agent and the control plane — never a
+UUID prefix (UUIDv7 prefixes are timestamps and collide across tenants). DF-023 server/agent rules implemented:
+pull by digest only with the payload host allowlisted against the agent's configured registry (an optional
+pull-host alias changes only where the daemon fetches from); pre-create reconciliation removes a same-name
+container only when its managed/environment/slot labels and image digest match; existing networks are reused
+only when their labels match the expected organization/environment.
 
 ---
 

@@ -447,12 +447,14 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - Same HMAC scheme, deploy-scoped credentials, lease ownership, config endpoint audit.
 - Exit: SEC-11/12; config access with no lease denied. See `docs/agents/DF-022-step-by-step.md`.
 
-**DF-023 — Container deployment (split into 4 PRs)**
+**DF-023 — Container deployment (implemented locally, PR pending)**
 - 023a: pull by digest only + registry allowlist.
 - 023b: container create with limits/caps/user/network; env file on tmpfs.
 - 023c: failure cleanup + idempotent reporting.
 - 023d: runtime adapter fakes for tests.
-- Exit: FT-08; no tag pull path exists.
+- Exit: FT-08; no tag pull path exists. Delivered as one PR (agent + fake runtime + compose service); the
+  `activate` step reports running then fails `TRAFFIC_SWITCH_FAILED` until DF-025. See
+  `docs/agents/DF-023-step-by-step.md`.
 
 **DF-024 — Health gate**
 - Path/port validation, retries/timeouts/grace, success status set, failure blocks activation.

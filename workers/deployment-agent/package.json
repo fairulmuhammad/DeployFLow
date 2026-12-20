@@ -1,0 +1,15 @@
+{
+  "$schema": "https://www.schemastore.org/package.json",
+  "name": "@deployflow/deployment-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DeployFlow deployment agent (Docker runtime adapter, DF-023)",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/cli.js",
+    "test": "node --test"
+  }
+}
