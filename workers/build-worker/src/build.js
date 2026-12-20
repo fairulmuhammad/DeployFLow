@@ -314,7 +314,7 @@ function isOutOfMemory(result, output) {
  *   cacheDir?: string,
  *   now?: () => number,
  * }} options
- * @returns {Promise<{ outputPath: string, durationMs: number }>}
+ * @returns {Promise<{ outputPath: string, durationMs: number, spec: ReturnType<typeof normalizeSpec> }>}
  */
 export async function buildImage(options) {
   const {
@@ -494,5 +494,7 @@ export async function buildImage(options) {
     throw new BuildError('BUILD_FAILED', 'The build command failed.', { retriable: false });
   }
 
-  return { outputPath, durationMs };
+  // `spec` is additive (DF-019): the normalized build inputs so the push
+  // phase can re-run buildctl with exactly the same frontend/locals/opts.
+  return { outputPath, durationMs, spec };
 }

@@ -1,18 +1,18 @@
 /**
- * Build worker job runner (DF-018).
+ * Build worker job runner (DF-018 + DF-019).
  *
- * Scope boundary (DF-018 vs DF-019):
  * This runner claims a build job, starts it, clones at the exact commit SHA,
- * reports the clone/build step transitions, and builds the image into an OCI
- * tar with rootless BuildKit. Pushing the image to the registry and reporting
- * the image digest (POST /complete) is DF-019.
+ * reports the clone/build step transitions, builds the image into an OCI
+ * tar with rootless BuildKit, then pushes it to the registry, reads the
+ * digest back, and completes the job (POST /complete).
  *
- * The post-build phase is intentionally an injected `deps.afterBuild`
- * strategy. When it is absent (the DF-018 default) the runner reports `build`
- * succeeded, leaves the job in `building`, and stops cleanly WITHOUT calling
- * `/complete` or `/fail`; the deployment stays `building` until DF-019 wires
- * push/digest. The ephemeral workspace (including the OCI tar) is removed in
- * the finally block, as required for every job path.
+ * The post-build phase defaults to `pushAndComplete` (src/push.js). It can
+ * be replaced for tests/extensions in two ways, which keep working:
+ * - `deps.afterBuild(context)`: full custom post-build strategy, or
+ * - `deps.pushImage(context)`: replacement for the whole push+complete flow
+ *   (same context/result contract as `pushAndComplete`).
+ * The ephemeral workspace (including the OCI tar and any docker config) is
+ * removed in the finally block, as required for every job path.
  */
 
 import os from 'node:os';
@@ -25,6 +25,26 @@ import { AuthError, LeaseLostError, StateConflictError } from './http-client.js'
 import { CancelledError, CloneError } from './errors.js';
 import { createLogger, redactString, sanitizeFailureMessage } from './logger.js';
 import { mapStepFailure, reportStep } from './steps.js';
+import { pushAndComplete } from './push.js';
+
+/**
+ * Registry secret values that must join every redaction list. Never logged.
+ *
+ * @param {any} config
+ * @returns {string[]}
+ */
+function registrySecrets(config) {
+  const secrets = [];
+  const password = typeof config?.registryPassword === 'string' ? config.registryPassword : '';
+  const username = typeof config?.registryUsername === 'string' ? config.registryUsername : '';
+  if (password) {
+    secrets.push(password);
+    if (username) {
+      secrets.push(Buffer.from(`${username}:${password}`, 'utf8').toString('base64'));
+    }
+  }
+  return secrets;
+}
 
 const CLAIM_TYPES = Object.freeze(['build']);
 const CLONE_TIMEOUT_MS = 300_000;
@@ -59,6 +79,8 @@ class LeaseLostAbort extends Error {
  *     cloneAtCommit?: typeof cloneAtCommit,
  *     buildImage?: typeof buildImage,
  *     afterBuild?: (context: any) => Promise<any>,
+ *     pushImage?: (context: any) => Promise<any>,
+ *     fetchImpl?: typeof fetch,
  *     setInterval?: typeof setInterval,
  *     clearInterval?: typeof clearInterval,
  *   },
@@ -77,6 +99,12 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     || typeof client.heartbeatJob !== 'function' || typeof client.failJob !== 'function') {
     throw new TypeError('runJob requires a worker client.');
   }
+  // The default DF-019 push flow completes the job; require completeJob up
+  // front unless a custom afterBuild/pushImage strategy replaces that flow.
+  if (typeof deps.afterBuild !== 'function' && typeof deps.pushImage !== 'function'
+    && typeof client.completeJob !== 'function') {
+    throw new TypeError('runJob requires a worker client with completeJob for the default push flow.');
+  }
 
   const tokenProvider = deps.tokenProvider;
   if (!tokenProvider || typeof tokenProvider.getInstallationToken !== 'function') {
@@ -86,7 +114,9 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
   const runFn = typeof deps.run === 'function' ? deps.run : runCommand;
   const sleepFn = typeof deps.sleep === 'function' ? deps.sleep : defaultSleep;
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
-  const log = deps.log ?? createLogger({ secrets: [config?.workerSecret].filter(Boolean) });
+  const log = deps.log ?? createLogger({
+    secrets: [config?.workerSecret, ...registrySecrets(config)].filter(Boolean),
+  });
   const createWorkspaceFn = typeof deps.createWorkspace === 'function' ? deps.createWorkspace : createWorkspace;
   const cloneFn = typeof deps.cloneAtCommit === 'function' ? deps.cloneAtCommit : cloneAtCommit;
   const buildFn = typeof deps.buildImage === 'function' ? deps.buildImage : buildImage;
@@ -124,7 +154,7 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     const basicCredential = installationToken
       ? Buffer.from(`x-access-token:${installationToken}`, 'utf8').toString('base64')
       : '';
-    return [config?.workerSecret, installationToken, basicCredential]
+    return [config?.workerSecret, installationToken, basicCredential, ...registrySecrets(config)]
       .filter((value) => typeof value === 'string' && value.length > 0);
   };
   const currentWorkspace = () => workspacePath ?? undefined;
@@ -399,9 +429,19 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     activeStep = 'push';
     assertActive();
 
-    // 5. Post-build phase is DF-019 (registry push + digest capture). The
-    // default (no afterBuild strategy) stops cleanly here: NO /complete and
-    // NO /fail. The job stays in `building` until DF-019 wires the strategy.
+    // 5. Post-build phase (DF-019): push the image by digest, read the
+    // digest back from the registry, and complete the job. `afterBuild`
+    // (full custom strategy) and `pushImage` (replacement push+complete
+    // flow) keep working for tests/extensions; the default is
+    // `pushAndComplete`. `activeStep` is already 'push', so failures and
+    // late cancellations here are attributed to (and failed as) push.
+    const trackedReportStep = async (step, status, options = {}) => {
+      if (status === 'running') startedStep = step;
+      const result = await report(step, status, options);
+      if (status === 'succeeded' && startedStep === step) startedStep = null;
+      return result;
+    };
+
     if (typeof deps.afterBuild === 'function') {
       const afterResult = await deps.afterBuild({
         job,
@@ -410,27 +450,42 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
         token: installationToken,
         buildResult,
         signal: controller.signal,
-        reportStep: (step, status, options = {}) => report(step, status, options),
+        reportStep: trackedReportStep,
         log,
         config,
       });
       assertActive();
+      const afterDigest = afterResult?.image_digest ?? afterResult?.imageDigest ?? afterResult?.digest;
       outcome = {
         status: typeof afterResult?.status === 'string' ? afterResult.status : 'completed',
         job_id: jobId,
+        ...(typeof afterDigest === 'string' ? { image_digest: afterDigest } : {}),
       };
     } else {
-      log.info('job_post_build_deferred', {
-        job_id: jobId,
-        note: 'DF-018 stops after build succeeded; push/digest are wired by DF-019',
+      const pushFlow = typeof deps.pushImage === 'function' ? deps.pushImage : pushAndComplete;
+      const pushResult = await pushFlow({
+        job,
+        client,
+        workspace: workspacePath,
+        token: installationToken,
+        buildResult,
+        spec: buildResult?.spec ?? spec,
+        config,
+        run: runFn,
+        sleep: sleepFn,
+        log,
+        signal: controller.signal,
+        reportStep: trackedReportStep,
+        fetchImpl: deps.fetchImpl,
+        secrets: currentSecrets(),
+        onOutput: typeof deps.onOutput === 'function' ? deps.onOutput : undefined,
       });
+      assertActive();
+      const imageDigest = pushResult?.image_digest ?? pushResult?.imageDigest ?? pushResult?.digest;
       outcome = {
-        status: 'building',
+        status: typeof pushResult?.status === 'string' ? pushResult.status : 'completed',
         job_id: jobId,
-        build: {
-          output_file: outputFile,
-          duration_ms: Math.round(buildDurationMs),
-        },
+        ...(typeof imageDigest === 'string' ? { image_digest: imageDigest } : {}),
       };
     }
   } catch (error) {
@@ -506,7 +561,7 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     externalSignal?.removeEventListener?.('abort', onExternalAbort);
   }
 
-  return outcome ?? { status: 'building', job_id: jobId };
+  return outcome ?? { status: 'completed', job_id: jobId };
 }
 
 /**
@@ -536,7 +591,9 @@ export async function runLoop({
   idleMs = DEFAULT_LOOP_IDLE_MS,
   errorBackoffMs = DEFAULT_LOOP_ERROR_BACKOFF_MS,
 } = {}) {
-  const log = deps.log ?? createLogger({ secrets: [config?.workerSecret].filter(Boolean) });
+  const log = deps.log ?? createLogger({
+    secrets: [config?.workerSecret, ...registrySecrets(config)].filter(Boolean),
+  });
   const sleepFn = typeof deps.sleep === 'function' ? deps.sleep : defaultSleep;
   const resolvedDeps = { ...deps, log };
   const idleDelay = Number.isFinite(idleMs) && idleMs >= 0 ? idleMs : DEFAULT_LOOP_IDLE_MS;
@@ -567,7 +624,7 @@ export async function runLoop({
       } else {
         const message = sanitizeFailureMessage(
           error instanceof Error ? error.message : 'Worker loop error.',
-          { secrets: [config?.workerSecret].filter(Boolean), fallback: 'Worker loop error.' },
+          { secrets: [config?.workerSecret, ...registrySecrets(config)].filter(Boolean), fallback: 'Worker loop error.' },
         );
         log.error('worker_loop_error', { code: error?.code ?? null, error: message });
       }

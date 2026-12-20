@@ -10,19 +10,26 @@ use App\Domain\Deployments\Models\Deployment;
 use Carbon\CarbonImmutable;
 
 /**
- * Partial DeploymentStateMachine for the DF-018 build-phase slice.
+ * Partial DeploymentStateMachine for the DF-018/DF-019 build slice.
  *
  * Owns every deployment status change added in this task. The only allowed
  * transitions are:
  *   queued   -> cloning
  *   cloning  -> building | failed
  *   building -> pushing  | failed
- *   pushing  -> failed
+ *   pushing  -> deploying | failed
+ *
+ * Guard (STATE-MACHINES §1): deploying requires a non-null image_digest
+ * (persisted by CompleteJob before the transition, I-5).
  *
  * Same-state is a no-op; terminal states (succeeded, failed, cancelled) are
  * immutable and any attempt to change throws IllegalDeploymentTransition
- * (409 STATE_CONFLICT). DF-021 completes the full STATE-MACHINES §1 table
- * (deploying, health_checking, cancelled, succeeded, events, outbox).
+ * (409 STATE_CONFLICT). DF-021 completes the remaining STATE-MACHINES §1
+ * table (health_checking, cancelled, succeeded, events, outbox).
+ *
+ * `deploying` is deliberately not in BUILD_PHASE_ORDER: advanceTo() is a
+ * build-phase-only helper, and adding deploying there would silently
+ * swallow backwards moves from deploying instead of rejecting them.
  */
 final class DeploymentStateMachine
 {
@@ -31,7 +38,7 @@ final class DeploymentStateMachine
         'queued' => ['cloning'],
         'cloning' => ['building', 'failed'],
         'building' => ['pushing', 'failed'],
-        'pushing' => ['failed'],
+        'pushing' => ['deploying', 'failed'],
     ];
 
     /**
@@ -62,6 +69,16 @@ final class DeploymentStateMachine
 
         if (! in_array($to->value, self::ALLOWED[$from->value] ?? [], true)) {
             throw new IllegalDeploymentTransition($from->value, $to->value);
+        }
+
+        // STATE-MACHINES §1 guard: deploying requires a non-null image_digest.
+        if ($to === DeploymentStatus::Deploying
+            && ($deployment->image_digest === null || $deployment->image_digest === '')) {
+            throw new IllegalDeploymentTransition(
+                $from->value,
+                $to->value,
+                'A deploying transition requires an image digest.',
+            );
         }
 
         // STATE-MACHINES §1 guard: failed requires a non-null failure_code.

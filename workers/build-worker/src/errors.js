@@ -40,6 +40,12 @@ export class BuildError extends StepError {
   }
 }
 
+export class PushError extends StepError {
+  constructor(code, message, options = {}) {
+    super(code, message, { step: 'push', ...options });
+  }
+}
+
 export class CancelledError extends StepError {
   constructor(message = 'Job was cancelled.', options = {}) {
     super('CANCELLED', message, { retriable: false, ...options });

@@ -255,6 +255,38 @@ POST /internal/jobs/{job}/complete
 Server verifies: digest format, registry host allowlist, digest belongs to the pushed manifest (worker also reports
 `manifest_sha256` optionally). Mismatch → `DIGEST_MISMATCH`, deployment fails.
 
+Implemented completion rules (DF-019, build jobs):
+- `204` on success. A short lease pre-check runs **before** any registry call (a completed-job replay returns
+  `204` without contacting the registry; wrong lease/worker is `409 LEASE_LOST` with zero registry traffic), then
+  verification runs against the registry (`RegistryGateway`) outside the main transaction and changes no state;
+  only the lease-validated transaction applies the outcome. The reported host/repository must match the job
+  payload's `image.registry`/`image.repository` when present, else `422 IMAGE_REFERENCE_INVALID` (no state
+  change). Transient `REGISTRY_UNAVAILABLE` during verification is retried by the control plane (3 attempts,
+  short backoff) before failing terminally.
+- `422` with no state change for malformed references, a non-allowlisted registry host
+  (`REGISTRY_NOT_ALLOWED`), or an `image_uri` digest that disagrees with `image_digest`
+  (`IMAGE_REFERENCE_INVALID`). Shape, unknown fields, duplicate steps, and non-`succeeded` step statuses are also
+  `422`.
+- A missing/mismatched registry digest, or a `manifest_sha256` that disagrees with the registry digest, fails the
+  job, the push step (even if it already reported `succeeded` — verification invalidates it), and the deployment
+  with `DIGEST_MISMATCH`; registry auth failure / unavailability fail the same way with `REGISTRY_AUTH_FAILED` /
+  `REGISTRY_UNAVAILABLE`. No deploy job is created. An incomplete reported step set, or DB steps other than
+  clone/build succeeded with push running-or-succeeded, is `409 STATE_CONFLICT`.
+- Verified: job `completed` (lease cleared), push step `succeeded`, `deployments.image_uri`/`image_digest`
+  persisted, deployment `pushing -> deploying` through `DeploymentStateMachine` (which requires a non-null
+  `image_digest`). An identical replay from the same worker is a `204` no-op; the same job completed with a
+  different digest is `409 STATE_CONFLICT`, another worker `409 LEASE_LOST`.
+- Push mechanics (worker): 600 s timeout; retriable failures (`REGISTRY_UNAVAILABLE`, `PUSH_FAILED`, timeout)
+  retry up to `REGISTRY_PUSH_RETRIES` (default 3) times after the first attempt with 5/15/45 s backoff;
+  `REGISTRY_AUTH_FAILED` and `DIGEST_MISMATCH` never retry. The worker reads the digest back from the registry
+  (`GET /v2/<repo>/manifests/<tag>`) and compares it with the local OCI tar manifest digest; registry credentials
+  are supplied only through a per-job `DOCKER_CONFIG` directory created with `mkdtemp` **outside** the workspace
+  (never inside the build context, so `COPY . .` cannot bake credentials into the image), never argv/logs. The
+  read-back supports the Bearer challenge flow (GHCR) as well as Basic/anonymous registries, with a per-request
+  timeout and a 1 MiB body cap.
+- Nothing is written to `deployment_events` or the outbox, and no deploy job is dispatched, in this slice
+  (DF-021, I-7).
+
 ---
 
 ## 6. Deploy and rollback job payload

@@ -63,6 +63,8 @@ const HELP_TEXT = [
   '',
   'Environment: CONTROL_PLANE_URL, WORKER_ID, WORKER_SECRET, WORKER_TYPE=build,',
   '  WORKSPACE_ROOT, GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_PATH, BUILDKIT_HOST,',
+  '  REGISTRY_HOST, REGISTRY_SCHEME, REGISTRY_USERNAME, REGISTRY_PASSWORD,',
+  '  REGISTRY_REPOSITORY_PREFIX, REGISTRY_PUSH_TIMEOUT_MS, REGISTRY_PUSH_RETRIES,',
   '  WORKER_MAX_CONCURRENCY, HEARTBEAT_INTERVAL_MS, LEASE_SECONDS, REQUEST_TIMEOUT_MS',
 ].join('\n');
 
@@ -72,10 +74,28 @@ const HELP_TEXT = [
  * @param {ReturnType<typeof loadConfig>} config
  * @param {{ stream?: { write: (chunk: string) => unknown } }} [options]
  */
+/**
+ * Registry secret values (password + base64 basic-auth blob) for redaction.
+ * Never logged.
+ *
+ * @param {ReturnType<typeof loadConfig>} config
+ * @returns {string[]}
+ */
+function registrySecrets(config) {
+  const secrets = [];
+  if (config?.registryPassword) {
+    secrets.push(config.registryPassword);
+    if (config?.registryUsername) {
+      secrets.push(Buffer.from(`${config.registryUsername}:${config.registryPassword}`, 'utf8').toString('base64'));
+    }
+  }
+  return secrets;
+}
+
 export function createRuntime(config, options = {}) {
   const log = createLogger({
     stream: options.stream,
-    secrets: [config.workerSecret],
+    secrets: [config.workerSecret, ...registrySecrets(config)],
   });
 
   const tokenProvider = createGitHubTokenProvider({
@@ -141,7 +161,8 @@ export async function main(options = {}) {
     return 2;
   }
 
-  const secrets = [config.workerSecret].filter((value) => typeof value === 'string' && value.length > 0);
+  const secrets = [config.workerSecret, ...registrySecrets(config)]
+    .filter((value) => typeof value === 'string' && value.length > 0);
   let runtime;
   try {
     const injected = Boolean(deps.log && deps.client && deps.tokenProvider);
@@ -229,6 +250,8 @@ export async function main(options = {}) {
     ...(deps.run ? { run: deps.run } : {}),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.afterBuild ? { afterBuild: deps.afterBuild } : {}),
+    ...(deps.pushImage ? { pushImage: deps.pushImage } : {}),
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     ...(deps.createWorkspace ? { createWorkspace: deps.createWorkspace } : {}),
     ...(deps.cloneAtCommit ? { cloneAtCommit: deps.cloneAtCommit } : {}),
     ...(deps.buildImage ? { buildImage: deps.buildImage } : {}),

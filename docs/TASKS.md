@@ -230,6 +230,36 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   for worker-reported failures; `workerWithCredential()` helper still lives in `WorkerHeartbeatTest.php` so the
   new feature files need the directory/full suite run.
 
+**DF-019 — registry push + digest capture (local, stacked on DF-018; PR pending)**
+- Control plane: `RegistryGateway` (`app/Infrastructure/Registry/`) with `RegistryReference` parsing (allowlisted
+  host checked before any network call), `LocalRegistry` (`registry:2` HTTP API, digest from
+  `Docker-Content-Digest` or sha256 of the manifest body), `GhcrRegistry` (token flow + manifest GET), and
+  `FakeRegistryGateway` for tests; bound by `deployflow.registry.driver`. `POST /internal/jobs/{job}/complete`:
+  422 `REGISTRY_NOT_ALLOWED` / `IMAGE_REFERENCE_INVALID` with no state change; registry verification outside the
+  transaction, applied only inside the lease-validated one — verified completes the job, persists
+  `image_uri`/`image_digest`, and transitions `pushing -> deploying` (state machine guard requires the digest);
+  missing/mismatched/auth/unavailable fails job + push step + deployment
+  (`DIGEST_MISMATCH`/`REGISTRY_AUTH_FAILED`/`REGISTRY_UNAVAILABLE`), no deploy job. Idempotent replay → `204`.
+  No events/outbox (DF-021, I-7). No migration: digest columns exist since DF-017.
+- Build worker: default post-build is now push + `/complete` (the DF-018 stop-after-build default is removed;
+  `deps.afterBuild` still overrides in tests). Re-runs the same `buildctl` inputs with
+  `type=image,name=<host>/<repo>:<tag>,push=true`; credentials only via a per-job `DOCKER_CONFIG` dir (0700/0600,
+  deleted in `finally`), never argv/logs. Digest read back from the registry and compared with the OCI tar's local
+  manifest digest (`index.json`, minimal ustar reader). 600 s timeout; retriable failures retry 3 times after the
+  first attempt (5/15/45 s backoff); auth/digest failures never retry. Config: `REGISTRY_HOST` (required, must
+  equal payload registry), `REGISTRY_SCHEME`, optional credentials/prefix/timeout/retries.
+- Gate (lead-run): workers feature+unit **262 passed** (incl. `JobCompleteTest`, `RegistryGatewayTest`,
+  contract harness), worker **113 / 113**, Pint **299 files**, PHPStan L8 clean. Reviewer REQUEST CHANGES
+  (CRITICAL: docker-config inside the build context could bake registry creds into the image; HIGH: worker GHCR
+  read-back lacked the Bearer flow, `GhcrRegistry` didn't bind the URI host, `/complete` didn't bind the reported
+  image to the job payload; MEDIUM/LOW: lease-before-registry ordering, CP verification retry, read-back
+  timeout/body cap, streamed tar reads, classification regexes, redirect/scheme hardening, pushing-status assert)
+  — all fixed in a second round and re-verified. Full-suite note: on this host's
+  container mount, unrelated pre-existing failures (e.g. `TenantIsolationTest`) reproduce identically on clean
+  DF-018 HEAD — environment artifact, not DF-019.
+- Deliberate gaps: no `/logs` (DF-020), no events/outbox/deploy dispatch (DF-021), no `ghcr` credentials required
+  in dev (anonymous token attempt only when unconfigured).
+
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.
 - `DatabaseSeeder` still uses Faker (a dev-only dependency), so plain `php artisan db:seed` cannot run inside the
@@ -354,9 +384,9 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - 018e: step reporting + log streaming to the control plane.
 - Exit: FT-01…05; workspace removed in all paths.
 
-**DF-019 — Registry**
+**DF-019 — Registry (implemented locally, stacked on DF-018)**
 - `RegistryGateway` (local registry, GHCR), push by tag, read digest from registry, allowlist, bounded retries.
-- Exit: FT-06/07; digest stored and validated.
+- Exit: FT-06/07; digest stored and validated. See §3 DF-019 snapshot and `docs/agents/DF-019-step-by-step.md`.
 
 **DF-020 — Logs**
 - Chunk upload, sequence/idempotency, S3 write, index row, double redaction, retention job.

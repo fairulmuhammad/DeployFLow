@@ -1,26 +1,34 @@
-# DeployFlow build worker (DF-018)
+# DeployFlow build worker (DF-018 + DF-019)
 
 Isolated build worker for DeployFlow. It claims `build` jobs from the control plane over the signed internal worker
-API, checks out the exact commit SHA with `git`, builds an OCI image tar with **rootless BuildKit** (`buildctl`), and
-reports step progress. Node.js 22+ ESM, **zero runtime or dev dependencies** (plain JS + JSDoc, `node:test`).
+API, checks out the exact commit SHA with `git`, builds an OCI image tar with **rootless BuildKit** (`buildctl`),
+pushes the image to the configured registry, reads the digest back, verifies it against the local OCI tar, and
+reports step progress plus `POST /internal/jobs/{job}/complete`. Node.js 22+ ESM, **zero runtime or dev dependencies** (plain JS + JSDoc, `node:test`).
 
 - Contract: `docs/WORKER-CONTRACTS.md` (§2, §3, §4, §5, §8, §10, §11, §12), `docs/ERROR-CODES.md` §2.
 - Owns `workers/build-worker/**` only. It never imports control-plane internals.
 
-## DF-018 scope boundary (important)
+## Scope boundary (DF-018 + DF-019)
 
-DF-018 ends **after `build` succeeds**. Registry push, digest capture, and `POST /internal/jobs/{job}/complete` are
-**DF-019** (and log upload is DF-020). With the default runner options there is no `afterBuild` strategy, so:
+DF-018 ends after `build` succeeds (OCI tar produced); DF-019 adds the registry push, digest read-back, and
+`POST /internal/jobs/{job}/complete` (log upload is DF-020). With the default runner options:
 
 1. `clone` is reported `running` → `succeeded`.
 2. `build` is reported `running` → `succeeded` (OCI tar produced at `<workspace>/image.oci.tar`).
-3. The runner logs `job_post_build_deferred` and returns `{ status: 'building', job_id }`.
-4. It does **not** call `/complete` and does **not** call `/fail`. The job stays in `building` until DF-019 wires the
-   push/digest/complete step (or the lease reaper reclaims it if nothing does).
-5. The ephemeral workspace is still removed in the `finally` block.
+3. `push` is reported `running`, the image is pushed by re-running `buildctl` with
+   `--output type=image,name=<host>/<repo>:<tag>,push=true`, and the digest is read back from the registry
+   (`GET /v2/<repo>/manifests/<tag>`). When the local OCI tar's `index.json` yields a manifest digest it must
+   match the registry digest, otherwise the job fails `DIGEST_MISMATCH` before any success is reported.
+4. `push` is reported `succeeded` (metadata `{duration_ms, image_digest}`) and `/complete` is called with
+   `{lease_token, image_uri, image_digest, manifest_sha256?, steps: [clone/build/push succeeded]}`. The runner
+   returns `{ status: 'completed', job_id, image_digest }`.
+5. Failures in the push phase fail the job at step `push` via `/fail`; a lost lease discards everything silently.
+   The ephemeral workspace (including the OCI tar and any docker config) is removed in the `finally` block.
 
-DF-019 plugs into `runJob({ ..., deps: { afterBuild } })`; the hook receives `{ job, client, workspace,
-buildResult, signal, reportStep, log, config }` and must push + report digest/complete (or throw a step error).
+The post-build phase can still be replaced for tests/extensions via `runJob({ ..., deps: { afterBuild } })` (full
+custom strategy) or `deps.pushImage` (replacement for the whole push+complete flow, same context/result contract
+as `pushAndComplete` in `src/push.js`). Both receive `{ job, client, workspace, buildResult, spec, signal,
+reportStep, log, config, run, sleep, fetchImpl, secrets }`.
 
 `POST /internal/jobs/{job}/start` is called before any work (job-start acknowledgement) and is implemented on the
 control plane together with `POST /step` and `POST /fail` (DF-018). If the control plane rejects the start
@@ -49,6 +57,13 @@ job state.
 | `GITHUB_APP_ID` | yes | — | Positive integer. |
 | `GITHUB_APP_PRIVATE_KEY_PATH` | yes | — | PEM RSA private key path readable by the worker. Never logged. |
 | `BUILDKIT_HOST` | yes | — (image sets `unix:///run/buildkit/buildkitd.sock`) | Rootless `unix://` or `tcp://` only. |
+| `REGISTRY_HOST` | yes | — | Bare `host[:port]` — no scheme, path, credentials, whitespace, or control chars. The job's `image.registry` must match it exactly (fail closed, `PUSH_FAILED`). |
+| `REGISTRY_SCHEME` | no | `http` for `localhost` / `*.local` / hosts containing `:5000`, else `https` | `http` or `https` only. Used for the digest read-back request. |
+| `REGISTRY_USERNAME` | no | — | Registry push username. Must be set together with `REGISTRY_PASSWORD`; no whitespace/control chars. Never logged. |
+| `REGISTRY_PASSWORD` | no | — | Registry push password. Both-or-neither with the username; no control chars. Never logged; supplied to `buildctl` only via the per-job docker config file. |
+| `REGISTRY_REPOSITORY_PREFIX` | no | — | Optional lowercase repository path prefix, validated at startup. It is **not** enforced against the job payload repository (the payload stays authoritative); it documents the expected namespace for the deployment. |
+| `REGISTRY_PUSH_TIMEOUT_MS` | no | `600000` | Integer 1..3600000 per push attempt. |
+| `REGISTRY_PUSH_RETRIES` | no | `3` | Integer 0..10 — retries **after** the first attempt (total attempts = 1 + retries), backoff 5 s / 15 s / 45 s. |
 | `WORKER_MAX_CONCURRENCY` | no | `1` | Integer 1..1000. Advertised in heartbeat; one job per process loop. |
 | `HEARTBEAT_INTERVAL_MS` | no | `30000` | Integer 1..3600000. Worker liveness heartbeat (contract: 30 s). |
 | `LEASE_SECONDS` | no | `90` | Integer 1..3600 (reserved; the server owns the actual lease TTL). |
@@ -101,6 +116,7 @@ docker run --rm \
   -v /etc/deployflow/github-app.pem:/run/secrets/github-app.pem:ro \
   -e GITHUB_APP_PRIVATE_KEY_PATH=/run/secrets/github-app.pem \
   -e BUILDKIT_HOST=unix:///run/buildkit/buildkitd.sock \
+  -e REGISTRY_HOST=registry.local:5000 \
   deployflow/build-worker:dev
 ```
 
@@ -167,6 +183,27 @@ docker run --rm \
   `.dockerignore` in the context (and `<Dockerfile>.dockerignore`) is read directly by BuildKit's dockerfile
   frontend; the worker passes the context directory unchanged and never copies or edits it. Missing Dockerfile is
   rejected (`DOCKERFILE_MISSING`) before `buildctl` is spawned.
+- **Registry push** (`src/push.js`): the job's `image.registry` must equal `REGISTRY_HOST` (case-insensitive) or the
+  push fails closed with non-retriable `PUSH_FAILED`; `image.repository`/`image.tag` are validated before any push.
+  `buildctl` is re-run with the same frontend/locals/opts as the build (the normalized `spec` returned by
+  `buildImage`) but `--output type=image,name=<host>/<repo>:<tag>,push=true`. When `REGISTRY_USERNAME`/
+  `REGISTRY_PASSWORD` are set, credentials are written to a per-job docker config created with `mkdtemp`
+  **outside the job workspace** (`<os.tmpdir()>/deployflow-docker-config-*`, lstat-verified real directory,
+  `config.json` written `wx` mode 0600, `{auths:{<host>:{auth: base64(user:pass)}}}`) and passed to `buildctl`
+  only through the child `DOCKER_CONFIG` env var — never inside the build context (a context of `.` must never
+  contain credentials that `COPY . .` could bake into the image), never in argv, logs, or error messages;
+  buildctl output is redacted (password + base64 blob) before classification/logging, and the directory is
+  deleted in a `finally` on every path (including partial setup failure). After push exit 0, the digest is read
+  back from `GET {scheme}://{host}/v2/{repo}/manifests/{tag}` under a 30 s per-request timeout (caller abort →
+  `CANCELLED`, timeout → retriable `REGISTRY_UNAVAILABLE`) with a 1 MiB body cap: on a 401 `WWW-Authenticate:
+  Bearer` challenge (e.g. GHCR) a token is exchanged at the realm (`service`/`scope` URL-encoded, Basic creds
+  presented) and the manifest retried once with `Authorization: Bearer …`; a 401 without a Bearer challenge, or
+  a 401/403 from the token endpoint, fails `REGISTRY_AUTH_FAILED`. The `Docker-Content-Digest` header wins when
+  it matches `^sha256:[0-9a-f]{64}$` (body never read), otherwise the digest is `sha256:` + SHA-256 of the
+  streamed manifest bytes. The local OCI tar's `index.json` manifest digest is read via fd header seeks (only
+  the ≤1 MiB index entry is read; the tar is never loaded whole) and must match when readable — a mismatch
+  fails `DIGEST_MISMATCH` (no retry) before push success is reported; an unreadable tar/index simply omits
+  `manifest_sha256`.
 - **Workspaces** (`src/workspace.js`): `mkdtemp` under `WORKSPACE_ROOT` (0700), never `/` or a drive root, deleted in
   `finally` on success, failure, timeout, cancel, and lease loss.
 
@@ -180,9 +217,12 @@ replaced with the step default.
 |---|---|---|
 | `clone` | `GIT_AUTH_FAILED` (auth/404/permission, no retry), `COMMIT_NOT_FOUND` (unknown SHA/`not our ref`, no retry), `GIT_CLONE_FAILED` (transient: 2 retries, backoff 5 s / 15 s) | `GIT_CLONE_FAILED` only |
 | `build` | `DOCKERFILE_MISSING` (before spawn), `BUILD_TIMEOUT` (timeout kill), `BUILD_OOM` (OOM signature / SIGKILL 137), `BUILD_FAILED` (non-zero/spec invalid) | `BUILD_TIMEOUT`, `BUILD_OOM` |
+| `push` | `REGISTRY_AUTH_FAILED` (401/403/unauthorized/access-denied signature, read-back 401 without Bearer challenge, or token-endpoint 401/403 — no retry), `DIGEST_MISMATCH` (read-back 404, or local tar digest ≠ registry digest, no retry), `REGISTRY_UNAVAILABLE` (connection/DNS/429/5xx, read-back timeout or oversized body, other token failures — retried), `PUSH_FAILED` (timeout, spawn failure, registry config mismatch, other non-zero — retried except config mismatch) | `REGISTRY_UNAVAILABLE`, `PUSH_FAILED` (retriable cases) |
 | any | `CANCELLED` (cancel request or SIGTERM, `retriable: false`) | no |
 
 Clone timeout is 300 s per attempt (WORKER-CONTRACTS §11). Build timeout is `limits.timeout_seconds` (1..3600 s).
+Push timeout is `REGISTRY_PUSH_TIMEOUT_MS` per attempt (default 600 s), with `REGISTRY_PUSH_RETRIES` retries
+(default 3) at 5 s / 15 s / 45 s backoff for retriable failures only.
 Heartbeat every `HEARTBEAT_INTERVAL_MS` renews the lease and carries `progress {step, percent}`:
 - `cancel_requested: true` → abort process group, report step `failed` + `/fail` with `CANCELLED`.
 - `409 LEASE_LOST` → abort immediately, discard results, **never** call `/fail` or `/complete`.
@@ -195,11 +235,14 @@ Heartbeat every `HEARTBEAT_INTERVAL_MS` renews the lease and carries `progress {
   cgroups or quota the workspace volume. Enforce host-level quotas on `WORKSPACE_ROOT` and configure BuildKit
   workers accordingly.
 - `build.cache` and `image` fields are accepted and validated; persistent cache export (`cache_dir`) is
-  reserved for DF-019. Best-effort BuildKit daemon cache applies.
-- The OCI tar (`image.oci.tar`) and all logs stay in the workspace/process; upload is DF-019/DF-020. Logs of
+  reserved. Best-effort BuildKit daemon cache applies.
+- The OCI tar (`image.oci.tar`) and all logs stay in the workspace/process; log upload is DF-020. Logs of
   `buildctl` output are never sent to the control plane yet (redacted `onOutput` hook is available for DF-020).
-- `POST /internal/jobs/{job}/start`, `/step`, and `/fail` are implemented in DF-018, together with `/heartbeat`,
-  `/claim`, and `/workers/heartbeat` from DF-015/016/017. `/complete` and `/logs` remain DF-019/DF-020 work.
+- `POST /internal/jobs/{job}/start`, `/step`, `/fail`, and `/complete` are implemented (DF-018 + DF-019), together
+  with `/heartbeat`, `/claim`, and `/workers/heartbeat` from DF-015/016/017. `/logs` remains DF-020 work.
+- `REGISTRY_REPOSITORY_PREFIX` is validated but deliberately not enforced against the job payload repository
+  (the control plane owns allowlist enforcement); the worker only fails closed when `image.registry` differs
+  from `REGISTRY_HOST`.
 - One job at a time per process (`runLoop` claims `capacity: 1`); scale by running more worker containers with
   distinct `WORKER_ID`s.
 
@@ -208,14 +251,15 @@ Heartbeat every `HEARTBEAT_INTERVAL_MS` renews the lease and carries `progress {
 | File | Purpose |
 |---|---|
 | `src/config.js` | Env loading + fail-closed validation (`loadConfig`). |
-| `src/errors.js` | `StepError`, `CloneError`, `BuildError`, `CancelledError`, `ConfigError`. |
+| `src/errors.js` | `StepError`, `CloneError`, `BuildError`, `PushError`, `CancelledError`, `ConfigError`. |
 | `src/logger.js` | JSON logger, redaction, host-path stripping, failure message sanitizer. |
 | `src/http-client.js` | Canonical string, HMAC signer, `WorkerClient` + error classes. |
 | `src/process.js` | No-shell `spawn` runner, bounded buffers, process-group/process-tree kill, abort-aware sleep. |
 | `src/workspace.js` | Ephemeral workspace create/cleanup. |
 | `src/github-token.js` | GitHub App RS256 JWT + cached installation token provider. |
 | `src/clone.js` | Source validation, `git init/remote/fetch/checkout/rev-parse`, retries, classification. |
-| `src/build.js` | Build spec/path/arg validation + rootless `buildctl` invocation and error mapping. |
+| `src/build.js` | Build spec/path/arg validation + rootless `buildctl` invocation and error mapping; returns the normalized `spec` for the push phase. |
+| `src/push.js` | Registry push (docker-config credentials), digest read-back + local tar verification, retries, and `pushAndComplete` (`/complete`). |
 | `src/steps.js` | Failure-code mapping, step payload builder, metadata sanitization. |
 | `src/runner.js` | `runJob`, `runOnce`, `runLoop`, heartbeat/cancel/lease-lost/cleanup handling. |
 | `src/cli.js` | Entrypoint: config, worker heartbeat, loop/once, signal shutdown. |

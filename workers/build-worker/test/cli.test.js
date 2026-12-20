@@ -9,6 +9,7 @@ const VALID_ENV = {
   GITHUB_APP_ID: '123456',
   GITHUB_APP_PRIVATE_KEY_PATH: '/run/secrets/github-app.pem',
   BUILDKIT_HOST: 'unix:///run/buildkit/buildkitd.sock',
+  REGISTRY_HOST: 'registry.local:5000',
 };
 
 function createFakeLogger() {

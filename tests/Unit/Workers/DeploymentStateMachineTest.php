@@ -24,11 +24,11 @@ function stateMachineTestAllowed(): array
         'queued' => ['cloning'],
         'cloning' => ['building', 'failed'],
         'building' => ['pushing', 'failed'],
-        'pushing' => ['failed'],
+        'pushing' => ['deploying', 'failed'],
     ];
 }
 
-it('exhaustively enforces the DF-018 transition table for every status pair', function (): void {
+it('exhaustively enforces the DF-018/DF-019 transition table for every status pair', function (): void {
     $base = CarbonImmutable::parse('2026-12-18 12:00:00');
     $this->travelTo($base);
 
@@ -45,6 +45,7 @@ it('exhaustively enforces the DF-018 transition table for every status pair', fu
                 'status' => $from->value,
                 'failure_code' => $to === DeploymentStatus::Failed ? 'BUILD_FAILED' : null,
                 'failure_reason' => null,
+                'image_digest' => $to === DeploymentStatus::Deploying ? 'sha256:'.str_repeat('a', 64) : null,
                 'started_at' => null,
                 'finished_at' => null,
             ]);
@@ -144,6 +145,41 @@ it('stamps started_at once on cloning and finished_at on failure', function (): 
     expect($persisted->status)->toBe(DeploymentStatus::Failed)
         ->and($persisted->failure_code)->toBe('GIT_CLONE_FAILED')
         ->and($persisted->finished_at?->toIso8601String())->toBe('2026-12-18T12:00:17+00:00');
+});
+
+it('allows pushing to deploying when an image digest is present', function (): void {
+    $deployment = Deployment::factory()->create(['status' => DeploymentStatus::Pushing]);
+    $deployment->image_digest = 'sha256:'.str_repeat('a', 64);
+    $deployment->save();
+
+    $machine = app(DeploymentStateMachine::class);
+    $result = $machine->transition($deployment, DeploymentStatus::Deploying);
+
+    expect($result->status)->toBe(DeploymentStatus::Deploying);
+
+    useTenant(Organization::query()->findOrFail($deployment->organization_id));
+
+    expect($deployment->fresh()->status)->toBe(DeploymentStatus::Deploying)
+        ->and($deployment->fresh()->image_digest)->toBe('sha256:'.str_repeat('a', 64));
+});
+
+it('rejects pushing to deploying without an image digest', function (): void {
+    $deployment = Deployment::factory()->create(['status' => DeploymentStatus::Pushing]);
+    $machine = app(DeploymentStateMachine::class);
+
+    try {
+        $machine->transition($deployment, DeploymentStatus::Deploying);
+        $this->fail('Expected IllegalDeploymentTransition');
+    } catch (IllegalDeploymentTransition $exception) {
+        expect($exception->failureCode())->toBe('STATE_CONFLICT')
+            ->and($exception->from)->toBe('pushing')
+            ->and($exception->to)->toBe('deploying');
+    }
+
+    useTenant(Organization::query()->findOrFail($deployment->organization_id));
+
+    expect($deployment->fresh()->status)->toBe(DeploymentStatus::Pushing)
+        ->and($deployment->fresh()->image_digest)->toBeNull();
 });
 
 it('requires a failure code to transition to failed', function (): void {

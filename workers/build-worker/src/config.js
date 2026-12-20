@@ -15,6 +15,99 @@ export const DEFAULT_BUILDKIT_HOST = 'unix:///run/buildkit/buildkitd.sock';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export const DEFAULT_REGISTRY_PUSH_TIMEOUT_MS = 600_000;
+export const DEFAULT_REGISTRY_PUSH_RETRIES = 3;
+export const DEFAULT_REGISTRY_SCHEME = 'https';
+
+const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
+export const REGISTRY_REPOSITORY_RE = /^[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*$/;
+
+/**
+ * Validate REGISTRY_HOST: a bare `host[:port]` with no scheme, path,
+ * credentials, whitespace, or control characters. Returns the lowercased
+ * host (hostnames are case-insensitive).
+ *
+ * @param {string} raw
+ * @returns {string}
+ */
+export function validateRegistryHost(raw) {
+  if (isBlank(raw)) {
+    throw new ConfigError('REGISTRY_HOST is required (e.g. registry.local:5000 or ghcr.io).');
+  }
+  const host = raw.trim();
+  if (/[\s\x00-\x1f\x7f]/.test(host)) {
+    throw new ConfigError('REGISTRY_HOST must not contain whitespace or control characters.');
+  }
+  if (host.includes('://') || host.includes('/') || host.includes('\\') || host.includes('@')
+    || host.includes('?') || host.includes('#')) {
+    throw new ConfigError('REGISTRY_HOST must be a bare host[:port] without scheme, path, or credentials.');
+  }
+  const colonParts = host.split(':');
+  if (colonParts.length > 2) {
+    throw new ConfigError('REGISTRY_HOST must be a bare host[:port].');
+  }
+  let hostname = host;
+  if (colonParts.length === 2) {
+    hostname = colonParts[0];
+    const portRaw = colonParts[1];
+    if (!/^\d+$/.test(portRaw)) {
+      throw new ConfigError('REGISTRY_HOST port must be a number.');
+    }
+    const port = Number.parseInt(portRaw, 10);
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
+      throw new ConfigError('REGISTRY_HOST port must be between 1 and 65535.');
+    }
+  }
+  if (hostname.length === 0 || hostname.length > 253) {
+    throw new ConfigError('REGISTRY_HOST must be a bare host[:port].');
+  }
+  const labels = hostname.split('.');
+  if (labels.some((label) => label.length === 0 || label.length > 63 || !HOST_LABEL_RE.test(label))) {
+    throw new ConfigError('REGISTRY_HOST must be a bare host[:port] with valid hostname labels.');
+  }
+  return host.toLowerCase();
+}
+
+/**
+ * Default registry scheme for a host: plain http only for local registries
+ * (localhost, *.local, *.test, *.internal, loopback/private IP literals),
+ * https otherwise. A port (e.g. :5000) never implies http — mirrors the
+ * control-plane LocalRegistry derivation.
+ *
+ * @param {string} host Validated `host[:port]`.
+ * @returns {'http' | 'https'}
+ */
+export function defaultRegistryScheme(host) {
+  const normalized = String(host ?? '').toLowerCase();
+  const hostname = normalized.startsWith('[')
+    ? normalized.slice(1, normalized.indexOf(']'))
+    : normalized.split(':')[0];
+  if (hostname === 'localhost'
+    || hostname.endsWith('.local')
+    || hostname.endsWith('.test')
+    || hostname.endsWith('.internal')) {
+    return 'http';
+  }
+  if (/^127\./.test(hostname) || hostname === '::1') return 'http';
+  if (/^10\./.test(hostname) || /^192\.168\./.test(hostname)) return 'http';
+  const private172 = /^172\.(\d+)\./.exec(hostname);
+  if (private172 && Number(private172[1]) >= 16 && Number(private172[1]) <= 31) return 'http';
+  return DEFAULT_REGISTRY_SCHEME;
+}
+
+/**
+ * Resolve the registry scheme: an explicit 'http'/'https' wins, otherwise
+ * the local-vs-remote default applies.
+ *
+ * @param {string} host
+ * @param {string | undefined | null} explicit
+ * @returns {'http' | 'https'}
+ */
+export function resolveRegistryScheme(host, explicit) {
+  if (explicit === 'http' || explicit === 'https') return explicit;
+  return defaultRegistryScheme(host);
+}
+
 /** @param {unknown} value */
 function isBlank(value) {
   return typeof value !== 'string' || value.trim() === '';
@@ -97,6 +190,13 @@ function readInt(env, name, defaultValue, min, max, errors) {
  *   githubAppId: string,
  *   githubAppPrivateKeyPath: string,
  *   buildkitHost: string,
+ *   registryHost: string,
+ *   registryScheme: 'http' | 'https',
+ *   registryUsername: string | null,
+ *   registryPassword: string | null,
+ *   registryRepositoryPrefix: string | null,
+ *   registryPushTimeoutMs: number,
+ *   registryPushRetries: number,
  *   maxConcurrency: number,
  *   heartbeatIntervalMs: number,
  *   leaseSeconds: number,
@@ -202,6 +302,67 @@ export function loadConfig(env = process.env) {
     errors.push(error instanceof Error ? error.message : 'BUILDKIT_HOST is invalid.');
   }
 
+  // --- Registry (DF-019 push) --------------------------------------------
+  // REGISTRY_HOST is required in DF-019 because the worker pushes by digest
+  // and fails closed when the job's image.registry does not match it.
+  let registryHost = '';
+  try {
+    registryHost = validateRegistryHost(env.REGISTRY_HOST ?? '');
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : 'REGISTRY_HOST is invalid.');
+  }
+
+  let registryScheme = '';
+  const rawRegistryScheme = typeof env.REGISTRY_SCHEME === 'string' ? env.REGISTRY_SCHEME.trim().toLowerCase() : '';
+  if (rawRegistryScheme !== '') {
+    if (rawRegistryScheme !== 'http' && rawRegistryScheme !== 'https') {
+      errors.push('REGISTRY_SCHEME must be http or https.');
+    } else {
+      registryScheme = rawRegistryScheme;
+    }
+  } else if (registryHost !== '') {
+    registryScheme = defaultRegistryScheme(registryHost);
+  }
+
+  // Registry credentials are both-or-neither and are never logged.
+  const registryUsername = typeof env.REGISTRY_USERNAME === 'string' && env.REGISTRY_USERNAME !== ''
+    ? env.REGISTRY_USERNAME
+    : null;
+  const registryPassword = typeof env.REGISTRY_PASSWORD === 'string' && env.REGISTRY_PASSWORD !== ''
+    ? env.REGISTRY_PASSWORD
+    : null;
+  if ((registryUsername === null) !== (registryPassword === null)) {
+    errors.push('REGISTRY_USERNAME and REGISTRY_PASSWORD must be set together.');
+  }
+  if (registryUsername !== null && (/[\s\x00-\x1f\x7f]/.test(registryUsername) || registryUsername.length > 1024)) {
+    errors.push('REGISTRY_USERNAME must not contain whitespace or control characters.');
+  }
+  if (registryPassword !== null && (/[\x00-\x1f\x7f]/.test(registryPassword) || registryPassword.length > 4096)) {
+    errors.push('REGISTRY_PASSWORD must not contain control characters.');
+  }
+
+  // Optional repository prefix. The job payload repository stays
+  // authoritative: the prefix is validated here but NOT enforced against
+  // the payload (see README).
+  let registryRepositoryPrefix = null;
+  const rawRegistryRepositoryPrefix = typeof env.REGISTRY_REPOSITORY_PREFIX === 'string'
+    ? env.REGISTRY_REPOSITORY_PREFIX.trim()
+    : '';
+  if (rawRegistryRepositoryPrefix !== '') {
+    if (rawRegistryRepositoryPrefix.length > 255 || !REGISTRY_REPOSITORY_RE.test(rawRegistryRepositoryPrefix)) {
+      errors.push('REGISTRY_REPOSITORY_PREFIX must be a lowercase repository path.');
+    } else {
+      registryRepositoryPrefix = rawRegistryRepositoryPrefix;
+    }
+  }
+
+  const registryPushTimeoutMs = readInt(
+    env, 'REGISTRY_PUSH_TIMEOUT_MS', DEFAULT_REGISTRY_PUSH_TIMEOUT_MS, 1, 3_600_000, errors,
+  );
+  const registryPushRetries = readInt(
+    env, 'REGISTRY_PUSH_RETRIES', DEFAULT_REGISTRY_PUSH_RETRIES, 0, 10, errors,
+  );
+
   // --- Numeric limits ----------------------------------------------------
   const maxConcurrency = readInt(env, 'WORKER_MAX_CONCURRENCY', 1, 1, 1000, errors);
   const heartbeatIntervalMs = readInt(env, 'HEARTBEAT_INTERVAL_MS', 30_000, 1, 3_600_000, errors);
@@ -221,6 +382,13 @@ export function loadConfig(env = process.env) {
     githubAppId,
     githubAppPrivateKeyPath,
     buildkitHost,
+    registryHost,
+    registryScheme: /** @type {'http' | 'https'} */ (registryScheme),
+    registryUsername,
+    registryPassword,
+    registryRepositoryPrefix,
+    registryPushTimeoutMs,
+    registryPushRetries,
     maxConcurrency,
     heartbeatIntervalMs,
     leaseSeconds,
