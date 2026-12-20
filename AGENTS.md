@@ -377,7 +377,7 @@ From blueprint §14, plus local additions:
   `docs/agents/M6-plan.md`.
 - M6 complete. DF-027 log viewer on `feat/DF-027-log-viewer` (off `main`, merged #31): same-origin log
   content proxy (`GET /deployments/{id}/logs/content`, viewer+, no-store) + `DeploymentLogViewer` on the detail
-  page (cursor pagination, step filter, follow polling, render caps). Gate: log tests **15 passed**,
+  page (cursor pagination, step filter, follow polling, render caps). Gate: log tests **19 passed**,
   tsc/build clean. Handoff: `docs/agents/DF-027-step-by-step.md`.
 - M6 complete. DF-028 rollback on `feat/DF-028-rollback` (off `main`, merged #32): creation unblocked
   (digest copied from target release, no rebuild), `POST /deployments/{id}/rollback` (default = most recent
@@ -385,7 +385,7 @@ From blueprint §14, plus local additions:
   clean. Handoff: `docs/agents/DF-028-step-by-step.md`.
 - M6 complete. DF-029 notifications on `feat/DF-029-notifications` (off `main`, merged #33): `notifications`
   table + failure funnel (FailJob/reaper/CompleteJob, deduped per user+deployment, savepoint-isolated inserts),
-  list/read endpoints + `notificationUnreadCount` shared prop, bell UI. Gate: NotificationTest **10 passed**,
+  list/read endpoints + `notificationUnreadCount` shared prop, bell UI. Gate: NotificationTest **11 passed**,
   tsc/build clean. Handoff: `docs/agents/DF-029-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by

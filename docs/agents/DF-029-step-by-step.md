@@ -23,7 +23,7 @@ Plan: `docs/agents/M6-plan.md` Chunk 5 (final M6 chunk).
 
 ## Verification
 
-- `NotificationTest` **10 passed** (one-per-member, dedupe, cancel→none, all three funnels, delivery-failure
+- `NotificationTest` **11 passed** (one-per-member, dedupe, cancel→none, all three funnels, delivery-failure
   isolation with class-only logging, own-only index, mark-read/read-all, tenant exclusion, guest redirect);
   regressions + TenantIsolationTest green (agent-run); Pint 361, PHPStan L8 clean.
 - Frontend: bell badge (aria count, hidden at 0) + Notifications page (unread highlight, mark-read → deployment,

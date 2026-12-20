@@ -3,8 +3,11 @@
 A self-hosted deployment control plane: connect a GitHub repository, build an immutable container image in an isolated
 worker, deploy it blue-green, verify health, and roll back to a previously verified release.
 
-> **Status:** M0 foundation in place — Laravel 13 control plane, Inertia/React frontend, compose stack, health
-> endpoints, and CI workflows. Identity and tenancy (M1) are next. See `docs/ROADMAP.md`.
+> **Status:** M6 complete — the full pipeline runs end to end: GitHub App + webhooks, organizations/RBAC,
+> applications/environments/encrypted variables, isolated rootless builds pushed to a registry with verified
+> digests, leased workers, blue-green deployment with HTTP health gates and Traefik switching, build-log
+> capture/viewer, one-click rollback to a verified release, and in-app failure notifications. M7 (security &
+> reliability hardening) is next. See `docs/ROADMAP.md` and `docs/TASKS.md` §3 for the per-task record.
 
 ---
 
@@ -55,15 +58,18 @@ Traefik 3 · S3-compatible log storage · Pest 4 · Larastan 8 · Trivy.
 git clone https://github.com/fairulmuhammad/DeployFlow.git
 cd DeployFlow
 cp .env.example .env
-make up        # build images, start postgres/redis/minio/registry/traefik/app/queue/horizon, run migrations
+make up        # build images, start postgres/redis/s3mock/registry/traefik/app/queue/horizon, run migrations
 make check     # lint + static analysis + tests (host: needs PHP 8.3+ with pgsql/redis extensions)
 ```
 
 Open `http://localhost:8000`. First-run: register, verify email (mail is logged locally), create an organization,
 connect the GitHub App, then create an application.
 
-Host-only workflow: `make setup` then `make dev-host`. Container services are defined in `docker-compose.yml`; no
-service mounts the Docker socket.
+Host-only workflow: `make setup` then `make dev-host`. Container services are defined in `docker-compose.yml`;
+the only service that mounts the Docker socket is the deployment agent (profile `workers`, `make workers`) —
+the control plane itself never does. Local UI development also runs the Vite dev server on the host
+(`public/hot` override), so `make dev-host` or `npm run dev` must be running for hot-reloaded assets; the
+built assets work without it.
 
 Prerequisites: Docker 27+ with BuildKit and Compose v2, `make`, and — for `make check` — PHP 8.3+ with `pgsql` and
 `redis` extensions, Composer 2, Node 24.

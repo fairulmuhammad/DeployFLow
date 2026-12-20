@@ -17,7 +17,7 @@ Plan: `docs/agents/M6-plan.md` Chunk 3.
 
 ## Verification
 
-- PHP: `DeploymentLogReadTest` **15 passed** (proxy success/422s/404s/tenant/never-logged + prior suite).
+- PHP: `DeploymentLogReadTest` **19 passed** (proxy success/422s/404s/tenant/never-logged + prior suite).
 - Frontend: `tsc --noEmit` + `npm run build` clean (no JS test runner in repo; behavior verified by code path).
 - Independent review: see PR thread.
 
