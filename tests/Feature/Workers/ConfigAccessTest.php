@@ -146,9 +146,13 @@ it('fails closed with empty env when payload env_keys is empty and silently omit
 
     // Fail-closed (DF-022 review): an empty env_keys snapshot returns NO
     // values, never "all variables".
-    getJobConfig($this, $worker, $secret, $job->id)
+    $emptyEnvResponse = getJobConfig($this, $worker, $secret, $job->id)
         ->assertOk()
         ->assertJsonPath('data.env', []);
+
+    // Raw JSON must encode env as an object ({}), not an array ([]):
+    // agents validate env as a JSON object (DF-025 E2E).
+    expect($emptyEnvResponse->getContent())->toContain('"env":{}');
 
     expect(configAccessAuditRows($job)->first()->metadata['env_keys'])->toBe([]);
     expect(configAccessAuditRows($job)->first()->metadata['worker_id'])->toBe($worker->id);

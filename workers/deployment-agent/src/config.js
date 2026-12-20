@@ -179,6 +179,10 @@ function readInt(env, name, defaultValue, min, max, errors) {
  *   maxConcurrency: number,
  *   heartbeatIntervalMs: number,
  *   requestTimeoutMs: number,
+ *   traefikDynamicDir: string,
+ *   traefikHost: string,
+ *   traefikPort: number,
+ *   slotRetentionSeconds: number,
  * }}
  */
 export function loadConfig(env = process.env) {
@@ -303,10 +307,39 @@ export function loadConfig(env = process.env) {
     errors.push('REGISTRY_PASSWORD must not contain control characters.');
   }
 
+  // --- Traefik activation (DF-025) -----------------------------------------
+  // The agent writes per-environment dynamic config into the directory
+  // Traefik watches (shared host dir in compose) and verifies the public
+  // route through TRAEFIK_HOST:TRAEFIK_PORT with a Host header.
+  let traefikDynamicDir = '/etc/traefik/dynamic';
+  const rawTraefikDir = env.TRAEFIK_DYNAMIC_DIR;
+  const candidateTraefikDir = isBlank(rawTraefikDir) ? '/etc/traefik/dynamic' : rawTraefikDir.trim();
+  if (/[\x00-\x1f\x7f]/.test(candidateTraefikDir)) {
+    errors.push('TRAEFIK_DYNAMIC_DIR must not contain control characters.');
+  } else {
+    const resolved = path.resolve(candidateTraefikDir);
+    if (resolved === path.parse(resolved).root) {
+      errors.push('TRAEFIK_DYNAMIC_DIR must not be a filesystem root.');
+    } else {
+      traefikDynamicDir = resolved;
+    }
+  }
+
+  let traefikHost = 'traefik';
+  if (!isBlank(env.TRAEFIK_HOST)) {
+    try {
+      traefikHost = validateRegistryHost(env.TRAEFIK_HOST);
+    } catch {
+      errors.push('TRAEFIK_HOST must be a bare host[:port] without scheme, path, or credentials.');
+    }
+  }
+
   // --- Numeric limits ----------------------------------------------------
   const maxConcurrency = readInt(env, 'WORKER_MAX_CONCURRENCY', 1, 1, 1000, errors);
   const heartbeatIntervalMs = readInt(env, 'HEARTBEAT_INTERVAL_MS', 30_000, 1, 3_600_000, errors);
   const requestTimeoutMs = readInt(env, 'REQUEST_TIMEOUT_MS', 15_000, 1, 300_000, errors);
+  const traefikPort = readInt(env, 'TRAEFIK_PORT', 80, 1, 65_535, errors);
+  const slotRetentionSeconds = readInt(env, 'SLOT_RETENTION_SECONDS', 900, 0, 604_800, errors);
 
   if (errors.length > 0) {
     throw new ConfigError(`Invalid worker configuration: ${errors.join(' ')}`);
@@ -326,5 +359,9 @@ export function loadConfig(env = process.env) {
     maxConcurrency,
     heartbeatIntervalMs,
     requestTimeoutMs,
+    traefikDynamicDir,
+    traefikHost,
+    traefikPort,
+    slotRetentionSeconds,
   };
 }

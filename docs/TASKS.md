@@ -460,11 +460,12 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - Path/port validation, retries/timeouts/grace, success status set, failure blocks activation.
 - Exit: FT-09; SEC-16 (path injection rejected). See `docs/agents/DF-024-step-by-step.md`.
 
-**DF-025 — Blue-green (split into 3 PRs)**
+**DF-025 — Blue-green (implemented locally, PR pending)**
 - 025a: slot allocation, naming/labels/network contract.
 - 025b: Traefik file-provider render + atomic switch + route verification + revert.
 - 025c: retention/reaper for the previous slot; activation transaction with one-active-release index.
-- Exit: FT-10/12; I-9/I-10 proven; rollback path available.
+- Exit: FT-10/12; I-9/I-10 proven; rollback path available. Delivered as one PR (backend activation + agent
+  switching); see `docs/agents/DF-025-step-by-step.md` for the live-E2E caveat.
 
 ### M6 — Visibility and recovery
 

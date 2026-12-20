@@ -210,7 +210,11 @@ required for create/remove — and a `0600`-mode-capped tmpfs at `/run/deployflo
 reports `activate` running and fails `TRAFFIC_SWITCH_FAILED` (traffic switching + completion land in DF-025);
 failure paths stop/remove the created container and unsettled orphans from crashed attempts are reconciled by
 name+labels before create. Proven live against Docker Desktop + local `registry:2` (pull-by-digest → create →
-start → inspect → cleanup through the agent's runtime).
+start → inspect → cleanup through the agent's runtime). DF-025 replaces the seam: the agent renders the
+per-environment Traefik file into the shared dynamic dir (atomic rename), verifies through the router
+(`Host: <public_host>`), restores the previous route on any post-switch failure, reports `activate` succeeded,
+and completes via the control plane's activation transaction (release slot swap; previous container retained
+until post-activation retention ages it out — never removed before verification, I-10).
 
 ---
 

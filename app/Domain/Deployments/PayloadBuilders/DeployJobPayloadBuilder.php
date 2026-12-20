@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Domain\Deployments\PayloadBuilders;
 
 use App\Domain\Applications\Models\Application;
+use App\Domain\Deployments\Enums\ReleaseStatus;
 use App\Domain\Deployments\Models\Deployment;
+use App\Domain\Deployments\Models\Release;
 use App\Domain\Environments\Models\Environment;
 use App\Domain\Secrets\Models\EnvironmentVariable;
 use App\Domain\Workers\Exceptions\StateConflict;
@@ -26,8 +28,8 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
  *    key. Values are never selected (I-4) and arrive later via the
  *    config fetch.
  *  - health timings from deployflow.health; success_statuses [200, 204].
- *  - strategy blue_green with previous_release null until releases land
- *    (DF-025).
+ *  - strategy blue_green with previous_release resolved from the
+ *    environment's active release (DF-025), or null when none exists.
  *
  * The payload also carries top-level outbox_id for consumer dedupe;
  * ClaimJob strips it before dispatch (see BuildJobPayloadBuilder).
@@ -70,6 +72,12 @@ final class DeployJobPayloadBuilder
             $healthPath = '/health';
         }
 
+        $activeRelease = Release::query()
+            ->where('organization_id', $deployment->organization_id)
+            ->where('environment_id', $environment->id)
+            ->where('status', ReleaseStatus::Active->value)
+            ->first();
+
         /** @var list<string> $envKeys */
         $envKeys = EnvironmentVariable::query()
             ->where('organization_id', $deployment->organization_id)
@@ -108,7 +116,11 @@ final class DeployJobPayloadBuilder
             'strategy' => [
                 'type' => 'blue_green',
                 'slots' => ['blue', 'green'],
-                'previous_release' => null,
+                'previous_release' => $activeRelease === null ? null : [
+                    'release_id' => $activeRelease->id,
+                    'slot' => $activeRelease->slot->value,
+                    'image_uri' => $activeRelease->image_uri,
+                ],
             ],
             'callback' => [
                 'base_url' => (string) $this->config->get('app.url', 'http://localhost'),

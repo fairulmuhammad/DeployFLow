@@ -136,3 +136,28 @@ test('numeric overrides are range-checked', () => {
   assert.throws(() => loadConfig(baseEnv({ WORKER_MAX_CONCURRENCY: '0' })), /WORKER_MAX_CONCURRENCY/);
   assert.throws(() => loadConfig(baseEnv({ HEARTBEAT_INTERVAL_MS: 'abc' })), /HEARTBEAT_INTERVAL_MS/);
 });
+
+test('DF-025 traefik + retention defaults and overrides', () => {
+  const config = loadConfig(baseEnv());
+  assert.equal(config.traefikHost, 'traefik');
+  assert.equal(config.traefikPort, 80);
+  assert.equal(config.slotRetentionSeconds, 900);
+  assert.ok(config.traefikDynamicDir.endsWith('traefik/dynamic') || config.traefikDynamicDir.endsWith('traefik\\dynamic'));
+
+  const custom = loadConfig(baseEnv({
+    TRAEFIK_HOST: 'edge-proxy',
+    TRAEFIK_PORT: '8080',
+    SLOT_RETENTION_SECONDS: '60',
+    TRAEFIK_DYNAMIC_DIR: '/run/traefik-dynamic',
+  }));
+  assert.equal(custom.traefikHost, 'edge-proxy');
+  assert.equal(custom.traefikPort, 8080);
+  assert.equal(custom.slotRetentionSeconds, 60);
+  assert.ok(custom.traefikDynamicDir.endsWith('traefik-dynamic'));
+
+  assert.throws(() => loadConfig(baseEnv({ TRAEFIK_HOST: 'http://evil/x' })), /TRAEFIK_HOST/);
+  assert.throws(() => loadConfig(baseEnv({ TRAEFIK_PORT: '0' })), /TRAEFIK_PORT/);
+  assert.throws(() => loadConfig(baseEnv({ TRAEFIK_PORT: '99999' })), /TRAEFIK_PORT/);
+  assert.throws(() => loadConfig(baseEnv({ SLOT_RETENTION_SECONDS: '-1' })), /SLOT_RETENTION_SECONDS/);
+  assert.throws(() => loadConfig(baseEnv({ SLOT_RETENTION_SECONDS: '9999999' })), /SLOT_RETENTION_SECONDS/);
+});

@@ -250,7 +250,7 @@ export function labelArgs(labels) {
  *
  * @param {unknown} parsed Parsed inspect JSON (array or single entry).
  * @param {{ network?: string, fallbackId?: string }} [options]
- * @returns {{ id: string | null, name: string | null, image: string | null, labels: Record<string, string>, ipAddress: string | null, state: string | null, running: boolean, networks: Record<string, string> }}
+ * @returns {{ id: string | null, name: string | null, image: string | null, labels: Record<string, string>, ipAddress: string | null, state: string | null, running: boolean, networks: Record<string, string>, createdAt: string | null, exposedPorts: number[] }}
  */
 export function parseInspectEntry(parsed, options = {}) {
   const entry = Array.isArray(parsed) ? parsed[0] : parsed;
@@ -279,6 +279,19 @@ export function parseInspectEntry(parsed, options = {}) {
     }
   }
   const rawName = typeof entry?.Name === 'string' ? entry.Name.replace(/^\//, '') : null;
+  /** @type {number[]} TCP ports from Config.ExposedPorts keys ("8080/tcp"). */
+  const exposedPorts = [];
+  const rawExposed = entry?.Config?.ExposedPorts;
+  if (rawExposed && typeof rawExposed === 'object') {
+    for (const key of Object.keys(rawExposed)) {
+      const match = /^(\d+)\/(tcp|sctp)$/i.exec(key) ?? /^(\d+)$/.exec(key);
+      if (match) {
+        const port = Number.parseInt(match[1], 10);
+        if (Number.isSafeInteger(port) && port >= 1 && port <= 65_535) exposedPorts.push(port);
+      }
+    }
+    exposedPorts.sort((a, b) => a - b);
+  }
   return {
     id: typeof entry?.Id === 'string' ? entry.Id : (options.fallbackId ?? null),
     name: rawName,
@@ -288,6 +301,8 @@ export function parseInspectEntry(parsed, options = {}) {
     state: typeof entry?.State?.Status === 'string' ? entry.State.Status : null,
     running: entry?.State?.Running === true,
     networks,
+    createdAt: typeof entry?.Created === 'string' ? entry.Created : null,
+    exposedPorts,
   };
 }
 
@@ -732,7 +747,7 @@ export class FakeDockerRuntime {
   /**
    * Pre-seed an existing container (orphan reconciliation tests, H2).
    *
-   * @param {{ id: string, name: string, labels?: Record<string, string>, imageUri?: string, network?: string, running?: boolean }} seed
+   * @param {{ id: string, name: string, labels?: Record<string, string>, imageUri?: string, network?: string, running?: boolean, ipAddress?: string | null, createdAt?: string | null, exposedPorts?: number[] }} seed
    * @returns {string} the seeded container id
    */
   seedContainer(seed) {
@@ -746,6 +761,9 @@ export class FakeDockerRuntime {
         labels: { ...(seed.labels ?? {}) },
       },
       running: seed.running === true,
+      ipAddress: 'ipAddress' in seed ? seed.ipAddress : undefined,
+      createdAt: 'createdAt' in seed ? seed.createdAt : null,
+      exposedPorts: Array.isArray(seed.exposedPorts) ? [...seed.exposedPorts] : [],
     });
     return id;
   }
@@ -801,7 +819,7 @@ export class FakeDockerRuntime {
     if (options.signal?.aborted) throw new CancelledError('Job was cancelled.', { step: 'deploy' });
     this._counter += 1;
     const id = `fake-${this._counter}-${spec.name}`;
-    this.containers.set(id, { id, spec, running: false });
+    this.containers.set(id, { id, spec, running: false, createdAt: new Date().toISOString() });
     return id;
   }
 
@@ -840,6 +858,8 @@ export class FakeDockerRuntime {
       state: this.inspectState,
       running: this.inspectRunning,
       networks: {},
+      createdAt: container?.createdAt ?? null,
+      exposedPorts: [...(container?.exposedPorts ?? [])],
     };
   }
 
@@ -858,10 +878,12 @@ export class FakeDockerRuntime {
           name: container.spec.name,
           image: container.spec.imageUri ?? null,
           labels: { ...(container.spec.labels ?? {}) },
-          ipAddress: this.ipAddress ?? null,
+          ipAddress: container.ipAddress !== undefined ? container.ipAddress : (this.ipAddress ?? null),
           state: container.running ? 'running' : 'created',
           running: container.running === true,
           networks: {},
+          createdAt: container.createdAt ?? null,
+          exposedPorts: [...(container.exposedPorts ?? [])],
         };
       }
     }

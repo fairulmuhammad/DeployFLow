@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HEALTH_PATH_RE, HealthProbeError, probeHealth } from '../src/health.js';
-import { validatePayloadStrictness } from '../src/runner.js';
+import { validateFetchedEnv, validatePayloadStrictness } from '../src/runner.js';
 import { DeployError } from '../src/errors.js';
 
 function fakeResponse(status) {
@@ -189,6 +189,11 @@ test('response bodies are cancelled best-effort, never read', async () => {
   assert.equal(cancelled, 1);
 });
 
+test('validateFetchedEnv tolerates a [] empty-env encoding as empty object', () => {
+  assert.deepEqual(validateFetchedEnv([]), {});
+  assert.deepEqual(validateFetchedEnv({ APP_ENV: 'staging' }), { APP_ENV: 'staging' });
+});
+
 // ---------- SEC-16 path + health-block validation (validatePayloadStrictness) ----------
 
 const VALID_HEALTH = {
@@ -205,7 +210,8 @@ function strictnessJob(healthOverrides = {}) {
   return {
     runtime: { resources: { cpu: 0.5, memory_mb: 512, pids: 128 } },
     health: { ...VALID_HEALTH, ...healthOverrides },
-    strategy: { previous_release: null },
+    environment: { id: '0192f0c4-1111-4222-8333-444455556666', public_host: 'api.example.com' },
+    strategy: { type: 'blue_green', previous_release: null },
   };
 }
 

@@ -1,17 +1,17 @@
-# DeployFlow deployment agent (DF-023/DF-024)
+# DeployFlow deployment agent (DF-023/DF-024/DF-025)
 
 Node 22 ESM service with **zero npm dependencies** (`node:test` for tests).
 It is the control plane's only Docker-talking worker: it claims
 `deploy`/`rollback` jobs, pulls the digest-pinned image, creates and starts
 the blue-green container on the per-environment network, runs the HTTP
-health gate against it, and reports each step back over the signed worker
-API (`docs/WORKER-CONTRACTS.md` §6/§7/§8/§13).
+health gate against it, switches traffic via Traefik dynamic config,
+verifies the public route, and completes the job — reporting each step
+back over the signed worker API (`docs/WORKER-CONTRACTS.md` §6/§7/§8/§13).
 
-DF-023 stops at the **activate seam**: after a successful health gate the
-agent reports `activate` running and fails the job with
-`TRAFFIC_SWITCH_FAILED` ("Traffic activation is not yet implemented
-(DF-025)."). There is still no `/complete` call before DF-025. DF-024
-replaced the DF-023 TCP-listen probe with the real HTTP gate (below).
+DF-024 replaced the DF-023 TCP-listen probe with the real HTTP health gate
+(below). DF-025 replaced the activate seam with real blue-green traffic
+switching: render → write → verify → restore-on-failure → `activate`
+succeeded → `/complete` (see "Activation (DF-025)").
 
 ## Job flow
 
@@ -24,9 +24,19 @@ claim (deploy|rollback) -> start (control plane seeds `pull` running)
   -> write env file (0600 tmpfs) -> docker create df-<envShort>-<slot>
      -> start                              deploy succeeded      (60%)
   -> inspect IP -> HTTP health gate         health_check succeeded(85%)
-  -> activate running -> FAIL TRAFFIC_SWITCH_FAILED (DF-025 seam, 95%)
-     -> created container stopped+removed, env file deleted
+  -> activate running -> write Traefik config -> verify public route
+     -> activate succeeded -> POST /complete (95%)
 ```
+
+After a successful `/complete` only, an aged previous-slot container
+(older than `SLOT_RETENTION_SECONDS`, label-verified) is stopped+removed
+best-effort (DF-025c retention). It is never touched before activation
+completes — on a failed deploy the previous release (and its route)
+survive intact.
+
+On activation failure the previous route is restored (previous container's
+config rewritten, or the environment config removed when there is no
+previous release) before the new container is cleaned up.
 
 On **every** failure path the container this attempt created is stopped and
 removed and the env file is deleted. The previous healthy release (the
@@ -74,6 +84,57 @@ Validation (config-validation stage, `INTERNAL_ERROR` at `pull`, SEC-16):
 whitespace/control, backslash, query or fragment; `port` an int 1..65535;
 `success_statuses` a non-empty list of ints 100..599; timing fields
 non-negative ints (`retries` ≤ 1000). A missing health block is invalid.
+
+## Activation (DF-025)
+
+`src/traefik.js` implements blue-green switching via Traefik's file
+provider. The agent mounts the same host dir Traefik watches
+(`infrastructure/traefik/dynamic`, rw for the agent, ro for Traefik) and:
+
+1. **Report `activate` running**, render
+   `buildTraefikConfig({routerName: df-<envShort>, publicHost, serviceUrl:
+   http://<containerIP>:<containerPort>})` — one `Host(...)` router on
+   entryPoint `web` → loadBalancer server — and write it **atomically**
+   (temp file in the same dir + `fsync` + rename to
+   `<environmentId>.yml`; failures remove the temp and leave the previous
+   config intact).
+2. **Verify the route**: GET `http://<TRAEFIK_HOST>:<TRAEFIK_PORT><health.path>`
+   with `Host: <publicHost>`, `retries+1` attempts, per-attempt timeout,
+   manual redirects, success ∈ `success_statuses`.
+3. **On any switch/verify failure, restore first**: rewrite the previous
+   slot's config when its container is found running with an IP, onto that
+   container's own first exposed TCP port (`Config.ExposedPorts` from
+   inspect — it may differ from the new container's port); with no exposed
+   port, remove the environment config. Restore errors are swallowed
+   (warned); the job then fails at `activate` and the *new* container is
+   cleaned up — the previous release is never stopped or removed by this
+   path. Write failures fail `TRAFFIC_SWITCH_FAILED`; route-verification
+   exhaustion fails `ROUTE_VERIFY_FAILED` (retriable).
+4. **On success**: report `activate` succeeded
+   (`{slot, container_id, duration_ms}`; transient report failures retry
+   once), then `POST /internal/jobs/{id}/complete` with
+   `{lease_token, slot, container_id, health: {status: 'succeeded',
+   attempts?}}` (`attempts` included when the DF-024 probe reported ≥1).
+   `/complete` retries transient errors only (network/timeout/5xx: 3
+   attempts, 1s/2s backoff); definitive errors (e.g. `409 STATE_CONFLICT`)
+   restore the previous route first, then fail
+   `TRAFFIC_SWITCH_FAILED` at `activate` (server-side the succeeded step
+   is never downgraded). Invariant: the new container is never removed
+   while the route still targets it — restore always precedes cleanup.
+   `LEASE_LOST` restores best-effort, then propagates for silent discard.
+
+**Retention (025c):** runs **only after a successful `/complete`** — never
+before the new deploy is proven (I-10: the previous container is still the
+active rollback target until then, and survives any failed deploy). At
+that point the previous slot is inactive; if label-verified
+(managed + environment + slot) and older than `SLOT_RETENTION_SECONDS`
+(default 900, via inspect `Created > age`), it is stopped+removed
+best-effort (failures only warn). Young or foreign previous containers
+are always kept.
+
+Config-stage activation inputs are validated with the other strictness
+checks (`INTERNAL_ERROR` at `pull`): `environment.public_host` must match
+`^[A-Za-z0-9.-]+$` and `strategy.type` must be `blue_green`.
 
 ## Security model
 
@@ -163,6 +224,10 @@ contains secret values.
 | `WORKER_MAX_CONCURRENCY` | no | `1` | advertised at heartbeat; claim capacity is 1 |
 | `HEARTBEAT_INTERVAL_MS` | no | `30000` | worker + job heartbeat interval |
 | `REQUEST_TIMEOUT_MS` | no | `15000` | signed control-plane request timeout |
+| `TRAEFIK_DYNAMIC_DIR` | no | `/etc/traefik/dynamic` | dir the agent writes `<environmentId>.yml` into (shared with Traefik) |
+| `TRAEFIK_HOST` | no | `traefik` | host used to verify the public route (bare `host[:port]`) |
+| `TRAEFIK_PORT` | no | `80` | port used to verify the public route |
+| `SLOT_RETENTION_SECONDS` | no | `900` | how long the previous slot's container is kept before cleanup |
 
 There is no scheme setting: the Docker daemon performs pulls, so http/https
 is a daemon concern. For a **local plain-http registry**, set
@@ -202,8 +267,9 @@ node src/cli.js            # add --once to claim and run at most one job
 src/
   cli.js         entrypoint: config, heartbeats, loop/once, signals
   config.js      fail-closed env validation (docker host, registry, ...)
-  runner.js      claim -> pull -> deploy -> health_check -> activate(seam)
+  runner.js      claim -> pull -> deploy -> health_check -> activate -> complete
   health.js      HTTP health gate probe (DF-024) + SEC-16 path grammar
+  traefik.js     Traefik config render/atomic write, route verify (DF-025)
   docker.js      DockerCliRuntime (docker CLI) + FakeDockerRuntime (tests)
   envfile.js     per-job 0600 env file under a mkdtemp dir
   http-client.js signed client (canonical-identical; GET config support)

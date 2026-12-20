@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Domain\Environments\Models;
 
 use App\Domain\Applications\Models\Application;
+use App\Domain\Deployments\Enums\ReleaseStatus;
+use App\Domain\Deployments\Models\Release;
 use App\Domain\Environments\Enums\DeploymentStrategy;
 use App\Domain\Environments\Enums\EnvironmentStatus;
 use App\Domain\Organizations\Models\Organization;
@@ -15,6 +17,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 
 /**
@@ -86,6 +89,23 @@ final class Environment extends Model
     public function variables(): HasMany
     {
         return $this->hasMany(EnvironmentVariable::class);
+    }
+
+    /**
+     * @return HasMany<Release, $this>
+     */
+    public function releases(): HasMany
+    {
+        return $this->hasMany(Release::class);
+    }
+
+    /**
+     * @return HasOne<Release, $this>
+     */
+    public function activeRelease(): HasOne
+    {
+        return $this->hasOne(Release::class)
+            ->where('status', ReleaseStatus::Active->value);
     }
 
     public function isDisabled(): bool
