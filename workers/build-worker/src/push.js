@@ -412,31 +412,28 @@ export async function pushImage(options = {}) {
    * REGISTRY_UNAVAILABLE via the catch mapping in fetchReadback.
    */
   const readbackSignal = () => {
-    const timeoutSignal = typeof AbortSignal.timeout === 'function'
-      ? AbortSignal.timeout(readbackTimeoutMs)
-      : undefined;
-    if (signal && timeoutSignal && typeof AbortSignal.any === 'function') {
-      return { fetchSignal: AbortSignal.any([signal, timeoutSignal]), cleanup: () => {} };
-    }
-    if (signal && timeoutSignal) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), readbackTimeoutMs);
-      timer.unref?.();
-      const onAbort = () => controller.abort();
+    // Manual controller + REF'D timer on every path: AbortSignal.timeout's
+    // internal timer is unref'd, so a fetch whose only pending handle is
+    // that timer lets the event loop drain (Node 22 CI: the test process
+    // exits and remaining tests are cancelledByParent). The timer is
+    // cleared in cleanup() as soon as the request settles.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), readbackTimeoutMs);
+    const onAbort = () => controller.abort();
+    if (signal) {
       if (signal.aborted) {
         controller.abort();
       } else {
         signal.addEventListener('abort', onAbort, { once: true });
       }
-      return {
-        fetchSignal: controller.signal,
-        cleanup: () => {
-          clearTimeout(timer);
-          signal.removeEventListener('abort', onAbort);
-        },
-      };
     }
-    return { fetchSignal: signal ?? timeoutSignal, cleanup: () => {} };
+    return {
+      fetchSignal: controller.signal,
+      cleanup: () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      },
+    };
   };
 
   /** @param {any} error */
