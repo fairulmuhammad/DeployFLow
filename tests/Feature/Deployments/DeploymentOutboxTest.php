@@ -362,7 +362,9 @@ it('CancelDeployment on a running deployment only records the request once', fun
 });
 
 it('CancelDeployment rejects succeeded and returns failed unchanged', function (): void {
-    $succeeded = df021Deployment(['status' => DeploymentStatus::Succeeded, 'finished_at' => CarbonImmutable::now()]);
+    // finished_at must be after the factory-stamped created_at even when
+    // the attribute evaluates in an earlier second (check constraint).
+    $succeeded = df021Deployment(['status' => DeploymentStatus::Succeeded, 'finished_at' => CarbonImmutable::now()->addMinute()]);
 
     expect(fn () => app(CancelDeployment::class)->execute($succeeded))
         ->toThrow(CannotCancelAfterActivation::class);
@@ -370,7 +372,7 @@ it('CancelDeployment rejects succeeded and returns failed unchanged', function (
     $failed = df021Deployment([
         'status' => DeploymentStatus::Failed,
         'failure_code' => 'BUILD_FAILED',
-        'finished_at' => CarbonImmutable::now(),
+        'finished_at' => CarbonImmutable::now()->addMinute(),
     ]);
 
     $result = app(CancelDeployment::class)->execute($failed);
