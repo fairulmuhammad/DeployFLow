@@ -27,8 +27,8 @@ final class HomeController extends Controller
     private static function currentMilestone(): array
     {
         return [
-            'id' => 'M4',
-            'name' => 'Build pipeline',
+            'id' => 'M5',
+            'name' => 'Deployment engine',
             'status' => 'in_progress',
         ];
     }
@@ -68,14 +68,14 @@ final class HomeController extends Controller
             [
                 'id' => 'M4',
                 'name' => 'Build pipeline',
-                'detail' => 'Worker contracts, registration, job leasing and isolated builds.',
-                'status' => 'in_progress',
+                'detail' => 'Worker contracts, registration, job leasing, isolated builds, registry push and build logs.',
+                'status' => 'done',
             ],
             [
                 'id' => 'M5',
                 'name' => 'Deployment engine',
                 'detail' => 'State machine, deployment agent, health gate and blue-green switch.',
-                'status' => 'planned',
+                'status' => 'in_progress',
             ],
         ];
     }
@@ -90,37 +90,37 @@ final class HomeController extends Controller
                 'id' => 'DF-015',
                 'title' => 'Worker contracts + schemas',
                 'status' => 'done',
-                'note' => 'PR #14 open',
+                'note' => 'Merged #14',
             ],
             [
                 'id' => 'DF-016',
                 'title' => 'Worker registration, HMAC auth + heartbeat',
                 'status' => 'done',
-                'note' => 'PR #15 open',
+                'note' => 'Merged #20',
             ],
             [
                 'id' => 'DF-017',
                 'title' => 'Job leasing + expired-lease reaper',
                 'status' => 'done',
-                'note' => 'PR #16 open',
+                'note' => 'Merged #20',
             ],
             [
                 'id' => 'DF-018',
                 'title' => 'Isolated build worker',
                 'status' => 'done',
-                'note' => 'PR #17 open',
+                'note' => 'Merged #20',
             ],
             [
                 'id' => 'DF-019',
                 'title' => 'Registry push + digest capture',
                 'status' => 'done',
-                'note' => 'Local, stacked on DF-018',
+                'note' => 'Merged #20/#21',
             ],
             [
                 'id' => 'DF-020',
                 'title' => 'Build log capture + redaction',
                 'status' => 'done',
-                'note' => 'Local, stacked on main',
+                'note' => 'Merged #23',
             ],
         ];
     }
@@ -131,8 +131,8 @@ final class HomeController extends Controller
     private static function nextSteps(): array
     {
         return [
-            'Review and merge the DF-019/DF-020 pull requests stacked on main.',
-            'Start M5 — DF-021: full deployment state machine, events, and outbox (then deployment agent, health gate, blue-green switch).',
+            'DF-021: complete the deployment state machine with events and outbox (I-7).',
+            'Then DF-022/023: deployment agent auth + container deployment (then health gate DF-024, blue-green DF-025).',
         ];
     }
 }

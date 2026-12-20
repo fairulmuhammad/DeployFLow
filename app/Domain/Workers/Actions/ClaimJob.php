@@ -75,20 +75,52 @@ final class ClaimJob
 
             $now = CarbonImmutable::now();
 
-            $job = WorkerJob::query()
-                ->withoutGlobalScope(BelongsToOrganizationScope::class)
-                ->where('status', WorkerJobStatus::Queued->value)
-                ->where('available_at', '<=', $now)
-                ->whereColumn('attempts', '<', 'max_attempts')
-                ->whereIn('job_type', array_map(static fn (WorkerJobType $type): string => $type->value, $eligible))
-                ->orderBy('created_at')
-                ->orderBy('id')
-                ->limit(1)
-                ->lock('for update skip locked')
-                ->first();
+            // Claim loop (DF-021 review M1c): a candidate whose
+            // deployment is terminal or has cancellation requested is
+            // marked cancelled instead of leased, and claiming continues
+            // with the next candidate.
+            $job = null;
 
-            if ($job === null) {
-                return null;
+            while (true) {
+                $candidate = WorkerJob::query()
+                    ->withoutGlobalScope(BelongsToOrganizationScope::class)
+                    ->where('status', WorkerJobStatus::Queued->value)
+                    ->where('available_at', '<=', $now)
+                    ->whereColumn('attempts', '<', 'max_attempts')
+                    ->whereIn('job_type', array_map(static fn (WorkerJobType $type): string => $type->value, $eligible))
+                    ->orderBy('created_at')
+                    ->orderBy('id')
+                    ->limit(1)
+                    ->lock('for update skip locked')
+                    ->first();
+
+                if ($candidate === null) {
+                    return null;
+                }
+
+                $deployment = DB::table('deployments')
+                    ->where('id', $candidate->deployment_id)
+                    ->lockForUpdate()
+                    ->first(['status', 'cancellation_requested_at']);
+
+                $terminalStatuses = ['succeeded', 'failed', 'cancelled'];
+
+                if ($deployment === null
+                    || in_array($deployment->status, $terminalStatuses, true)
+                    || $deployment->cancellation_requested_at !== null) {
+                    if ($candidate->status === WorkerJobStatus::Queued || $candidate->status === WorkerJobStatus::Leased) {
+                        $candidate->status = WorkerJobStatus::Cancelled;
+                        $candidate->lease_token = null;
+                        $candidate->lease_expires_at = null;
+                        $candidate->save();
+                    }
+
+                    continue;
+                }
+
+                $job = $candidate;
+
+                break;
             }
 
             $token = (string) Str::uuid();
@@ -112,6 +144,22 @@ final class ClaimJob
                 'attempt' => $job->attempts,
                 'max_attempts' => $job->max_attempts,
             ]);
+
+            // outbox_id is control-plane dedupe bookkeeping stored in
+            // the job payload (DF-021); the contract schemas are
+            // additionalProperties:false, so it never leaves the server.
+            unset($payload['outbox_id']);
+
+            // The 'array' cast on WorkerJob.payload decodes a stored
+            // empty JSON object (build_args:{}) to PHP [], which would
+            // re-encode as a JSON array and fail the contract. Restore
+            // the object form for build jobs (the only empty-object
+            // field in the v1 payloads).
+            if ($job->job_type === WorkerJobType::Build
+                && is_array($payload['build'] ?? null)
+                && ($payload['build']['build_args'] ?? null) === []) {
+                $payload['build']['build_args'] = (object) [];
+            }
 
             if ($job->job_type === WorkerJobType::Rollback) {
                 // Authoritative envelope field from the deployment row, not

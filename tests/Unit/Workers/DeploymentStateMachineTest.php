@@ -21,14 +21,16 @@ uses(TestCase::class, RefreshDatabase::class);
 function stateMachineTestAllowed(): array
 {
     return [
-        'queued' => ['cloning'],
-        'cloning' => ['building', 'failed'],
-        'building' => ['pushing', 'failed'],
-        'pushing' => ['deploying', 'failed'],
+        'queued' => ['cloning', 'failed', 'cancelled'],
+        'cloning' => ['building', 'failed', 'cancelled'],
+        'building' => ['pushing', 'failed', 'cancelled'],
+        'pushing' => ['deploying', 'failed', 'cancelled'],
+        'deploying' => ['health_checking', 'failed', 'cancelled'],
+        'health_checking' => ['succeeded', 'failed', 'cancelled'],
     ];
 }
 
-it('exhaustively enforces the DF-018/DF-019 transition table for every status pair', function (): void {
+it('exhaustively enforces the complete DF-021 transition table for every status pair', function (): void {
     $base = CarbonImmutable::parse('2026-12-18 12:00:00');
     $this->travelTo($base);
 
@@ -41,11 +43,12 @@ it('exhaustively enforces the DF-018/DF-019 transition table for every status pa
 
     foreach (DeploymentStatus::cases() as $from) {
         foreach (DeploymentStatus::cases() as $to) {
+            DB::table('deployment_events')->where('deployment_id', $id)->delete();
             DB::table('deployments')->where('id', $id)->update([
                 'status' => $from->value,
                 'failure_code' => $to === DeploymentStatus::Failed ? 'BUILD_FAILED' : null,
                 'failure_reason' => null,
-                'image_digest' => $to === DeploymentStatus::Deploying ? 'sha256:'.str_repeat('a', 64) : null,
+                'image_digest' => in_array($to, [DeploymentStatus::Deploying, DeploymentStatus::Succeeded], true) ? 'sha256:'.str_repeat('a', 64) : null,
                 'started_at' => null,
                 'finished_at' => null,
             ]);
@@ -289,10 +292,15 @@ it('advanceTo keeps terminal states immutable and delegates non-build-phase targ
     $queued = Deployment::factory()->create();
     $deploying = Deployment::factory()->create(['status' => DeploymentStatus::Deploying]);
 
+    // queued -> failed is legal in the complete table, but the failed
+    // guard (failure_code required) still rejects advanceTo without one.
     expect(fn () => $machine->advanceTo($queued, DeploymentStatus::Failed))
-        ->toThrow(IllegalDeploymentTransition::class)
-        ->and(fn () => $machine->advanceTo($deploying, DeploymentStatus::Cloning))
         ->toThrow(IllegalDeploymentTransition::class);
+
+    // DF-021: deploying is in PHASE_ORDER now, so advancing backwards
+    // is an ahead no-op rather than a rejection.
+    expect($machine->advanceTo($deploying, DeploymentStatus::Cloning)->status)
+        ->toBe(DeploymentStatus::Deploying);
 
     expect($queued->status)->toBe(DeploymentStatus::Queued)
         ->and($queued->failure_code)->toBeNull()
@@ -311,7 +319,8 @@ it('advanceTo keeps terminal states immutable and delegates non-build-phase targ
     expect($deployment->fresh()->status)->toBe(DeploymentStatus::Succeeded);
 });
 
-it('rejects transitions from mid-lifecycle states outside the DF-018 slice', function (): void {
+it('allows deploying to failed only with a failure code (DF-021)', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-18 12:00:00'));
     $deployment = Deployment::factory()->create(['status' => DeploymentStatus::Deploying]);
     $machine = app(DeploymentStateMachine::class);
 
@@ -319,4 +328,94 @@ it('rejects transitions from mid-lifecycle states outside the DF-018 slice', fun
         ->toThrow(IllegalDeploymentTransition::class);
 
     expect($deployment->status)->toBe(DeploymentStatus::Deploying);
+
+    $machine->fail($deployment, 'CONTAINER_START_FAILED', 'Container failed.', CarbonImmutable::now());
+
+    expect($deployment->status)->toBe(DeploymentStatus::Failed)
+        ->and($deployment->failure_code)->toBe('CONTAINER_START_FAILED')
+        ->and($deployment->finished_at)->not->toBeNull();
+});
+
+it('requires an image digest for succeeded and stamps finished_at', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-18 12:00:00'));
+    $deployment = Deployment::factory()->create(['status' => DeploymentStatus::HealthChecking]);
+    $machine = app(DeploymentStateMachine::class);
+    $now = CarbonImmutable::parse('2026-12-18 12:00:00');
+
+    expect(fn () => $machine->transition($deployment, DeploymentStatus::Succeeded, $now))
+        ->toThrow(IllegalDeploymentTransition::class);
+
+    $deployment->image_digest = 'sha256:'.str_repeat('a', 64);
+    $deployment->save();
+
+    $machine->transition($deployment, DeploymentStatus::Succeeded, $now);
+
+    expect($deployment->status)->toBe(DeploymentStatus::Succeeded)
+        ->and($deployment->finished_at?->toIso8601String())->toBe('2026-12-18T12:00:00+00:00');
+});
+
+it('writes a deployment_events row per successful transition with increasing sequences', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-18 12:00:00'));
+    $deployment = Deployment::factory()->create();
+    $machine = app(DeploymentStateMachine::class);
+    $base = CarbonImmutable::parse('2026-12-18 12:00:00');
+
+    $machine->transition($deployment, DeploymentStatus::Cloning, $base->addSeconds(1));
+    $machine->transition($deployment, DeploymentStatus::Building, $base->addSeconds(2));
+    $deployment->failure_code = 'BUILD_FAILED';
+    $machine->transition($deployment, DeploymentStatus::Failed, $base->addSeconds(3));
+
+    $events = DB::table('deployment_events')->where('deployment_id', $deployment->id)
+        ->orderBy('sequence')->get();
+
+    expect($events)->toHaveCount(3)
+        ->and($events[0]->sequence)->toBe(1)
+        ->and($events[0]->type)->toBe('status_changed')
+        ->and($events[0]->message)->toBe('queued → cloning')
+        ->and($events[1]->sequence)->toBe(2)
+        ->and($events[1]->message)->toBe('cloning → building')
+        ->and($events[2]->sequence)->toBe(3)
+        ->and($events[2]->message)->toBe('building → failed');
+
+    $meta2 = json_decode((string) $events[2]->metadata, true);
+    $meta0 = json_decode((string) $events[0]->metadata, true);
+
+    expect($meta0)->toMatchArray(['from' => 'queued', 'to' => 'cloning'])
+        ->and($meta2)->toMatchArray(['from' => 'building', 'to' => 'failed', 'failure_code' => 'BUILD_FAILED']);
+});
+
+it('writes no event on same-state no-op or rejected transitions', function (): void {
+    $deployment = Deployment::factory()->create(['status' => DeploymentStatus::Cloning]);
+    $machine = app(DeploymentStateMachine::class);
+
+    $machine->transition($deployment, DeploymentStatus::Cloning);
+
+    try {
+        $machine->transition($deployment, DeploymentStatus::Succeeded);
+        $this->fail('Expected IllegalDeploymentTransition');
+    } catch (IllegalDeploymentTransition) {
+        // expected
+    }
+
+    expect(DB::table('deployment_events')->where('deployment_id', $deployment->id)->count())->toBe(0);
+});
+
+it('cancel() transitions to cancelled, stamps finished_at, and is idempotent', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-18 12:00:00'));
+    $deployment = Deployment::factory()->create(['status' => DeploymentStatus::Building]);
+    $machine = app(DeploymentStateMachine::class);
+    $now = CarbonImmutable::parse('2026-12-18 12:00:00');
+
+    $machine->cancel($deployment, 'CANCELLED', 'Cancelled by user.', $now);
+
+    expect($deployment->status)->toBe(DeploymentStatus::Cancelled)
+        ->and($deployment->failure_code)->toBe('CANCELLED')
+        ->and($deployment->finished_at?->toIso8601String())->toBe('2026-12-18T12:00:00+00:00');
+
+    $count = DB::table('deployment_events')->where('deployment_id', $deployment->id)->count();
+
+    $machine->cancel($deployment, 'CANCELLED', 'Again.', $now->addSeconds(30));
+
+    expect(DB::table('deployment_events')->where('deployment_id', $deployment->id)->count())->toBe($count)
+        ->and($deployment->failure_reason)->toBe('Cancelled by user.');
 });

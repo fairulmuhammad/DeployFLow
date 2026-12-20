@@ -198,7 +198,7 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   claim-time schema validation is test-time only (`opis/json-schema` is dev-only — runtime validation would need
   it promoted); full §8 reconciliation table is DF-021.
 
-**DF-018 — build worker + build-phase control plane (PR #17 open)**
+**DF-018 — build worker + build-phase control plane (merged via #20)**
 - Control plane: `deployment_steps` migration (DATA-MODEL §7, CHECKs, unique `(deployment_id, name, attempt)`),
   `DeploymentStep` model/enums/factory + `Deployment::steps()`, partial `DeploymentStateMachine` (build-phase
   transitions, terminal immutability, failure-code guard, `IllegalDeploymentTransition` → 409), shared `LeaseGuard`
@@ -230,7 +230,7 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   for worker-reported failures; `workerWithCredential()` helper still lives in `WorkerHeartbeatTest.php` so the
   new feature files need the directory/full suite run.
 
-**DF-019 — registry push + digest capture (local, stacked on DF-018; PR pending)**
+**DF-019 — registry push + digest capture (merged #20/#21)**
 - Control plane: `RegistryGateway` (`app/Infrastructure/Registry/`) with `RegistryReference` parsing (allowlisted
   host checked before any network call), `LocalRegistry` (`registry:2` HTTP API, digest from
   `Docker-Content-Digest` or sha256 of the manifest body), `GhcrRegistry` (token flow + manifest GET), and
@@ -260,7 +260,7 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - Deliberate gaps: no `/logs` (DF-020), no events/outbox/deploy dispatch (DF-021), no `ghcr` credentials required
   in dev (anonymous token attempt only when unconfigured).
 
-**DF-020 — build logs + redaction (local, off main; PR pending)**
+**DF-020 — build logs + redaction (merged #23)**
 - Control plane: `deployment_logs` migration (DATA-MODEL §7 exactly; no `organization_id`, no `updated_at`),
   `DeploymentLog` model/factory, `LogStore` (`S3LogStore` over `logs.disk`/`LOG_DISK`, `FakeLogStore` for tests),
   `POST /internal/jobs/{job}/logs` (lease-guarded; redacts before storage; 64 KiB byte limit → 422; step must
@@ -279,6 +279,29 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - **M4 exit now demonstrable:** authorized repo → image in local registry → verified digest recorded, with
   redacted logs stored and retrievable by cursor (full `/complete` round-trip with a claimed job needs DF-021
   payload builders; legs proven separately incl. live compose E2E for push+verify).
+
+**DF-021 — state machine + events + outbox (local, off main; PR pending)**
+- `DeploymentStateMachine` completed: full §1 table (incl. `deploying -> health_checking`,
+  `health_checking -> succeeded`, all `-> cancelled`, `queued -> failed`), guards (digest for
+  deploying/succeeded, failure_code for failed, `finished_at` stamps), exhaustive 81-pair tests.
+- `deployment_events` (migration/model/factory): every transition writes its event in the same transaction
+  (`status_changed`, `{from,to}` metadata); creation event `none → queued`. Callers must hold the deployment
+  row lock (documented; all comply).
+- `CreateDeployment`: tenant-coherent, gate inside env/app locks, active-deployment 409, org-scoped idempotent
+  replay (full-identity compare), attempt-1 step seeding per trigger, `deployment.queued` outbox + audit in one
+  tx. `rollback` trigger rejected until DF-028.
+- Payload builders (build/deploy, contract-validated; deploy `env_keys` names-only) + outbox consumers
+  (idempotent on outbox id) + generalized relay. `CompleteJob` writes `deployment.deploy_requested` atomically.
+  Claim strips internal `outbox_id` and re-objectifies empty `build_args` (JSONB round-trip guard).
+- Cancellation (ADR-022): queued immediate (jobs cancelled, steps skipped); running stamps
+  `cancellation_requested_at` + event + outbox and completes via worker `CANCELLED` (requested-only mapping;
+  unrequested stays failed/CANCELLED); consumer transitions when no live job remains; claim skips
+  terminal/cancel-requested deployments; reaper propagates via machine.
+- Gate (lead-run): Unit/Workers **140** + Feature/Workers **141** + Feature/Deployments **27** passed;
+  Pint **334 files**; PHPStan L8. Review round 1 REQUEST CHANGES (3 HIGH/5 MEDIUM/3 LOW) → fixed.
+- Deliberate gaps: no HTTP create/cancel endpoints (DF-026), no deploy step reporting/agent (DF-022/023),
+  `previous_release: null` until releases (DF-025), `ResolvesDeploymentTenant` discovery reads allow-listed in
+  `SECURITY.md` §3.
 
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.
@@ -404,20 +427,21 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - 018e: step reporting + log streaming to the control plane.
 - Exit: FT-01…05; workspace removed in all paths.
 
-**DF-019 — Registry (implemented locally, stacked on DF-018)**
+**DF-019 — Registry (merged #20/#21)**
 - `RegistryGateway` (local registry, GHCR), push by tag, read digest from registry, allowlist, bounded retries.
 - Exit: FT-06/07; digest stored and validated. See §3 DF-019 snapshot and `docs/agents/DF-019-step-by-step.md`.
 
-**DF-020 — Logs (implemented locally, off main)**
+**DF-020 — Logs (merged #23)**
 - Chunk upload, sequence/idempotency, S3 write, index row, double redaction, retention job.
 - Exit: SEC-15; log retrieval by cursor; oversized chunk rejected. See §3 DF-020 snapshot and
   `docs/agents/DF-020-step-by-step.md`.
 
 ### M5 — Deployment engine
 
-**DF-021 — State machine**
+**DF-021 — State machine (implemented locally, PR pending)**
 - All transitions from `STATE-MACHINES.md`; guards; event rows; outbox writes; terminal immutability.
-- Exit: exhaustive transition tests; illegal transitions return 409.
+- Exit: exhaustive transition tests; illegal transitions return 409. See §3 DF-021 snapshot and
+  `docs/agents/DF-021-step-by-step.md`.
 
 **DF-022 — Agent auth**
 - Same HMAC scheme, deploy-scoped credentials, lease ownership, config endpoint audit.

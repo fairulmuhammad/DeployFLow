@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use App\Domain\Deployments\Enums\DeploymentStatus;
+use App\Domain\Deployments\Enums\DeploymentStepName;
+use App\Domain\Deployments\Enums\DeploymentStepStatus;
+use App\Domain\Deployments\Models\DeploymentStep;
 use App\Domain\Organizations\Models\Organization;
 use App\Domain\Workers\Actions\ReapExpiredLeases;
 use App\Domain\Workers\Enums\WorkerJobStatus;
@@ -73,6 +76,65 @@ it('fails the exhausted job but leaves a terminal deployment untouched', functio
     expect($job->fresh()->status)->toBe(WorkerJobStatus::Failed)
         ->and($job->deployment->fresh()->status)->toBe(DeploymentStatus::Succeeded)
         ->and($job->deployment->fresh()->failure_code)->toBeNull();
+});
+
+it('cancels instead of requeueing when cancellation was requested (DF-021 review residual)', function (): void {
+    [$worker] = workerWithCredential();
+
+    $job = WorkerJob::factory()->leasedBy($worker)->expiredLease()->create([
+        'status' => WorkerJobStatus::Running,
+        'attempts' => 1,
+        'max_attempts' => 3,
+    ]);
+
+    useTenant(Organization::query()->findOrFail($job->organization_id));
+    $deployment = $job->deployment->fresh();
+    $deployment->update([
+        'status' => DeploymentStatus::Building,
+        'cancellation_requested_at' => now(),
+    ]);
+    $step = DeploymentStep::factory()->create([
+        'deployment_id' => $deployment->id,
+        'name' => DeploymentStepName::Build,
+        'attempt' => 1,
+        'status' => DeploymentStepStatus::Running,
+    ]);
+
+    expect(app(ReapExpiredLeases::class)->execute())->toBe(1);
+
+    expect($job->fresh()->status)->toBe(WorkerJobStatus::Cancelled)
+        ->and($job->fresh()->last_error_code)->toBe('CANCELLED')
+        ->and($deployment->fresh()->status)->toBe(DeploymentStatus::Cancelled)
+        ->and($deployment->fresh()->finished_at)->not->toBeNull()
+        ->and($step->fresh()->status)->toBe(DeploymentStepStatus::Skipped);
+});
+
+it('skips live steps when an exhausted cancel-requested deployment is cancelled by the reaper', function (): void {
+    [$worker] = workerWithCredential();
+
+    $job = WorkerJob::factory()->leasedBy($worker)->expiredLease()->create([
+        'attempts' => 3,
+        'max_attempts' => 3,
+    ]);
+
+    useTenant(Organization::query()->findOrFail($job->organization_id));
+    $deployment = $job->deployment->fresh();
+    $deployment->update([
+        'status' => DeploymentStatus::Building,
+        'cancellation_requested_at' => now(),
+    ]);
+    $step = DeploymentStep::factory()->create([
+        'deployment_id' => $deployment->id,
+        'name' => DeploymentStepName::Build,
+        'attempt' => 1,
+        'status' => DeploymentStepStatus::Running,
+    ]);
+
+    expect(app(ReapExpiredLeases::class)->execute())->toBe(1);
+
+    expect($job->fresh()->status)->toBe(WorkerJobStatus::Failed)
+        ->and($deployment->fresh()->status)->toBe(DeploymentStatus::Cancelled)
+        ->and($step->fresh()->status)->toBe(DeploymentStepStatus::Skipped);
 });
 
 it('reaps expired running jobs as well as leased ones', function (): void {

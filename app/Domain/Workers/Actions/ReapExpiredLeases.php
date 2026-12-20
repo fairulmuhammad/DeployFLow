@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Domain\Workers\Actions;
 
-use App\Domain\Deployments\Enums\DeploymentStatus;
+use App\Domain\Deployments\Models\Deployment;
+use App\Domain\Deployments\Models\DeploymentStep;
+use App\Domain\Deployments\StateMachine\DeploymentStateMachine;
 use App\Domain\Tenancy\BelongsToOrganizationScope;
 use App\Domain\Workers\Enums\WorkerFailureCode;
 use App\Domain\Workers\Enums\WorkerJobStatus;
@@ -15,11 +17,19 @@ use Illuminate\Support\Facades\DB;
 /**
  * Lease reaper (STATE-MACHINES §3/§8 lease slice): expired leased/running
  * jobs with attempts remaining requeue with backoff; exhausted jobs fail
- * with WORKER_LOST and fail their deployment. Idempotent; batch-limited
- * per run. Full reconciliation (stuck deployments, releases) is DF-021.
+ * with WORKER_LOST and fail their deployment through
+ * DeploymentStateMachine (DF-021: `queued -> failed` is a legal machine
+ * transition and the status_changed event is written in this
+ * transaction). When cancellation was already requested, the exhausted
+ * deployment is cancelled instead. Idempotent; batch-limited per run.
+ * Full reconciliation (stuck deployments, releases) is later DF work.
  */
 final class ReapExpiredLeases
 {
+    public function __construct(
+        private readonly DeploymentStateMachine $stateMachine,
+    ) {}
+
     public function execute(int $limit = 100): int
     {
         return DB::transaction(function () use ($limit): int {
@@ -39,19 +49,31 @@ final class ReapExpiredLeases
 
             foreach ($jobs as $job) {
                 if ($job->attempts < $job->max_attempts) {
-                    $job->status = WorkerJobStatus::Queued;
-                    $job->worker_id = null;
-                    $job->lease_token = null;
-                    $job->lease_expires_at = null;
-                    $job->available_at = $now->addSeconds(WorkerJob::backoffSecondsFor($job->attempts));
-                    $job->last_error_code = WorkerFailureCode::LeaseExpired->value;
+                    // DF-021 review residual: a cancel-requested (or terminal)
+                    // deployment must never be requeued — nobody would ever
+                    // transition it again (ClaimJob would cancel the job row
+                    // but leave the deployment stranded). Cancel through the
+                    // machine instead.
+                    if ($this->propagateCancellation($job, $now)) {
+                        $job->status = WorkerJobStatus::Cancelled;
+                        $job->lease_token = null;
+                        $job->lease_expires_at = null;
+                        $job->last_error_code = WorkerFailureCode::Cancelled->value;
+                    } else {
+                        $job->status = WorkerJobStatus::Queued;
+                        $job->worker_id = null;
+                        $job->lease_token = null;
+                        $job->lease_expires_at = null;
+                        $job->available_at = $now->addSeconds(WorkerJob::backoffSecondsFor($job->attempts));
+                        $job->last_error_code = WorkerFailureCode::LeaseExpired->value;
+                    }
                 } else {
                     $job->status = WorkerJobStatus::Failed;
                     $job->lease_token = null;
                     $job->lease_expires_at = null;
                     $job->last_error_code = WorkerFailureCode::WorkerLost->value;
 
-                    $this->failDeployment($job, $now);
+                    $this->propagateExhaustion($job, $now);
                 }
 
                 $job->save();
@@ -62,21 +84,77 @@ final class ReapExpiredLeases
         });
     }
 
-    private function failDeployment(WorkerJob $job, CarbonImmutable $now): void
+    /**
+     * Cancellation propagation for the requeue branch: when the job's
+     * deployment has a cancellation request (or is already terminal),
+     * transition it to cancelled through the machine (live steps skipped)
+     * and report handled so the caller cancels the job row instead of
+     * requeueing it. Returns false when the deployment is live and no
+     * cancellation was requested (normal requeue proceeds).
+     */
+    private function propagateCancellation(WorkerJob $job, CarbonImmutable $now): bool
     {
-        DB::table('deployments')
-            ->where('id', $job->deployment_id)
-            ->whereNotIn('status', [
-                DeploymentStatus::Succeeded->value,
-                DeploymentStatus::Failed->value,
-                DeploymentStatus::Cancelled->value,
-            ])
-            ->update([
-                'status' => DeploymentStatus::Failed->value,
-                'failure_code' => WorkerFailureCode::WorkerLost->value,
-                'failure_reason' => 'Worker lease expired after maximum attempts.',
-                'finished_at' => $now,
-                'updated_at' => $now,
-            ]);
+        /** @var Deployment|null $deployment */
+        $deployment = Deployment::query()
+            ->withoutGlobalScope(BelongsToOrganizationScope::class)
+            ->whereKey($job->deployment_id)
+            ->lockForUpdate()
+            ->first();
+
+        if ($deployment === null || $deployment->isTerminal()) {
+            return true;
+        }
+
+        if ($deployment->cancellation_requested_at === null) {
+            return false;
+        }
+
+        DeploymentStep::skipLiveStepsForDeployment($deployment->id);
+        $this->stateMachine->cancel(
+            $deployment,
+            WorkerFailureCode::Cancelled->value,
+            'Worker lease expired following a cancellation request.',
+            $now,
+        );
+
+        return true;
+    }
+
+    /**
+     * Propagate an exhausted job to its deployment through the state
+     * machine: cancelled when cancellation was requested, otherwise
+     * failed with WORKER_LOST. Terminal deployments are untouched.
+     */
+    private function propagateExhaustion(WorkerJob $job, CarbonImmutable $now): void
+    {
+        /** @var Deployment|null $deployment */
+        $deployment = Deployment::query()
+            ->withoutGlobalScope(BelongsToOrganizationScope::class)
+            ->whereKey($job->deployment_id)
+            ->lockForUpdate()
+            ->first();
+
+        if ($deployment === null || $deployment->isTerminal()) {
+            return;
+        }
+
+        if ($deployment->cancellation_requested_at !== null) {
+            DeploymentStep::skipLiveStepsForDeployment($deployment->id);
+            $this->stateMachine->cancel(
+                $deployment,
+                WorkerFailureCode::Cancelled->value,
+                'Worker lease expired after maximum attempts following a cancellation request.',
+                $now,
+            );
+
+            return;
+        }
+
+        $this->stateMachine->fail(
+            $deployment,
+            WorkerFailureCode::WorkerLost->value,
+            'Worker lease expired after maximum attempts.',
+            $now,
+        );
     }
 }

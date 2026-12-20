@@ -1,6 +1,6 @@
 # DF-018 — isolated build worker + build-phase control plane (step by step)
 
-Status: **implemented on `feat/DF-018-build-worker`, open PR #17** (base `feat/DF-017-leasing`). Stacked on top of the
+Status: **implemented on `feat/DF-018-build-worker`, merged via #20** (base `feat/DF-017-leasing`). Stacked on top of the
 DF-017 branch / PR #16. Commits: control plane, build worker, homepage UI, docs + CI.
 
 Read first: `docs/WORKER-CONTRACTS.md` §1–5, §8, §10–12; `docs/STATE-MACHINES.md` §1 (transition table); `docs/ERROR-CODES.md`

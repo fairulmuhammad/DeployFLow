@@ -505,10 +505,12 @@ Implemented failure rules (DF-018, build jobs):
 - Otherwise the job must be `running`: job -> `failed` (lease cleared), deployment -> `failed` via
   `DeploymentStateMachine` with `failure_code`, redacted `failure_reason`, `finished_at`; the reported step ->
   `failed` with `error_code` + `finished_at`; any other `running`/`queued` step -> `skipped` (no `finished_at`).
-- Nothing is written to `deployment_events` or the outbox in this slice (DF-021 owns events and I-7 dispatch).
-- `CANCELLED` (worker stops on `cancel_requested` or shutdown) is recorded as job `failed` and deployment
-  `failed` with `failure_code = CANCELLED` until DF-021 introduces the `cancelled` terminal state and the
-  `deployment.cancel_requested` outbox message. The job/deployment are terminal and immutable in the meantime.
+- Every status change writes a `deployment_events` row in the same transaction (DF-021); build completion also
+  writes the `deployment.deploy_requested` outbox row atomically (I-7).
+- `CANCELLED` reported after a user cancel request (`cancellation_requested_at` set) terminates the deployment
+  as `cancelled` (steps skipped); a worker-initiated `CANCELLED` without a request (e.g. shutdown/SIGTERM) is
+  recorded as job `failed` and deployment `failed` with `failure_code = CANCELLED`. The job/deployment are
+  terminal and immutable in the meantime.
 - A step that already reported `succeeded` is never downgraded by a later `fail`: the failure attaches to the next
   non-succeeded step in the build sequence (running first, else queued) and remaining live steps are skipped.
 

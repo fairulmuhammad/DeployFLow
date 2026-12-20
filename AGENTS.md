@@ -279,7 +279,7 @@ From blueprint §14, plus local additions:
   as submitted. Targeted Pest **94 / 445**; full Pest **338 / 1566**; Pint **204 files**;
   PHPStan L8; `tsc --noEmit`; `npm run build`; migration `migrate:fresh` → rollback → `migrate`;
   `git diff --check`. Handoff: `docs/agents/DF-014-step-by-step.md`.
-- M4 in progress. DF-015 worker contract + schemas on `feat/DF-015-worker-contracts` (PR pending). Draft 2020-12
+- M4 in progress. DF-015 worker contract + schemas on `feat/DF-015-worker-contracts` (merged #14). Draft 2020-12
   schemas in `workers/contracts/` (common defs, registration, claim, build/deploy/rollback jobs, build/deploy
   complete, step, logs, job heartbeat, fail, config) + manifest fixtures (**18 valid / 15 invalid**, fake secrets
   only); `WorkerFailureCode` enum as the single PHP source synced to `ERROR-CODES.md` §2; Pest harness
@@ -303,7 +303,7 @@ From blueprint §14, plus local additions:
   30 s (backoff requeue with `LEASE_EXPIRED`, else `failed` + `WORKER_LOST` incl. deployment propagation).
   Targeted Pest **138 / 722**; full Pest **476 / 2288**; Pint **257 files**; PHPStan L8. Review APPROVE; `SECURITY.md`
   §3 allow-lists the three platform bypasses. Open PR #16. Handoff: `docs/agents/DF-017-step-by-step.md`.
-- M4 in progress. DF-018 isolated build worker + build-phase control plane on `feat/DF-018-build-worker` (open PR #17,
+- M4 in progress. DF-018 isolated build worker + build-phase control plane on `feat/DF-018-build-worker` (merged via #20,
   stacked on PR #16).
   `deployment_steps` migration (DATA-MODEL §7, CHECKs, unique `(deployment_id, name, attempt)`) + `DeploymentStep`
   model/enums/factory; partial `DeploymentStateMachine` (`queued -> cloning`, `cloning -> building`,
@@ -326,7 +326,7 @@ From blueprint §14, plus local additions:
   `cancelled` state (DF-021; `CANCELLED` currently terminal `failed`), helper `workerWithCredential()` still in
   `WorkerHeartbeatTest.php`. Handoff: `docs/agents/DF-018-step-by-step.md`.
 - M4 in progress. DF-019 registry push + digest on `feat/DF-019-registry` (stacked on `feat/DF-018-build-worker`,
-  PR pending). `RegistryGateway` (`LocalRegistry` for `registry:2`, `GhcrRegistry` token flow, `FakeRegistryGateway`
+  Merged #20/#21). `RegistryGateway` (`LocalRegistry` for `registry:2`, `GhcrRegistry` token flow, `FakeRegistryGateway`
   for tests; allowlisted host enforced before any registry call) + `POST /internal/jobs/{job}/complete`:
   verified digest → job completed, `image_uri`/`image_digest` persisted, deployment `pushing -> deploying`;
   mismatch/auth/unavailable → failed with `DIGEST_MISMATCH`/`REGISTRY_AUTH_FAILED`/`REGISTRY_UNAVAILABLE`, no deploy
@@ -336,7 +336,7 @@ From blueprint §14, plus local additions:
   **262 passed**, worker **113 / 113**, Pint **299**, PHPStan L8. Reviewer REQUEST CHANGES (1 CRITICAL — registry
   creds were inside the build context — plus 10 hardening findings) all fixed and re-verified. Handoff:
   `docs/agents/DF-019-step-by-step.md`.
-- M4 complete. DF-020 build logs on `feat/DF-020-logs` (off `main`, PR pending): `deployment_logs` index +
+- M4 complete. DF-020 build logs on `feat/DF-020-logs` (off `main`, merged #23): `deployment_logs` index +
   `LogStore` (S3/fake), lease-guarded `POST /internal/jobs/{job}/logs` (redact-before-store, 64 KiB byte limit
   422, duplicate 204 / conflict `LOG_SEQUENCE_CONFLICT` 409), daily retention prune, cursor read
   `GET /deployments/{deployment}/logs` with signed URLs (cross-tenant 404); worker `LogStreamer` (UTF-8-safe
@@ -344,6 +344,13 @@ From blueprint §14, plus local additions:
   via #20 (`fe7c7d8`), digest fix #21, compose buildkit/build-worker wiring (profile `workers`, proven E2E
   push+verify in compose) #22. Gate: PHP workers+deployments **280 passed**, worker **150 / 150** (Node 22 too),
   Pint **316**, PHPStan L8. Handoff: `docs/agents/DF-020-step-by-step.md`.
+- M5 in progress. DF-021 state machine on `feat/DF-021-state-machine` (off `main`, PR pending; first commit is the
+  M4-complete docs refresh): full transition table + guards, `deployment_events` on every transition (same tx),
+  `CreateDeployment` (idempotent, gated, attempt-1 step seeding, `deployment.queued` outbox + audit), build/deploy
+  payload builders + outbox consumers + generalized relay, `deployment.deploy_requested` on build completion,
+  ADR-022 cancellation (`cancellation_requested_at`, machine `cancelled`, reaper/FailJob propagation). Rollback
+  creation rejected until DF-028. Gate: workers+deployments **308 passed**, Pint **334**, PHPStan L8. Handoff:
+  `docs/agents/DF-021-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

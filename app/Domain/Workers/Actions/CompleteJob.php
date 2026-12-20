@@ -25,6 +25,7 @@ use App\Infrastructure\Registry\RegistryGateway;
 use App\Infrastructure\Registry\RegistryReference;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * POST /internal/jobs/{job}/complete (WORKER-CONTRACTS §5, DF-019 slice).
@@ -64,8 +65,13 @@ use Illuminate\Support\Facades\DB;
  * 409 LEASE_LOST. A Failed/Cancelled job always yields LEASE_LOST here
  * (including a same-worker replay of /complete after /fail).
  *
- * DF-019 slice notes: no deployment_events and no outbox row are
- * written here (DF-021, I-7), and /complete creates no deploy job.
+ * DF-021: on verified completion the pushing -> deploying transition
+ * writes its deployment_events row (through the state machine) and this
+ * action inserts the `deployment.deploy_requested` outbox row in the
+ * same transaction (I-7); the relay dispatches HandleDeploymentDeployRequested,
+ * which creates the deploy job. /complete itself creates no worker job.
+ * Verification failures write no outbox row, and an idempotent replay
+ * writes no second one (the completed-job branches return first).
  */
 final class CompleteJob
 {
@@ -232,6 +238,26 @@ final class CompleteJob
             $deployment->save();
 
             $this->stateMachine->transition($deployment, DeploymentStatus::Deploying, $now);
+
+            // I-7: the deploy dispatch request shares this transaction
+            // with the transition (and its deployment_events row).
+            DB::table('outbox_messages')->insert([
+                'id' => (string) Str::uuid7(),
+                'aggregate_type' => 'Deployment',
+                'aggregate_id' => $deployment->id,
+                'event_type' => 'deployment.deploy_requested',
+                'payload' => json_encode([
+                    'deployment_id' => $deployment->id,
+                    'organization_id' => $deployment->organization_id,
+                    'image_uri' => $data->imageUri,
+                    'image_digest' => $data->imageDigest,
+                ], JSON_THROW_ON_ERROR),
+                'status' => 'pending',
+                'attempts' => 0,
+                'available_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
         });
     }
 

@@ -26,4 +26,6 @@ enum AuditAction: string
     case EnvironmentVariableCreated = 'environment_variable.created';
     case EnvironmentVariableUpdated = 'environment_variable.updated';
     case EnvironmentVariableDeleted = 'environment_variable.deleted';
+    case DeploymentCreated = 'deployment.created';
+    case DeploymentCancellationRequested = 'deployment.cancellation_requested';
 }

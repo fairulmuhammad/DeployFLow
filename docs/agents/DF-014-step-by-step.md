@@ -1,6 +1,6 @@
 # DF-014 — encrypted environment variables
 
-**Branch:** `feat/DF-014-environment-variables` (PR pending)
+**Branch:** `feat/DF-014-environment-variables` (merged #13)
 **Base:** `main` (`99dd4ec`)
 **Scope:** DF-014 only. No deployment creation, worker dispatch, runtime config delivery, log-viewer UI, or invariant
 changes.

@@ -62,6 +62,7 @@ explicitly. The only allowed escapes from the global scope are:
 | `RenewLease` (`app/Domain/Workers/Actions`) | lease guard runs before any tenant data is read; uniform 409 on failure |
 | `ReapExpiredLeases` (`app/Domain/Workers/Actions`) | scans across tenants by design; never returns data to a request |
 | `LeaseGuard` (`app/Domain/Workers/Support`) | shared job/deployment lock for `StartJob`, `ReportJobStep`, `FailJob`; ownership verified by worker id + live lease token before any tenant read |
+| `ResolvesDeploymentTenant` (`app/Jobs/Concerns`) | discovery-only: reads `organization_id` from the outbox payload / deployments row solely to establish `TenantContext` before any scoped query; no tenant data is read through the unscoped reads (DF-021) |
 
 Any other `withoutGlobalScope`/`withoutTenantScope` is a review blocker.
 

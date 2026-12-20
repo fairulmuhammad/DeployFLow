@@ -24,6 +24,8 @@ stateDiagram-v2
   building --> cancelled
   pushing --> cancelled
   deploying --> cancelled
+  health_checking --> cancelled
+  queued --> failed
   cloning --> failed
   building --> failed
   pushing --> failed
@@ -48,8 +50,8 @@ deployment with `trigger_type=rollback` (ADR-014).
 | `pushing` | `deploying` | build worker (complete) | `image_digest` set, registry push verified, digest matches manifest | step `push` succeeded, persist digest, outbox `deployment.deploy_requested` |
 | `deploying` | `health_checking` | deploy agent (step report) | container started, slot assigned, step `deploy` succeeded | step `health_check` running, release row `inactive` |
 | `health_checking` | `succeeded` | deploy agent (complete) | health passed **and** traffic switched **and** release activated | step `activate` succeeded, release active, previous inactive, `finished_at`, audit, notification |
-| `queued`…`deploying` | `cancelled` | user (cancel action) | no traffic switch yet | outbox `deployment.cancel_requested`, worker told to abort, steps → skipped |
-| `cloning`…`health_checking` | `failed` | worker (fail) / reaper | `failure_code` provided | stop green container if created, steps → failed/skipped, `finished_at`, audit, notification |
+| `queued`…`deploying` (+ `health_checking` before traffic switch) | `cancelled` | user (cancel action) | no traffic switch yet | outbox `deployment.cancel_requested`, worker told to abort, steps → skipped |
+| `queued`…`health_checking` | `failed` | worker (fail) / reaper | `failure_code` provided | stop green container if created, steps → failed/skipped, `finished_at`, audit, notification |
 | terminal | terminal | — | never | rejected |
 
 Guards are enforced in code, not only by the DB check constraints:
@@ -225,6 +227,20 @@ DF-019 registry slice note: `pushing -> deploying` is now implemented on build c
 fails the deployment from `pushing` and creates no deploy job. The `deployment.deploy_requested` outbox row and
 the `deployment_events` row for this transition remain DF-021 (I-7) and are not backfilled for deployments this
 slice moves to `deploying`. `deploying -> health_checking`, `succeeded`, and `cancelled` are still DF-021.
+
+DF-021 completion note (supersedes the deferrals in the slice notes above): the machine now implements the full
+§1 table (`deploying -> health_checking`, `health_checking -> succeeded`, `* -> cancelled` from every
+non-terminal state, and `queued -> failed` formalized for the reaper). **Every** status transition writes its
+`deployment_events` row (`status_changed`, metadata `{from,to}`) in the same transaction; no-op and rejected
+transitions write none. `CreateDeployment` seeds attempt-1 steps, writes the creation event (`none → queued`),
+the `deployment.queued` outbox row, and an audit row atomically; outbox consumers create the build/deploy
+`worker_jobs` (idempotent on outbox id) with contract payload builders. Verified build completion writes
+`deployment.deploy_requested` in the transition transaction. Cancellation follows ADR-022: `queued` cancels
+immediately (queued/leased jobs cancelled, live steps skipped); running states stamp
+`cancellation_requested_at` + outbox `deployment.cancel_requested` and transition to `cancelled` when the
+worker reports `CANCELLED` (or when no live job remains); worker-reported `CANCELLED` *without* a request
+(e.g. shutdown) still terminates as `failed` with `failure_code = CANCELLED`. Deploy/rollback step reporting,
+releases/slots, and HTTP create/cancel endpoints remain DF-022/023/025/026.
 
 ---
 

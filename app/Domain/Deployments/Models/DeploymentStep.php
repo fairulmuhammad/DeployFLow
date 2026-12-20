@@ -76,4 +76,25 @@ final class DeploymentStep extends Model
     {
         return $this->belongsTo(Deployment::class);
     }
+
+    /**
+     * Mark every queued/running step of a deployment skipped (DF-021
+     * review M2, cancellation paths). Mirrors FailJob's skipped
+     * semantics: status becomes skipped and finished_at stays null.
+     * Succeeded/failed steps are never touched. MUST be called inside
+     * the caller's transaction (rows are locked for update).
+     */
+    public static function skipLiveStepsForDeployment(string $deploymentId): void
+    {
+        self::query()
+            ->where('deployment_id', $deploymentId)
+            ->whereIn('status', [DeploymentStepStatus::Queued->value, DeploymentStepStatus::Running->value])
+            ->lockForUpdate()
+            ->get()
+            ->each(static function (DeploymentStep $step): void {
+                $step->status = DeploymentStepStatus::Skipped;
+                $step->finished_at = null;
+                $step->save();
+            });
+    }
 }

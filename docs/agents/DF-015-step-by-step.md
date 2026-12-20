@@ -1,6 +1,6 @@
 # DF-015 — worker contract + schemas
 
-**Branch:** `feat/DF-015-worker-contracts` (PR pending)
+**Branch:** `feat/DF-015-worker-contracts` (merged #14)
 **Base:** `main` (`5ed0e8b`, includes merged DF-014 PR #13)
 **Scope:** DF-015 only. No worker registration/heartbeat endpoints (DF-016), no leasing/`worker_jobs` (DF-017), no
 build execution (DF-018), no payload builders, no invariant changes.

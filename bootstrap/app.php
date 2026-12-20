@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use App\Domain\Applications\Exceptions\ApplicationArchived;
+use App\Domain\Deployments\Exceptions\CannotCancelAfterActivation;
+use App\Domain\Deployments\Exceptions\DeploymentAlreadyRunning;
+use App\Domain\Deployments\Exceptions\IdempotencyKeyReused;
 use App\Domain\Deployments\Exceptions\IllegalDeploymentTransition;
 use App\Domain\Environments\Exceptions\EnvironmentDisabled;
 use App\Domain\GitHub\Exceptions\IntegrationNotConfigured;
@@ -255,6 +258,51 @@ return Application::configure(basePath: dirname(__DIR__))
                 ],
                 'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
             ], 409);
+        });
+
+        // DF-021 deployment lifecycle conflicts (409s, ERROR-CODES.md).
+        // Mirrors the ApplicationArchived/EnvironmentDisabled shape:
+        // JSON envelope for API callers, Inertia flash otherwise.
+        $exceptions->render(function (DeploymentAlreadyRunning $exception, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'error' => [
+                        'code' => $exception->failureCode(),
+                        'message' => $exception->getMessage(),
+                    ],
+                    'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+                ], 409);
+            }
+
+            return back()->with('error', $exception->failureCode().' — '.$exception->getMessage());
+        });
+
+        $exceptions->render(function (CannotCancelAfterActivation $exception, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'error' => [
+                        'code' => $exception->failureCode(),
+                        'message' => $exception->getMessage(),
+                    ],
+                    'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+                ], 409);
+            }
+
+            return back()->with('error', $exception->failureCode().' — '.$exception->getMessage());
+        });
+
+        $exceptions->render(function (IdempotencyKeyReused $exception, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'error' => [
+                        'code' => $exception->failureCode(),
+                        'message' => $exception->getMessage(),
+                    ],
+                    'meta' => ['request_id' => $request->headers->get('X-Request-Id')],
+                ], 409);
+            }
+
+            return back()->with('error', $exception->failureCode().' — '.$exception->getMessage());
         });
 
         // JSON error envelope from docs/API.md §1 and docs/ERROR-CODES.md.
