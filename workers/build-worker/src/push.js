@@ -972,6 +972,8 @@ export async function pushImage(options = {}) {
  *   log?: any,
  *   reportStep?: (step: string, status: string, options?: any) => Promise<any>,
  *   onOutput?: (stream: 'stdout' | 'stderr', chunk: string) => void,
+ *   flushLogs?: () => Promise<void>,
+ *   flushLog?: () => Promise<void>,
  *   secrets?: string[],
  *   timeoutMs?: number,
  *   retries?: number,
@@ -1021,25 +1023,50 @@ export async function pushAndComplete(context) {
   await report('push', 'running', { metadata: {} });
 
   const imageRef = resolveImageReference({ image: job.image, config });
-  const result = await pushImage({
-    workspace,
-    spec,
-    imageRef,
-    ...(typeof outputPath === 'string' && outputPath !== '' ? { outputPath } : {}),
-    config,
-    run,
-    fetchImpl,
-    sleep,
-    signal,
-    log,
-    onOutput,
-    secrets,
-    timeoutMs,
-    retries,
-    backoffMs,
-    readbackTimeoutMs,
-    now,
-  });
+  // DF-020: flush buffered push logs before the push success is reported
+  // (and best-effort on push failure). Log flush errors never mask the
+  // push outcome.
+  const flushLogs = typeof context.flushLogs === 'function'
+    ? context.flushLogs
+    : typeof context.flushLog === 'function'
+      ? context.flushLog
+      : null;
+  const flushLogsBestEffort = async () => {
+    if (!flushLogs) return;
+    try {
+      await flushLogs();
+    } catch {
+      // Log upload must never fail the job.
+    }
+  };
+
+  let result;
+  try {
+    result = await pushImage({
+      workspace,
+      spec,
+      imageRef,
+      ...(typeof outputPath === 'string' && outputPath !== '' ? { outputPath } : {}),
+      config,
+      run,
+      fetchImpl,
+      sleep,
+      signal,
+      log,
+      onOutput,
+      secrets,
+      timeoutMs,
+      retries,
+      backoffMs,
+      readbackTimeoutMs,
+      now,
+    });
+  } catch (error) {
+    await flushLogsBestEffort();
+    throw error;
+  }
+
+  await flushLogsBestEffort();
 
   await report('push', 'succeeded', {
     metadata: {

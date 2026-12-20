@@ -260,6 +260,26 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - Deliberate gaps: no `/logs` (DF-020), no events/outbox/deploy dispatch (DF-021), no `ghcr` credentials required
   in dev (anonymous token attempt only when unconfigured).
 
+**DF-020 — build logs + redaction (local, off main; PR pending)**
+- Control plane: `deployment_logs` migration (DATA-MODEL §7 exactly; no `organization_id`, no `updated_at`),
+  `DeploymentLog` model/factory, `LogStore` (`S3LogStore` over `logs.disk`/`LOG_DISK`, `FakeLogStore` for tests),
+  `POST /internal/jobs/{job}/logs` (lease-guarded; redacts before storage; 64 KiB byte limit → 422; step must
+  exist for the attempt → 409; identical duplicate → 204, conflicting reuse → `409 LOG_SEQUENCE_CONFLICT`;
+  unique-race re-read + orphan cleanup; content never logged), `PruneOldDeploymentLogs` daily (objects+rows,
+  `logs.retention_days` default 30), read path `GET /deployments/{deployment}/logs` (tenant-scoped binding →
+  cross-tenant 404, cursor = sequence, signed URLs, 120/min throttle).
+- Build worker: `LogStreamer` (per-step/stream buffers, UTF-8-safe ≤ 64 KiB slicing, monotonic sequence per
+  job run, redaction at emit, transient-only retries then drop — never fails the job, 4 MiB buffer cap with
+  `truncated` flags); runner flushes at clone/build/push boundaries (push flushed before `/complete`).
+- Gate (lead-run): PHP targeted **14 passed**; workers+deployments **280 passed**; worker **150 / 150** (Node 24
+  + Node 22 docker); Pint **316 files**; PHPStan L8; migration rollback → migrate OK.
+- Deliberate gaps: no log viewer UI (DF-027; read API delivered), build jobs only (deploy-job logs DF-022+),
+  `stream` validated but not indexed, secret split across a chunk boundary may evade pattern redaction (v1
+  limitation, documented), no `DeploymentPolicy` yet (binding-only tenancy; policy with DF-026).
+- **M4 exit now demonstrable:** authorized repo → image in local registry → verified digest recorded, with
+  redacted logs stored and retrievable by cursor (full `/complete` round-trip with a claimed job needs DF-021
+  payload builders; legs proven separately incl. live compose E2E for push+verify).
+
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.
 - `DatabaseSeeder` still uses Faker (a dev-only dependency), so plain `php artisan db:seed` cannot run inside the
@@ -388,9 +408,10 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - `RegistryGateway` (local registry, GHCR), push by tag, read digest from registry, allowlist, bounded retries.
 - Exit: FT-06/07; digest stored and validated. See §3 DF-019 snapshot and `docs/agents/DF-019-step-by-step.md`.
 
-**DF-020 — Logs**
+**DF-020 — Logs (implemented locally, off main)**
 - Chunk upload, sequence/idempotency, S3 write, index row, double redaction, retention job.
-- Exit: SEC-15; log retrieval by cursor; oversized chunk rejected.
+- Exit: SEC-15; log retrieval by cursor; oversized chunk rejected. See §3 DF-020 snapshot and
+  `docs/agents/DF-020-step-by-step.md`.
 
 ### M5 — Deployment engine
 

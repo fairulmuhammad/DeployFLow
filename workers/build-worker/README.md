@@ -1,9 +1,10 @@
-# DeployFlow build worker (DF-018 + DF-019)
+# DeployFlow build worker (DF-018 + DF-019 + DF-020)
 
 Isolated build worker for DeployFlow. It claims `build` jobs from the control plane over the signed internal worker
 API, checks out the exact commit SHA with `git`, builds an OCI image tar with **rootless BuildKit** (`buildctl`),
 pushes the image to the configured registry, reads the digest back, verifies it against the local OCI tar, and
-reports step progress plus `POST /internal/jobs/{job}/complete`. Node.js 22+ ESM, **zero runtime or dev dependencies** (plain JS + JSDoc, `node:test`).
+reports step progress plus `POST /internal/jobs/{job}/complete`. Clone/build/push output is redacted and streamed
+to `POST /internal/jobs/{job}/logs` as it is produced (DF-020). Node.js 22+ ESM, **zero runtime or dev dependencies** (plain JS + JSDoc, `node:test`).
 
 - Contract: `docs/WORKER-CONTRACTS.md` (§2, §3, §4, §5, §8, §10, §11, §12), `docs/ERROR-CODES.md` §2.
 - Owns `workers/build-worker/**` only. It never imports control-plane internals.
@@ -11,7 +12,8 @@ reports step progress plus `POST /internal/jobs/{job}/complete`. Node.js 22+ ESM
 ## Scope boundary (DF-018 + DF-019)
 
 DF-018 ends after `build` succeeds (OCI tar produced); DF-019 adds the registry push, digest read-back, and
-`POST /internal/jobs/{job}/complete` (log upload is DF-020). With the default runner options:
+`POST /internal/jobs/{job}/complete`; DF-020 adds redacted log streaming to `POST /internal/jobs/{job}/logs`
+(best-effort: log upload never fails the job — see *Log streaming* below). With the default runner options:
 
 1. `clone` is reported `running` → `succeeded`.
 2. `build` is reported `running` → `succeeded` (OCI tar produced at `<workspace>/image.oci.tar`).
@@ -208,6 +210,48 @@ docker run --rm \
 - **Workspaces** (`src/workspace.js`): `mkdtemp` under `WORKSPACE_ROOT` (0700), never `/` or a drive root, deleted in
   `finally` on success, failure, timeout, cancel, and lease loss.
 
+## Log streaming (DF-020)
+
+Clone, build, and push process output is captured through the `onOutput(stream, chunk)` hooks and streamed to
+`POST /internal/jobs/{job}/logs` (`src/log-stream.js`, `LogStreamer`) with payload
+`{lease_token, sequence, step, stream, content, truncated}` (`workers/contracts/log-chunk.schema.json`):
+
+- **Chunking**: output is buffered per `(step, stream)`. Full segments of at most **65536 bytes** are emitted eagerly
+  and queued for upload in order; slicing is UTF-8-safe and never splits a multi-byte codepoint. Remainders smaller
+  than the cap are flushed at step boundaries — after `clone` and after `build` succeed, for `push` inside
+  `pushAndComplete` *before* push success/`/complete` is reported, and best-effort on failure paths before `/fail`
+  (never after a lease loss). The 30 s heartbeat keeps the lease alive during long uploads because flushes are
+  awaited between steps.
+- **Sequence**: sequences are monotonic **per deployment**, across job attempts: attempt `N` (from `job.attempt`,
+  default 1) starts at `(N-1) × 1_000_000` (`SEQUENCE_STRIDE`) and increases independent of step/stream within the
+  attempt, so a requeued/reclaimed retry never restarts at 0 and collides with the previous attempt's chunks (bound:
+  `max_attempts` 3 × 1M chunks). The control plane can deduplicate/order chunks (`409 LOG_SEQUENCE_CONFLICT` on
+  conflicting content is a drop, below). A buffer-overflow drop also burns one sequence, leaving a visible gap.
+- **Redaction**: each segment is redacted at emit time with the live secret list (`secretsFn`, consulted per segment
+  so rotated installation tokens are covered: worker secret, installation token + its base64 basic form, registry
+  password + its base64 form) plus the pattern rules in `src/logger.js`. Known limitation (accepted v1): a secret
+  split across two emitted segments is not matched by the exact-value redactor; the flush-time remainder is a single
+  segment and is redacted whole. Output decoding is codepoint-safe end to end: the process layer decodes the
+  `onOutput` path per stream with `StringDecoder` (`src/process.js`), so a multi-byte character straddling OS pipe
+  reads is held until complete instead of degrading to U+FFFD; the remaining limitation is only the
+  secret-split-across-chunks case above.
+- **Backpressure/overflow**: each `(step, stream)` buffer is capped at 4 MiB. On overflow the oldest bytes are
+  dropped (newest kept, UTF-8-safe), `droppedBytes` is counted, one sequence is burned (visible gap), and the next
+  emitted chunk for that stream carries `truncated: true`. The upload queue is bounded too: queued-but-unsent
+  redacted bytes (`stats.pendingBytes`) never exceed 4 MiB — segments that would exceed the cap are dropped
+  immediately (counted in `droppedChunks`/`droppedBytes`, logged without content).
+- **Flush deadline**: `flush()` drains are bounded by a 15 s deadline (`flushTimeoutMs`): on timeout `flush()`
+  returns `false` promptly instead of hanging the job (queued chunks may still settle in the background and
+  `pendingBytes` accounting continues); it returns `true` when fully drained.
+- **Retries/drops — logs never fail the job**: transient upload errors (`NETWORK_ERROR`, `REQUEST_TIMEOUT`, 429,
+  5xx) are retried twice with 1 s / 2 s / 4 s backoff; on 429 the delay is at least the server's `Retry-After`
+  (delta-seconds or HTTP-date, parsed by `WorkerClient` into `HttpError.retryAfterMs`) capped at 60 s; other errors
+  (422, 409 conflict) drop the chunk without retry; `LEASE_LOST` drops the chunk and disables further uploads for
+  the rest of the run. `write()` is synchronous and never throws, `flush()` never rejects, and dropped chunks are
+  logged without content (`log_upload_dropped` with `{job_id, sequence, step, code}`, plus a `job_logs_dropped`
+  summary `{job_id, dropped_chunks, dropped_bytes}` at job end). Streaming is disabled when the client has no
+  `uploadLog` (older fakes); tests can inject `deps.logStreamer` instead.
+
 ## Failure codes and retries
 
 Allowed codes per step follow `docs/ERROR-CODES.md` §2 (single PHP source `WorkerFailureCode`). Any step may also
@@ -237,10 +281,11 @@ Heartbeat every `HEARTBEAT_INTERVAL_MS` renews the lease and carries `progress {
   workers accordingly.
 - `build.cache` and `image` fields are accepted and validated; persistent cache export (`cache_dir`) is
   reserved. Best-effort BuildKit daemon cache applies.
-- The OCI tar (`image.oci.tar`) and all logs stay in the workspace/process; log upload is DF-020. Logs of
-  `buildctl` output are never sent to the control plane yet (redacted `onOutput` hook is available for DF-020).
-- `POST /internal/jobs/{job}/start`, `/step`, `/fail`, and `/complete` are implemented (DF-018 + DF-019), together
-  with `/heartbeat`, `/claim`, and `/workers/heartbeat` from DF-015/016/017. `/logs` remains DF-020 work.
+- The OCI tar (`image.oci.tar`) stays in the workspace; build logs are streamed to the control plane (DF-020, see
+  *Log streaming*). Upload is best-effort by design: dropped chunks (counted/logged) never fail the job, and a
+  secret straddling a chunk boundary can escape exact-value redaction (accepted v1 limitation).
+- `POST /internal/jobs/{job}/start`, `/step`, `/fail`, `/complete`, and `/logs` are implemented (DF-018 + DF-019 +
+  DF-020), together with `/heartbeat`, `/claim`, and `/workers/heartbeat` from DF-015/016/017.
 - `REGISTRY_REPOSITORY_PREFIX` is validated but deliberately not enforced against the job payload repository
   (the control plane owns allowlist enforcement); the worker only fails closed when `image.registry` differs
   from `REGISTRY_HOST`.
@@ -254,7 +299,8 @@ Heartbeat every `HEARTBEAT_INTERVAL_MS` renews the lease and carries `progress {
 | `src/config.js` | Env loading + fail-closed validation (`loadConfig`). |
 | `src/errors.js` | `StepError`, `CloneError`, `BuildError`, `PushError`, `CancelledError`, `ConfigError`. |
 | `src/logger.js` | JSON logger, redaction, host-path stripping, failure message sanitizer. |
-| `src/http-client.js` | Canonical string, HMAC signer, `WorkerClient` + error classes. |
+| `src/http-client.js` | Canonical string, HMAC signer, `WorkerClient` + error classes (incl. `uploadLog`). |
+| `src/log-stream.js` | DF-020 log buffering/chunking (UTF-8-safe ≤64 KiB segments), redaction, queued upload with retry/drop semantics. |
 | `src/process.js` | No-shell `spawn` runner, bounded buffers, process-group/process-tree kill, abort-aware sleep. |
 | `src/workspace.js` | Ephemeral workspace create/cleanup. |
 | `src/github-token.js` | GitHub App RS256 JWT + cached installation token provider. |

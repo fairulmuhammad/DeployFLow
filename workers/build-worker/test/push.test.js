@@ -865,6 +865,48 @@ test('pushAndComplete: push running -> succeeded -> complete payload shape', asy
   });
 });
 
+test('pushAndComplete: flushLogs runs before push succeeded/complete and its failure never masks the outcome', async () => {
+  for (const flushThrows of [false, true]) {
+    await withWorkspace(async (workspace) => {
+      await fs.writeFile(path.join(workspace, 'image.oci.tar'), ociTarWithDigest(DIGEST_A));
+      const events = [];
+      const job = {
+        job_id: '0192f100-0001-4001-8001-000000000001',
+        lease_token: 'lease-token-1',
+        image: { registry: HOST, repository: 'acme/api', tag: 'df-test-1' },
+      };
+      const client = {
+        completeJob: async () => { events.push('complete'); },
+      };
+      const reportStep = async (step, status) => { events.push(`step:${step}:${status}`); };
+
+      const result = await pushAndComplete({
+        job,
+        client,
+        workspace,
+        spec: makeSpec(),
+        config: makeConfig(),
+        run: okRun([]),
+        fetchImpl: fakeFetch({}),
+        sleep: async () => {},
+        reportStep,
+        flushLogs: async () => {
+          events.push('flushLogs');
+          if (flushThrows) throw new Error('log upload exploded');
+        },
+      });
+
+      assert.equal(result.status, 'completed');
+      assert.deepEqual(events, [
+        'step:push:running',
+        'flushLogs',
+        'step:push:succeeded',
+        'complete',
+      ]);
+    });
+  }
+});
+
 // ----- runner integration (real push.js flow with injected run/fetch) -----
 
 const RUNNER_TOKEN = 'ghs_0123456789abcdef0123456789abcdef0123';

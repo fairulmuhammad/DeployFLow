@@ -439,6 +439,35 @@ Rules:
 - Log content is never used to derive state.
 - A worker must not log request headers, signatures, env values, or repository credentials.
 
+Implemented upload rules (DF-020, build jobs):
+- `204` on success and on identical duplicate (the duplicate no-op is `204` here, consistent with the other
+  job-callback endpoints, not `200`). Conflicting content for an existing sequence is
+  `409 LOG_SEQUENCE_CONFLICT` and the stored object is untouched.
+- Byte limit is enforced server-side on the UTF-8 byte length (`deployflow.logs.chunk_max_bytes`, default
+  65536) → `422`. The step must be initialized for the job's current attempt (`409 STATE_CONFLICT` otherwise);
+  the step row id is stored as `step_id`. Sequence gaps and out-of-order delivery are tolerated (the worker
+  guarantees monotonicity; the server does not enforce it against the stored maximum). Because sequences are
+  monotonic **per deployment** while a reclaimed job restarts its local counter, the worker encodes the attempt
+  in the sequence (`(attempt-1) × 1_000_000 + local`) so retries never collide with the dead attempt's chunks.
+  Log uploads run under their own `worker-logs` limiter (3600/min/worker), separate from the shared
+  `worker-api` budget, so verbose builds cannot starve heartbeat/claim/step traffic.
+- `stream` and `truncated` are validated but not indexed (the index has no such columns); they remain part of
+  the wire contract for the worker's own bookkeeping.
+- Worker side: output is buffered per (step, stream), sliced at ≤ 64 KiB on UTF-8 boundaries (pipe reads are
+  decoded per stream with `StringDecoder`, so codepoints split across pipe reads survive), redacted at emit,
+  and uploaded with bounded retries (transient failures only, honoring `Retry-After` on 429); exhausted uploads
+  are dropped and counted — log upload never fails the job. Pending upload bytes are capped (4 MiB; excess
+  segments are shed and counted) and step-boundary flushes are deadline-bounded (15 s), so a stalled control
+  plane can neither grow memory unboundedly nor hang the job. Overflow also burns one sequence number, leaving
+  a visible gap for readers. A secret split exactly across a chunk boundary may evade worker-side pattern
+  redaction; the control plane re-redacts the stored boundary segment with the same limitation (accepted v1
+  limitation; exact-value redaction applies to deploy jobs). Post-redaction expansion can exceed the byte cap
+  by a bounded amount; `size_bytes` always reflects the stored bytes.
+- Retention: `PruneOldDeploymentLogs` runs daily (`logs:prune-retention`), deleting objects and rows older
+  than `deployflow.logs.retention_days` (default 30). Read path: `GET /deployments/{deployment}/logs`
+  (API §5) with cursor pagination and short-lived signed URLs; cross-tenant access is `404` via the scoped
+  deployment binding.
+
 ---
 
 ## 10. Heartbeat, cancellation, failure

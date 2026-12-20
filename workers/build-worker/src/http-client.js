@@ -27,7 +27,7 @@ export const WORKER_HEADERS = Object.freeze({
 export class HttpError extends Error {
   /**
    * @param {string} message Sanitized message (no secrets)
-   * @param {{ status?: number, code?: string, requestId?: string | null, cause?: unknown }} [details]
+   * @param {{ status?: number, code?: string, requestId?: string | null, cause?: unknown, retryAfterMs?: number | null }} [details]
    */
   constructor(message, details = {}) {
     super(message);
@@ -35,6 +35,9 @@ export class HttpError extends Error {
     this.status = details.status ?? 0;
     this.code = details.code ?? 'HTTP_ERROR';
     this.requestId = details.requestId ?? null;
+    this.retryAfterMs = typeof details.retryAfterMs === 'number' && Number.isFinite(details.retryAfterMs)
+      ? details.retryAfterMs
+      : null;
     if (details.cause !== undefined) {
       this.cause = details.cause;
     }
@@ -200,6 +203,39 @@ function defaultStatusMessage(status) {
   if (status === 429) return 'Control plane rate limit exceeded.';
   if (status >= 500) return 'Control plane request failed.';
   return 'Control plane rejected the request.';
+}
+
+/**
+ * Parse a `Retry-After` response header into milliseconds: delta-seconds
+ * integer, or HTTP-date relative to `nowMs`. Null when absent/invalid.
+ *
+ * @param {any} response
+ * @param {number} nowMs
+ * @returns {number | null}
+ */
+export function parseRetryAfterMs(response, nowMs) {
+  let raw = null;
+  try {
+    raw = response?.headers?.get?.('Retry-After') ?? null;
+    if (raw === null && response?.headers && typeof response.headers === 'object') {
+      for (const [key, value] of Object.entries(response.headers)) {
+        if (key.toLowerCase() === 'retry-after') { raw = value; break; }
+      }
+    }
+  } catch {
+    return null;
+  }
+  if (typeof raw !== 'string' || raw.trim() === '') return null;
+  const value = raw.trim();
+  if (/^\d+$/.test(value)) {
+    const seconds = Number.parseInt(value, 10);
+    return Number.isSafeInteger(seconds) ? seconds * 1000 : null;
+  }
+  const dateMs = Date.parse(value);
+  if (Number.isFinite(dateMs) && Number.isFinite(nowMs)) {
+    return Math.max(0, dateMs - nowMs);
+  }
+  return null;
 }
 
 export class WorkerClient {
@@ -395,21 +431,23 @@ export class WorkerClient {
       sanitizeServerMessage(errorMessage) || defaultStatusMessage(response.status),
       [this.workerSecret],
     );
+    const retryAfterMs = parseRetryAfterMs(response, this.now());
 
     if (response.status === 409 && errorCode === 'LEASE_LOST') {
-      throw new LeaseLostError(sanitized, { requestId });
+      throw new LeaseLostError(sanitized, { requestId, retryAfterMs });
     }
     if (response.status === 409 && errorCode === 'STATE_CONFLICT') {
-      throw new StateConflictError(sanitized, { requestId });
+      throw new StateConflictError(sanitized, { requestId, retryAfterMs });
     }
     if (response.status === 401) {
-      throw new AuthError(sanitized, { code: errorCode === `HTTP_401` ? 'WORKER_UNAUTHORIZED' : errorCode, requestId });
+      throw new AuthError(sanitized, { code: errorCode === `HTTP_401` ? 'WORKER_UNAUTHORIZED' : errorCode, requestId, retryAfterMs });
     }
 
     throw new HttpError(sanitized, {
       status: response.status,
       code: errorCode,
       requestId,
+      retryAfterMs,
     });
   }
 
@@ -444,6 +482,18 @@ export class WorkerClient {
   async failJob(jobId, payload) {
     const id = encodeURIComponent(requireJobId(jobId));
     return this.request('POST', `internal/jobs/${id}/fail`, payload);
+  }
+
+  /**
+   * Upload one redacted log chunk (DF-020). A 409 LOG_SEQUENCE_CONFLICT maps
+   * to a generic HttpError (status 409); 409 LEASE_LOST maps to
+   * LeaseLostError via request() like every other endpoint.
+   *
+   * @param {string} jobId @param {Record<string, unknown>} payload
+   */
+  async uploadLog(jobId, payload) {
+    const id = encodeURIComponent(requireJobId(jobId));
+    return this.request('POST', `internal/jobs/${id}/logs`, payload);
   }
 
   /** @param {string} jobId @param {Record<string, unknown>} payload */

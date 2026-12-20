@@ -152,6 +152,7 @@ function gitEnv() {
  *   backoffMs?: number[],
  *   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>,
  *   signal?: AbortSignal,
+ *   onOutput?: (stream: 'stdout' | 'stderr', chunk: string) => void,
  * }} options
  * @returns {Promise<{ commitSha: string, repository: string, workspace: string }>}
  */
@@ -166,6 +167,7 @@ export async function cloneAtCommit(options) {
     backoffMs = DEFAULT_BACKOFF_MS,
     sleep = defaultSleep,
     signal,
+    onOutput,
   } = options;
 
   if (typeof workspace !== 'string' || workspace.trim() === '') {
@@ -194,6 +196,18 @@ export async function cloneAtCommit(options) {
     GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basicCredential}`,
   };
 
+  // Output callbacks must never break the clone lifecycle; the caller's
+  // handler (log streaming, DF-020) redacts before upload.
+  const safeOnOutput = typeof onOutput === 'function'
+    ? (stream, chunk) => {
+      try {
+        onOutput(stream, chunk);
+      } catch {
+        // Ignore output-handler errors.
+      }
+    }
+    : undefined;
+
   const invoke = async (args, commandEnv = env) => {
     if (signal?.aborted) {
       throw new CancelledError('Job was cancelled.');
@@ -207,6 +221,7 @@ export async function cloneAtCommit(options) {
         env: commandEnv,
         timeoutMs,
         signal,
+        ...(safeOnOutput ? { onOutput: safeOnOutput } : {}),
       });
       return result && typeof result === 'object'
         ? result

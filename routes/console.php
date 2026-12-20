@@ -1,6 +1,7 @@
 <?php
 
 use App\Domain\Workers\Actions\MarkOfflineWorkers;
+use App\Domain\Workers\Actions\PruneOldDeploymentLogs;
 use App\Domain\Workers\Actions\ReapExpiredLeases;
 use App\Infrastructure\Queue\OutboxRelay;
 use Illuminate\Foundation\Inspiring;
@@ -28,4 +29,9 @@ $reaperInterval = min(59, max(1, (int) config('deployflow.workers.reaper_interva
 Schedule::call(fn (ReapExpiredLeases $reaper): int => $reaper->execute())
     ->name('workers:reap-expired-leases')
     ->cron('*/'.$reaperInterval.' * * * *')
+    ->withoutOverlapping();
+
+Schedule::call(fn (PruneOldDeploymentLogs $prune): int => $prune->execute())
+    ->name('logs:prune-retention')
+    ->daily()
     ->withoutOverlapping();

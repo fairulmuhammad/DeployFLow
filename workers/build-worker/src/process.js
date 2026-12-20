@@ -8,6 +8,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 
 export const DEFAULT_MAX_BUFFER_BYTES = 1024 * 1024; // 1 MiB per stream
 export const DEFAULT_KILL_GRACE_MS = 2000;
@@ -243,7 +244,33 @@ export function runCommand(options) {
       terminate();
     };
 
-    const append = (target, chunk, streamName) => {
+    // M1: decode onOutput text per stream with StringDecoder so a multibyte
+    // codepoint straddling pipe reads is held until complete instead of
+    // becoming U+FFFD. Captured stdout/stderr Buffers are unchanged.
+    const outDecoder = new StringDecoder('utf8');
+    const errDecoder = new StringDecoder('utf8');
+    const emitOutput = (decoder, streamName, bufferChunk) => {
+      if (!onOutput) return;
+      try {
+        const text = decoder.write(bufferChunk);
+        if (text !== '') onOutput(streamName, text);
+      } catch {
+        // Output callbacks must never break the command lifecycle.
+      }
+    };
+    const flushDecoders = () => {
+      if (!onOutput) return;
+      for (const [decoder, streamName] of [[outDecoder, 'stdout'], [errDecoder, 'stderr']]) {
+        try {
+          const rest = decoder.end();
+          if (rest !== '') onOutput(streamName, rest);
+        } catch {
+          // Output callbacks must never break the command lifecycle.
+        }
+      }
+    };
+
+    const append = (target, chunk, streamName, decoder) => {
       const remaining = limit - target.bytes;
       if (remaining > 0) {
         if (chunk.length > remaining) {
@@ -257,17 +284,11 @@ export function runCommand(options) {
       } else if (chunk.length > 0) {
         target.truncated = true;
       }
-      if (onOutput) {
-        try {
-          onOutput(streamName, chunk.toString('utf8'));
-        } catch {
-          // Output callbacks must never break the command lifecycle.
-        }
-      }
+      emitOutput(decoder, streamName, chunk);
     };
 
-    child.stdout?.on('data', (chunk) => append(out, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk), 'stdout'));
-    child.stderr?.on('data', (chunk) => append(err, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk), 'stderr'));
+    child.stdout?.on('data', (chunk) => append(out, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk), 'stdout', outDecoder));
+    child.stderr?.on('data', (chunk) => append(err, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk), 'stderr', errDecoder));
 
     const attach = () => {
       if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
@@ -307,6 +328,7 @@ export function runCommand(options) {
       if (settled) return;
       settled = true;
       detach();
+      flushDecoders();
 
       resolve({
         exitCode: typeof code === 'number' ? code : null,
