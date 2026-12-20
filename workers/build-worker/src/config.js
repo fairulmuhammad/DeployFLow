@@ -191,6 +191,7 @@ function readInt(env, name, defaultValue, min, max, errors) {
  *   githubAppPrivateKeyPath: string,
  *   buildkitHost: string,
  *   registryHost: string,
+ *   registryPushHost: string | null,
  *   registryScheme: 'http' | 'https',
  *   registryUsername: string | null,
  *   registryPassword: string | null,
@@ -312,6 +313,19 @@ export function loadConfig(env = process.env) {
     errors.push(error instanceof Error ? error.message : 'REGISTRY_HOST is invalid.');
   }
 
+  // Optional push-target alias: when the canonical registry host is not
+  // loopback-named, rootless BuildKit may still need a loopback alias for
+  // plain-HTTP pushes (e.g. canonical registry:5000, push via
+  // localhost:5000). The reported image_uri always uses REGISTRY_HOST.
+  let registryPushHost = null;
+  if (typeof env.REGISTRY_PUSH_HOST === 'string' && env.REGISTRY_PUSH_HOST.trim() !== '') {
+    try {
+      registryPushHost = validateRegistryHost(env.REGISTRY_PUSH_HOST);
+    } catch {
+      errors.push('REGISTRY_PUSH_HOST is invalid.');
+    }
+  }
+
   let registryScheme = '';
   const rawRegistryScheme = typeof env.REGISTRY_SCHEME === 'string' ? env.REGISTRY_SCHEME.trim().toLowerCase() : '';
   if (rawRegistryScheme !== '') {
@@ -383,6 +397,7 @@ export function loadConfig(env = process.env) {
     githubAppPrivateKeyPath,
     buildkitHost,
     registryHost,
+    registryPushHost,
     registryScheme: /** @type {'http' | 'https'} */ (registryScheme),
     registryUsername,
     registryPassword,

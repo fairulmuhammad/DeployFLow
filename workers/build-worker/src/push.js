@@ -126,7 +126,19 @@ export function resolveImageReference({ image, config } = {}) {
     throw pushFailure('Image registry does not match the configured registry host.');
   }
 
-  return { host, repository, tag, taggedReference: `${host}/${repository}:${tag}` };
+  // Push-target alias (REGISTRY_PUSH_HOST): BuildKit pushes to this host
+  // (e.g. localhost for plain-HTTP loopback registries) while the
+  // reported image_uri and the read-back use the canonical host.
+  let pushHost = host;
+  if (typeof config?.registryPushHost === 'string' && config.registryPushHost !== '') {
+    try {
+      pushHost = validateRegistryHost(config.registryPushHost);
+    } catch {
+      throw pushFailure('Registry push host configuration is invalid.');
+    }
+  }
+
+  return { host, pushHost, repository, tag, taggedReference: `${pushHost}/${repository}:${tag}` };
 }
 
 /**
@@ -448,7 +460,7 @@ export async function pushImage(options = {}) {
   }
 
   const imageRef = options.imageRef ?? resolveImageReference({ image: options.image, config });
-  const { host, repository, tag, taggedReference } = imageRef;
+  const { host, pushHost = host, repository, tag, taggedReference } = imageRef;
 
   let buildkitHost;
   try {
@@ -879,7 +891,7 @@ export async function pushImage(options = {}) {
         if (relToWorkspace === '' || (!relToWorkspace.startsWith(`..${path.sep}`) && relToWorkspace !== '..' && !path.isAbsolute(relToWorkspace))) {
           throw new Error('docker config directory is inside the workspace');
         }
-        const configJson = JSON.stringify({ auths: { [host]: { auth: basicAuth } } });
+        const configJson = JSON.stringify({ auths: { [pushHost]: { auth: basicAuth } } });
         // 'wx': fail rather than write through a pre-planted file/symlink.
         await fs.writeFile(path.join(dockerConfigDir, 'config.json'), configJson, { flag: 'wx', mode: 0o600 });
         dockerConfigWritten = true;

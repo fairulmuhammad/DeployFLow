@@ -58,7 +58,8 @@ job state.
 | `GITHUB_APP_PRIVATE_KEY_PATH` | yes | — | PEM RSA private key path readable by the worker. Never logged. |
 | `BUILDKIT_HOST` | yes | — (image sets `unix:///run/buildkit/buildkitd.sock`) | Rootless `unix://` or `tcp://` only. |
 | `REGISTRY_HOST` | yes | — | Bare `host[:port]` — no scheme, path, credentials, whitespace, or control chars. The job's `image.registry` must match it exactly (fail closed, `PUSH_FAILED`). |
-| `REGISTRY_SCHEME` | no | `http` for `localhost` / `*.local` / hosts containing `:5000`, else `https` | `http` or `https` only. Used for the digest read-back request. |
+| `REGISTRY_SCHEME` | no | `http` for `localhost` / `*.local` / `*.test` / `*.internal` / private-IP hosts (a port never implies http), else `https` | `http` or `https` only. Used for the digest read-back request. |
+| `REGISTRY_PUSH_HOST` | no | `REGISTRY_HOST` | Optional push-target alias with the same bare-host grammar. When set, `buildctl` pushes to this host (e.g. `localhost:5000` for plain-HTTP loopback registries that BuildKit requires a loopback name for) while the reported `image_uri` and the digest read-back use `REGISTRY_HOST`. The docker-config auth entry is keyed by the push host. |
 | `REGISTRY_USERNAME` | no | — | Registry push username. Must be set together with `REGISTRY_PASSWORD`; no whitespace/control chars. Never logged. |
 | `REGISTRY_PASSWORD` | no | — | Registry push password. Both-or-neither with the username; no control chars. Never logged; supplied to `buildctl` only via the per-job docker config file. |
 | `REGISTRY_REPOSITORY_PREFIX` | no | — | Optional lowercase repository path prefix, validated at startup. It is **not** enforced against the job payload repository (the payload stays authoritative); it documents the expected namespace for the deployment. |

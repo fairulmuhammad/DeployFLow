@@ -34,6 +34,7 @@ test('loadConfig accepts a valid environment and applies defaults', () => {
     githubAppPrivateKeyPath: path.resolve('/run/secrets/github-app.pem'),
     buildkitHost: 'unix:///run/buildkit/buildkitd.sock',
     registryHost: 'registry.local:5000',
+    registryPushHost: null,
     registryScheme: 'http',
     registryUsername: null,
     registryPassword: null,
