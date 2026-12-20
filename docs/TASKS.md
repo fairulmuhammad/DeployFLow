@@ -473,9 +473,9 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 - Paginated list, detail with steps/timeline, filters (status, env), tenant scoping.
 - Exit: history tests; no N+1 (assert query count). See `docs/agents/DF-026-step-by-step.md`.
 
-**DF-027 — Log viewer**
+**DF-027 — Log viewer (implemented locally, PR pending)**
 - Cursor pagination, signed URLs, step filter, follow mode; SSE in a later PR.
-- Exit: SEC-13; pagination + tenant denial.
+- Exit: SEC-13; pagination + tenant denial. See `docs/agents/DF-027-step-by-step.md`.
 
 **DF-028 — Rollback**
 - Target selection, permission, new deployment record, digest reuse, health gate, audit.

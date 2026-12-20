@@ -135,6 +135,14 @@ Route::middleware(['auth'])->group(function (): void {
     Route::get('/deployments/{deployment}/logs', [DeploymentLogController::class, 'index'])
         ->middleware('throttle:log-reads')
         ->name('deployments.logs');
+
+    // Same-origin chunk content for the log viewer (DF-027); the signed
+    // URLs above remain the primary API. Own throttle bucket (600/min):
+    // a viewer page costs 1 list + N content requests, so content must
+    // not share the list endpoint's 120/min log-reads budget (H1).
+    Route::get('/deployments/{deployment}/logs/content', [DeploymentLogController::class, 'content'])
+        ->middleware('throttle:log-content')
+        ->name('deployments.logs.content');
 });
 
 Route::get('/invitations/{token}', [InvitationController::class, 'accept'])

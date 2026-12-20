@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
+import DeploymentLogViewer from '../../Components/DeploymentLogViewer';
 import DeploymentStatusBadge from '../../Components/DeploymentStatusBadge';
 import {
     deploymentStatusLabel,
@@ -91,6 +92,7 @@ export default function DeploymentsShow({ deployment, steps, events, release, ca
     const [cancelError, setCancelError] = useState<string | null>(null);
 
     const isTerminal = isTerminalDeploymentStatus(deployment.status);
+    const logStepNames = [...new Set(steps.map((step) => step.name))];
     const duration =
         deployment.duration_seconds !== null
             ? formatDurationSeconds(deployment.duration_seconds)
@@ -391,6 +393,12 @@ export default function DeploymentsShow({ deployment, steps, events, release, ca
                         </ol>
                     )}
                 </section>
+
+                <DeploymentLogViewer
+                    deploymentId={deployment.id}
+                    deploymentStatus={deployment.status}
+                    steps={logStepNames}
+                />
             </div>
         </AppLayout>
     );
