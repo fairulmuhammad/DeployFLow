@@ -83,6 +83,38 @@ function makeTar(entries) {
   return Buffer.concat(blocks);
 }
 
+const CONFIG_A = `sha256:${'c'.repeat(64)}`;
+const CONFIG_B = `sha256:${'d'.repeat(64)}`;
+
+/**
+ * Tar whose index points at DIGEST_B as the manifest, with the manifest
+ * blob present carrying the given config digest. The manifest digest in
+ * the index deliberately differs from any registry digest used in tests:
+ * local-vs-registry identity is the CONFIG digest, not the manifest
+ * digest (OCI vs Docker media-type serialization, DF-019 E2E).
+ */
+function ociTarWithConfig(configDigest) {
+  return makeTar([
+    {
+      name: 'index.json',
+      content: JSON.stringify({
+        schemaVersion: 2,
+        mediaType: 'application/vnd.oci.image.index.v1+json',
+        manifests: [{ mediaType: 'application/vnd.oci.image.manifest.v1+json', digest: DIGEST_B, size: 123 }],
+      }),
+    },
+    {
+      name: `blobs/sha256/${DIGEST_B.slice('sha256:'.length)}`,
+      content: JSON.stringify({
+        schemaVersion: 2,
+        mediaType: 'application/vnd.oci.image.manifest.v1+json',
+        config: { mediaType: 'application/vnd.oci.image.config.v1+json', digest: configDigest, size: 10 },
+        layers: [],
+      }),
+    },
+  ]);
+}
+
 function ociTarWithDigest(digest) {
   return makeTar([
     {
@@ -178,7 +210,7 @@ test('resolveImageReference validates repository/tag and fails closed on registr
 
 test('pushImage success: buildctl push args, docker config used then removed, digest read back, tar manifest matched', async () => {
   await withWorkspace(async (workspace) => {
-    await fs.writeFile(path.join(workspace, 'image.oci.tar'), ociTarWithDigest(DIGEST_A));
+    await fs.writeFile(path.join(workspace, 'image.oci.tar'), ociTarWithConfig(CONFIG_A));
     const calls = [];
     let capturedConfig = null;
     let capturedDir = null;
@@ -193,7 +225,13 @@ test('pushImage success: buildctl push args, docker config used then removed, di
       options.onOutput?.('stderr', `pushing with ${PASSWORD} and ${BASIC_AUTH}\n`);
       return { exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, aborted: false };
     };
-    const fetchImpl = fakeFetch({ digestHeader: DIGEST_A });
+    // Registry manifest carries the SAME config digest as the tar's
+    // manifest blob but a different manifest digest (DIGEST_A vs the
+    // tar index's DIGEST_B) — success proves config-digest comparison.
+    const fetchImpl = fakeFetch({
+      digestHeader: DIGEST_A,
+      body: JSON.stringify({ schemaVersion: 2, config: { digest: CONFIG_A }, layers: [] }),
+    });
 
     const result = await pushImage({
       workspace,
@@ -268,7 +306,7 @@ test('pushImage without registry credentials passes no DOCKER_CONFIG and no Auth
       sleep: async () => {},
     });
     assert.equal(result.imageDigest, DIGEST_A);
-    assert.equal(result.manifestSha256, undefined);
+    assert.equal(result.manifestSha256, DIGEST_A);
     assert.equal(calls[0].env.DOCKER_CONFIG, undefined);
     assert.equal(fetchImpl.calls[0].init.headers.Authorization, undefined);
   });
@@ -293,9 +331,9 @@ test('pushImage digest falls back to sha256 of the manifest body when no digest 
   });
 });
 
-test('pushImage tar digest mismatch -> DIGEST_MISMATCH, exactly one attempt', async () => {
+test('pushImage tar config digest mismatch vs registry -> DIGEST_MISMATCH, exactly one attempt', async () => {
   await withWorkspace(async (workspace) => {
-    await fs.writeFile(path.join(workspace, 'image.oci.tar'), ociTarWithDigest(DIGEST_B));
+    await fs.writeFile(path.join(workspace, 'image.oci.tar'), ociTarWithConfig(CONFIG_B));
     const calls = [];
     await assert.rejects(
       () => pushImage({
@@ -304,7 +342,10 @@ test('pushImage tar digest mismatch -> DIGEST_MISMATCH, exactly one attempt', as
         imageRef: makeImageRef(),
         config: makeConfig(),
         run: okRun(calls),
-        fetchImpl: fakeFetch({ digestHeader: DIGEST_A }),
+        fetchImpl: fakeFetch({
+          digestHeader: DIGEST_A,
+          body: JSON.stringify({ schemaVersion: 2, config: { digest: CONFIG_A }, layers: [] }),
+        }),
         sleep: async () => { throw new Error('no retry expected'); },
         retries: 3,
       }),

@@ -279,7 +279,10 @@ Implemented completion rules (DF-019, build jobs):
 - Push mechanics (worker): 600 s timeout; retriable failures (`REGISTRY_UNAVAILABLE`, `PUSH_FAILED`, timeout)
   retry up to `REGISTRY_PUSH_RETRIES` (default 3) times after the first attempt with 5/15/45 s backoff;
   `REGISTRY_AUTH_FAILED` and `DIGEST_MISMATCH` never retry. The worker reads the digest back from the registry
-  (`GET /v2/<repo>/manifests/<tag>`) and compares it with the local OCI tar manifest digest; registry credentials
+  (`GET /v2/<repo>/manifests/<tag>`) and compares the manifest **config** digest with the local OCI tar's — not
+  the manifest digests, which legitimately differ between OCI and Docker serialization of the same image
+  (verified live against `registry:2` + rootless BuildKit, DF-019 E2E). It reports `manifest_sha256` as the
+  registry manifest digest; registry credentials
   are supplied only through a per-job `DOCKER_CONFIG` directory created with `mkdtemp` **outside** the workspace
   (never inside the build context, so `COPY . .` cannot bake credentials into the image), never argv/logs. The
   read-back supports the Bearer challenge flow (GHCR) as well as Basic/anonymous registries, with a per-request
