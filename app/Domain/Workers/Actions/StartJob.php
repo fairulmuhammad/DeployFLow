@@ -18,12 +18,21 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /**
- * POST /internal/jobs/{job}/start (DF-018 build worker start).
+ * POST /internal/jobs/{job}/start (DF-018 build, DF-022 deploy/rollback).
  *
- * Validates the live lease first (409 LEASE_LOST), transitions job
- * leased -> running and deployment queued -> cloning, then seeds the
- * build attempt's step rows (clone running, build/push queued). Repeats are
- * idempotent no-ops; illegal deployment transitions are 409 STATE_CONFLICT.
+ * Validates the live lease first (409 LEASE_LOST), transitions the job
+ * leased -> running, advances the deployment to the job's entry phase,
+ * then seeds the attempt's step rows (first step running, the rest
+ * queued). Repeats are idempotent no-ops; illegal deployment transitions
+ * are 409 STATE_CONFLICT.
+ *
+ * Build jobs enter at cloning with clone/build/push. Deploy/rollback
+ * jobs enter at deploying with pull/deploy/health_check/activate: a
+ * normal deploy deployment is already deploying (advanceTo no-ops, the
+ * digest guard passed at build completion), while a rollback deployment
+ * moves queued -> deploying here (new machine edge, DF-022; the same
+ * digest guard applies, so a digest-less deployment is STATE_CONFLICT
+ * and nothing changes).
  */
 final class StartJob
 {
@@ -37,37 +46,50 @@ final class StartJob
         DB::transaction(function () use ($worker, $jobId, $leaseToken): void {
             $job = $this->leaseGuard->lockLiveLease($worker, $jobId, $leaseToken);
 
-            if ($job->job_type !== WorkerJobType::Build) {
-                throw new StateConflict('Job start is only supported for build jobs.');
-            }
+            [$target, $sequence] = match ($job->job_type) {
+                WorkerJobType::Build => [DeploymentStatus::Cloning, DeploymentStepName::buildSequence()],
+                WorkerJobType::Deploy, WorkerJobType::Rollback => [DeploymentStatus::Deploying, DeploymentStepName::deploySequence()],
+            };
 
             $deployment = $this->leaseGuard->lockDeployment($job);
+
+            // queued -> deploying is the rollback entry path only: a plain
+            // deploy job on a still-queued deployment would skip the whole
+            // build pipeline (and its digest verification).
+            if ($job->job_type === WorkerJobType::Deploy
+                && $deployment->status === DeploymentStatus::Queued) {
+                throw new StateConflict('Deploy jobs require a deploying deployment; queued entry is rollback-only.');
+            }
+
             $now = CarbonImmutable::now();
 
-            // Handles queued -> cloning and retries where the deployment is
-            // already cloning or ahead (no-op); terminal deployments and
-            // out-of-slice states throw IllegalDeploymentTransition
-            // (409 STATE_CONFLICT).
-            $this->stateMachine->advanceTo($deployment, DeploymentStatus::Cloning, $now);
+            // Handles queued -> entry phase and retries where the
+            // deployment is already at or ahead of it (no-op); terminal
+            // deployments, out-of-slice states, and a missing image
+            // digest on the deploying guard throw
+            // IllegalDeploymentTransition (409 STATE_CONFLICT) before any
+            // job/step change below.
+            $this->stateMachine->advanceTo($deployment, $target, $now);
 
             if ($job->status === WorkerJobStatus::Leased) {
                 $job->status = WorkerJobStatus::Running;
                 $job->save();
             }
 
-            $this->seedBuildSteps($deployment->id, $job->attempts, $now);
+            $this->seedSteps($deployment->id, $job->attempts, $sequence, $now);
         });
     }
 
-    private function seedBuildSteps(string $deploymentId, int $attempt, CarbonImmutable $now): void
+    /**
+     * @param  list<DeploymentStepName>  $sequence
+     */
+    private function seedSteps(string $deploymentId, int $attempt, array $sequence, CarbonImmutable $now): void
     {
-        $definitions = [
-            [DeploymentStepName::Clone, DeploymentStepStatus::Running, $now],
-            [DeploymentStepName::Build, DeploymentStepStatus::Queued, null],
-            [DeploymentStepName::Push, DeploymentStepStatus::Queued, null],
-        ];
+        foreach ($sequence as $index => $name) {
+            $isFirst = $index === 0;
+            $status = $isFirst ? DeploymentStepStatus::Running : DeploymentStepStatus::Queued;
+            $startedAt = $isFirst ? $now : null;
 
-        foreach ($definitions as [$name, $status, $startedAt]) {
             $step = DeploymentStep::query()->firstOrCreate(
                 [
                     'deployment_id' => $deploymentId,
@@ -81,9 +103,9 @@ final class StartJob
             );
 
             // DF-021 creates the attempt's steps queued at creation;
-            // starting the job promotes the still-queued clone step.
-            if ($name === DeploymentStepName::Clone
-                && $step->status === DeploymentStepStatus::Queued) {
+            // starting the job promotes the still-queued first step
+            // (clone for builds, pull for deploy/rollback).
+            if ($isFirst && $step->status === DeploymentStepStatus::Queued) {
                 $step->status = DeploymentStepStatus::Running;
                 $step->started_at ??= $startedAt;
                 $step->save();

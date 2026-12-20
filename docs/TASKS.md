@@ -280,7 +280,7 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   redacted logs stored and retrievable by cursor (full `/complete` round-trip with a claimed job needs DF-021
   payload builders; legs proven separately incl. live compose E2E for push+verify).
 
-**DF-021 — state machine + events + outbox (local, off main; PR pending)**
+**DF-021 — state machine + events + outbox (merged #24)**
 - `DeploymentStateMachine` completed: full §1 table (incl. `deploying -> health_checking`,
   `health_checking -> succeeded`, all `-> cancelled`, `queued -> failed`), guards (digest for
   deploying/succeeded, failure_code for failed, `finished_at` stamps), exhaustive 81-pair tests.
@@ -438,14 +438,14 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 
 ### M5 — Deployment engine
 
-**DF-021 — State machine (implemented locally, PR pending)**
+**DF-021 — State machine (merged #24)**
 - All transitions from `STATE-MACHINES.md`; guards; event rows; outbox writes; terminal immutability.
 - Exit: exhaustive transition tests; illegal transitions return 409. See §3 DF-021 snapshot and
   `docs/agents/DF-021-step-by-step.md`.
 
-**DF-022 — Agent auth**
+**DF-022 — Agent auth (implemented locally, PR pending)**
 - Same HMAC scheme, deploy-scoped credentials, lease ownership, config endpoint audit.
-- Exit: SEC-11/12; config access with no lease denied.
+- Exit: SEC-11/12; config access with no lease denied. See `docs/agents/DF-022-step-by-step.md`.
 
 **DF-023 — Container deployment (split into 4 PRs)**
 - 023a: pull by digest only + registry allowlist.

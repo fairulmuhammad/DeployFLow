@@ -22,13 +22,16 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * POST /internal/jobs/{job}/step (WORKER-CONTRACTS §8, DF-018 slice).
+ * POST /internal/jobs/{job}/step (WORKER-CONTRACTS §8; DF-018 build
+ * sequence, DF-022 deploy/rollback sequence pull/deploy/health_check/
+ * activate).
  *
- * Only build jobs with the clone/build/push sequence are accepted; the step
- * must be the current one in order, every report requires the previous step
- * to be succeeded, and exact repeats are idempotent no-ops. Everything else
- * is 409 STATE_CONFLICT. Deployment status follows the step progression
- * through DeploymentStateMachine (cloning -> building -> pushing).
+ * The step must belong to the job type's sequence and be the current one
+ * in order; every report requires the previous step to be succeeded, and
+ * exact repeats are idempotent no-ops. Everything else is 409
+ * STATE_CONFLICT. Deployment status follows the step progression through
+ * DeploymentStateMachine (build: cloning -> building -> pushing;
+ * deploy: deploying -> health_checking).
  */
 final class ReportJobStep
 {
@@ -47,12 +50,10 @@ final class ReportJobStep
                 throw new StateConflict('The job has not been started.');
             }
 
-            if ($job->job_type !== WorkerJobType::Build) {
-                throw new StateConflict('Step reporting is not supported for this job type.');
-            }
+            $sequence = self::sequenceFor($job->job_type);
 
-            if (! $data->step->isBuildStep()) {
-                throw new StateConflict('The step is not part of the build job sequence.');
+            if (! in_array($data->step, $sequence, true)) {
+                throw new StateConflict('The step is not part of the job sequence.');
             }
 
             if ($data->attempt !== $job->attempts) {
@@ -64,7 +65,7 @@ final class ReportJobStep
             $steps = DeploymentStep::query()
                 ->where('deployment_id', $deployment->id)
                 ->where('attempt', $job->attempts)
-                ->whereIn('name', self::buildStepValues())
+                ->whereIn('name', self::sequenceValues($sequence))
                 ->lockForUpdate()
                 ->get();
 
@@ -81,12 +82,12 @@ final class ReportJobStep
                 return;
             }
 
-            $this->guardPreviousStepSucceeded($steps, $data->step);
+            $this->guardPreviousStepSucceeded($steps, $data->step, $sequence);
 
             $now = CarbonImmutable::now();
 
             match ($data->status) {
-                DeploymentStepStatus::Running => $this->markRunning($step, $deployment, $now),
+                DeploymentStepStatus::Running => $this->markRunning($step, $deployment, $job->job_type, $now),
                 DeploymentStepStatus::Succeeded => $this->markSucceeded($step, $now),
                 DeploymentStepStatus::Failed => $this->markFailed($step, $data->errorCode, $now),
                 default => throw new StateConflict('Unsupported step status report.'),
@@ -101,22 +102,34 @@ final class ReportJobStep
     }
 
     /**
+     * @return list<DeploymentStepName>
+     */
+    private static function sequenceFor(WorkerJobType $jobType): array
+    {
+        return match ($jobType) {
+            WorkerJobType::Build => DeploymentStepName::buildSequence(),
+            WorkerJobType::Deploy, WorkerJobType::Rollback => DeploymentStepName::deploySequence(),
+        };
+    }
+
+    /**
+     * @param  list<DeploymentStepName>  $sequence
      * @return list<string>
      */
-    private static function buildStepValues(): array
+    private static function sequenceValues(array $sequence): array
     {
         return array_map(
             static fn (DeploymentStepName $name): string => $name->value,
-            DeploymentStepName::buildSequence(),
+            $sequence,
         );
     }
 
     /**
      * @param  Collection<int, DeploymentStep>  $steps
+     * @param  list<DeploymentStepName>  $sequence
      */
-    private function guardPreviousStepSucceeded(Collection $steps, DeploymentStepName $step): void
+    private function guardPreviousStepSucceeded(Collection $steps, DeploymentStepName $step, array $sequence): void
     {
-        $sequence = DeploymentStepName::buildSequence();
         $index = array_search($step, $sequence, true);
 
         if (! is_int($index) || $index === 0) {
@@ -133,17 +146,27 @@ final class ReportJobStep
         }
     }
 
-    private function markRunning(DeploymentStep $step, Deployment $deployment, CarbonImmutable $now): void
+    private function markRunning(DeploymentStep $step, Deployment $deployment, WorkerJobType $jobType, CarbonImmutable $now): void
     {
         if ($step->status !== DeploymentStepStatus::Queued) {
             throw new StateConflict('Only a queued step can be started.');
+        }
+
+        // queued -> deploying via a step report is rollback-only (mirrors
+        // the StartJob guard; defense in depth if start was bypassed).
+        if ($jobType === WorkerJobType::Deploy
+            && $deployment->status === DeploymentStatus::Queued
+            && in_array($step->name, [DeploymentStepName::Pull, DeploymentStepName::Deploy], true)) {
+            throw new StateConflict('Deploy jobs require a deploying deployment; queued entry is rollback-only.');
         }
 
         $target = match ($step->name) {
             DeploymentStepName::Clone => DeploymentStatus::Cloning,
             DeploymentStepName::Build => DeploymentStatus::Building,
             DeploymentStepName::Push => DeploymentStatus::Pushing,
-            default => throw new StateConflict('The step is not part of the build job sequence.'),
+            DeploymentStepName::Pull, DeploymentStepName::Deploy => DeploymentStatus::Deploying,
+            DeploymentStepName::HealthCheck, DeploymentStepName::Activate => DeploymentStatus::HealthChecking,
+            default => throw new StateConflict('The step is not part of the job sequence.'),
         };
 
         // Resume-aware: no-op when the deployment is already at or ahead of

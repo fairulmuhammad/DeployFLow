@@ -66,6 +66,22 @@ final class LeaseGuard
     }
 
     /**
+     * Holder check for token-less GET callbacks (job config fetch,
+     * DF-022): the signature-authenticated worker must be the job's
+     * current lease holder with an unexpired lease. Same uniform
+     * LeaseLost failure as assertLiveLease.
+     */
+    public function assertLiveLeaseHolder(Worker $worker, WorkerJob $job): void
+    {
+        if (! $job->status->hasLiveLease()
+            || $job->worker_id !== $worker->id
+            || $job->lease_expires_at === null
+            || ! $job->lease_expires_at->isFuture()) {
+            throw new LeaseLost;
+        }
+    }
+
+    /**
      * Lock the job's deployment row for update. Platform-scoped like the job
      * lock; the job's ownership was already verified by the lease guard.
      */
