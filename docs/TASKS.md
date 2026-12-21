@@ -317,6 +317,11 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   inserts, class-only failure logging), list/read endpoints, unread-count shared prop + bell UI.
 - Exit: failed deployment diagnosable from logs alone (detail + viewer); rollback restores previous digest
   through health gate + activation; audit rows for create/cancel/rollback/succeed paths.
+- DF-030 idempotency (M7, on `feat/DF-030-idempotency`): stored `request_hash` per ADR-016 (legacy
+  field-equality fallback), `Idempotency-Key` limit aligned to the 128-char column (was 255 → 500 bug),
+  `HandleDeploymentQueued` null-outbox dedupe, crash/concurrency injection tests (SEC-08/09, FT-13/19/20)
+  in `DeploymentIdempotencyTest` + `DeploymentOutboxTest`. Exit: SEC-08/09, FT-13/19/20 green.
+  See `docs/agents/DF-030-step-by-step.md`.
 
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.

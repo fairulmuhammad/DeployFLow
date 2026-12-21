@@ -71,12 +71,22 @@ final class HandleDeploymentQueued implements ShouldQueue
             $isRollback = $deployment->trigger_type === DeploymentTrigger::Rollback;
             $jobType = $isRollback ? WorkerJobType::Rollback : WorkerJobType::Build;
 
+            // Dedupe on outbox id (DF-030): payload builders store
+            // (string) cast of the id, so a null id is persisted as ''.
+            // Normalize both sides; an empty id on either side matches
+            // any existing job of this type — a deployment emits
+            // deployment.queued exactly once, so every redelivery of
+            // that event must be a no-op regardless of id presence.
+            $incomingId = (string) ($this->outboxId ?? '');
+
             $exists = WorkerJob::query()
                 ->where('deployment_id', $deployment->id)
                 ->where('job_type', $jobType->value)
                 ->get()
                 ->contains(
-                    fn (WorkerJob $job): bool => ($job->payload['outbox_id'] ?? null) === $this->outboxId,
+                    fn (WorkerJob $job): bool => ($storedId = (string) ($job->payload['outbox_id'] ?? '')) === ''
+                        || $incomingId === ''
+                        || $storedId === $incomingId,
                 );
 
             if ($exists) {

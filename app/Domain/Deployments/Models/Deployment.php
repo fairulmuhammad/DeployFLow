@@ -45,6 +45,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $failure_code
  * @property string|null $failure_reason
  * @property string|null $idempotency_key
+ * @property string|null $request_hash
  * @property CarbonImmutable|null $cancellation_requested_at
  * @property CarbonImmutable|null $started_at
  * @property CarbonImmutable|null $finished_at
@@ -67,6 +68,7 @@ use Illuminate\Support\Carbon;
     'failure_code',
     'failure_reason',
     'idempotency_key',
+    'request_hash',
     'cancellation_requested_at',
     'started_at',
     'finished_at',

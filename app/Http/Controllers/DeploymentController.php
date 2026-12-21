@@ -107,8 +107,9 @@ final class DeploymentController extends Controller
      *
      * Policy (developer+) is checked BEFORE the create action.
      * Idempotency-Key is REQUIRED (I-8): absent, empty/whitespace-only,
-     * or >255 chars after trimming → 422 IDEMPOTENCY_KEY_MISSING
-     * (DF-026 review M1); a usable key is always sent to the action.
+     * or >128 chars after trimming → 422 IDEMPOTENCY_KEY_MISSING
+     * (DF-026 review M1; 128 matches the deployments.idempotency_key
+     * column — DF-030); a usable key is always sent to the action.
      * commit_sha is required (see StoreDeploymentRequest); branch
      * defaults to the environment's branch.
      */
@@ -128,7 +129,7 @@ final class DeploymentController extends Controller
 
         $idempotencyKey = trim((string) ($request->header('Idempotency-Key') ?? ''));
 
-        if ($idempotencyKey === '' || strlen($idempotencyKey) > 255) {
+        if ($idempotencyKey === '' || mb_strlen($idempotencyKey) > 128) {
             throw new IdempotencyKeyMissing;
         }
 

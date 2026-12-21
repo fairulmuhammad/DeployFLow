@@ -13,6 +13,7 @@ use App\Domain\Deployments\Enums\DeploymentStepName;
 use App\Domain\Deployments\Enums\DeploymentStepStatus;
 use App\Domain\Deployments\Enums\DeploymentTrigger;
 use App\Domain\Deployments\Exceptions\DeploymentAlreadyRunning;
+use App\Domain\Deployments\Exceptions\IdempotencyKeyMissing;
 use App\Domain\Deployments\Exceptions\IdempotencyKeyReused;
 use App\Domain\Deployments\Models\Deployment;
 use App\Domain\Deployments\Models\DeploymentStep;
@@ -60,12 +61,26 @@ use Illuminate\Support\Str;
  * the branch is the DTO branch, falling back to the environment
  * branch. The resolved target release id is returned on the result.
  *
- * Idempotency: the partial unique index on (environment_id,
- * idempotency_key) is DF-017's. A replay matches only when commit_sha,
- * branch, trigger_type, rollback_of_deployment_id, application_id and
- * environment_id all match the stored row; any mismatch throws
- * IdempotencyKeyReused (409 IDEMPOTENCY_KEY_REUSED). Concurrent-create
- * races on the unique index are caught and re-read.
+ * Idempotency (ADR-016, DF-030): the partial unique index on
+ * (environment_id, idempotency_key) is DF-017's. Creation stores a
+ * sha256 `request_hash` over the canonical request identity
+ * (organization, application, environment, commit_sha, branch,
+ * trigger_type, rollback target, image digest) in the same
+ * transaction; a replay must reproduce that hash, else
+ * IdempotencyKeyReused (409 IDEMPOTENCY_KEY_REUSED). The actor
+ * (triggered_by) is deliberately NOT part of the identity: the same
+ * key + same body from another member is the same logical request.
+ * Likewise source_event_id is excluded (no webhook caller exists yet;
+ * trigger_type already separates manual from webhook — revisit when
+ * a webhook caller lands). The branch in the DTO is the RESOLVED
+ * branch (callers default it from the environment), so a retry after
+ * the environment's default branch changed resolves to a different
+ * body and correctly conflicts (409) rather than replaying.
+ * Rows predating the hash column (null) fall back to the legacy
+ * field-equality guard over the same identity fields.
+ * Concurrent-create races on the unique index are caught and re-read;
+ * under the per-environment lock the in-transaction raced re-check is
+ * the reachable path — the catch is defense-in-depth.
  *
  * Effects, in ONE transaction (I-7): the deployment row (queued), its
  * attempt-1 step rows for the trigger (STATE-MACHINES §4), the seq-1
@@ -88,6 +103,14 @@ final class CreateDeployment
     {
         // Establish the tenant context before any tenant-owned query.
         $this->tenant->for($data->organizationId);
+
+        // Defense-in-depth (DF-030 review): the HTTP boundary enforces
+        // the 128-char column limit; internal callers get the same
+        // coded rejection instead of a varchar-overflow 500.
+        if ($data->idempotencyKey !== null && $data->idempotencyKey !== ''
+            && mb_strlen($data->idempotencyKey) > 128) {
+            throw new IdempotencyKeyMissing;
+        }
 
         $isRollback = $data->triggerType === DeploymentTrigger::Rollback;
 
@@ -147,6 +170,23 @@ final class CreateDeployment
                 || $source->environment_id !== $data->environmentId
                 || $source->application_id !== $data->applicationId) {
                 throw new StateConflict('The rollback source does not belong to this environment.');
+            }
+
+            // Unpinned + keyed rollback replay (DF-030 review): the
+            // default target must NOT be re-resolved at replay time —
+            // after the original rollback activates, the most recent
+            // release excluding the source is the rollback's own, so
+            // re-resolution would break replay identity (ADR-016:
+            // resend the same body). Look the stored row up by key
+            // first and compare against ITS pinned target instead.
+            $unpinned = $data->targetReleaseId === null || $data->targetReleaseId === '';
+
+            if ($unpinned && $data->idempotencyKey !== null && $data->idempotencyKey !== '') {
+                $stored = $this->findByIdempotencyKey($data);
+
+                if ($stored !== null) {
+                    return $this->replayStoredRollback($stored, $data, $environment);
+                }
             }
 
             if ($data->targetReleaseId !== null && $data->targetReleaseId !== '') {
@@ -272,6 +312,9 @@ final class CreateDeployment
                     'image_digest' => $imageDigest,
                     'status' => DeploymentStatus::Queued,
                     'idempotency_key' => $data->idempotencyKey,
+                    'request_hash' => $data->idempotencyKey === null || $data->idempotencyKey === ''
+                        ? null
+                        : self::requestHash($effective, $imageDigest),
                 ]);
 
                 foreach (DeploymentStepName::forTrigger($data->triggerType) as $name) {
@@ -363,11 +406,72 @@ final class CreateDeployment
             ->first();
     }
 
+    /**
+     * Replay an unpinned keyed rollback against its STORED target
+     * (DF-030 review): default-target re-resolution at replay time
+     * would pick the rollback's own release once it activates and
+     * break identity. The candidate identity is rebuilt from the
+     * stored row's target so replayOrThrow compares like with like.
+     */
+    private function replayStoredRollback(Deployment $stored, CreateDeploymentData $data, Environment $environment): CreateDeploymentResult
+    {
+        $targetId = $stored->rollback_of_deployment_id;
+
+        /** @var Deployment|null $target */
+        $target = $targetId !== null && $targetId !== ''
+            ? Deployment::query()
+                ->whereKey($targetId)
+                ->where('organization_id', $data->organizationId)
+                ->first()
+            : null;
+
+        /** @var Release|null $targetRelease */
+        $targetRelease = $target !== null
+            ? Release::query()
+                ->where('organization_id', $data->organizationId)
+                ->where('environment_id', $data->environmentId)
+                ->where('deployment_id', $target->id)
+                ->first()
+            : null;
+
+        if ($target === null || $targetRelease === null) {
+            throw new IdempotencyKeyReused;
+        }
+
+        $candidate = new CreateDeploymentData(
+            organizationId: $data->organizationId,
+            applicationId: $data->applicationId,
+            environmentId: $data->environmentId,
+            commitSha: $target->commit_sha,
+            branch: $data->branch !== '' ? $data->branch : $environment->branch,
+            triggerType: $data->triggerType,
+            triggeredBy: $data->triggeredBy,
+            idempotencyKey: $data->idempotencyKey,
+            sourceEventId: $data->sourceEventId,
+            sourceDeploymentId: $target->id,
+            targetReleaseId: $targetRelease->id,
+        );
+
+        return $this->replayOrThrow($stored, $candidate, $targetRelease->image_digest, $targetRelease->id);
+    }
+
     private function replayOrThrow(Deployment $existing, CreateDeploymentData $data, ?string $expectedImageDigest = null, ?string $targetReleaseId = null): CreateDeploymentResult
     {
-        // Rollback replay identity additionally pins the resolved
-        // target digest: same key + same source but a different
-        // target release is a reuse conflict, not a replay.
+        $storedHash = $existing->request_hash;
+
+        if ($storedHash !== null && $storedHash !== '') {
+            // ADR-016/DF-030: the stored request hash is authoritative.
+            if (! hash_equals($storedHash, self::requestHash($data, $expectedImageDigest))) {
+                throw new IdempotencyKeyReused;
+            }
+
+            return new CreateDeploymentResult($existing, true, $targetReleaseId);
+        }
+
+        // Legacy rows (created before DF-030): field-equality guard
+        // over the same identity. Rollback replay additionally pins
+        // the resolved target digest: same key + same source but a
+        // different target release is a reuse conflict, not a replay.
         $matches = $existing->commit_sha === $data->commitSha
             && $existing->branch === $data->branch
             && $existing->trigger_type === $data->triggerType
@@ -381,6 +485,27 @@ final class CreateDeployment
         }
 
         return new CreateDeploymentResult($existing, true, $targetReleaseId);
+    }
+
+    /**
+     * Canonical request identity hash (ADR-016). Identity fields only:
+     * organization/application/environment scope the key; commit,
+     * branch, trigger, rollback target and target digest are the body.
+     * The actor is excluded on purpose (see class docblock).
+     */
+    private static function requestHash(CreateDeploymentData $data, ?string $imageDigest): string
+    {
+        return hash('sha256', (string) json_encode([
+            'v' => 1,
+            'organization_id' => $data->organizationId,
+            'application_id' => $data->applicationId,
+            'environment_id' => $data->environmentId,
+            'commit_sha' => $data->commitSha,
+            'branch' => $data->branch,
+            'trigger_type' => $data->triggerType->value,
+            'rollback_of_deployment_id' => $data->sourceDeploymentId,
+            'image_digest' => $imageDigest,
+        ], JSON_THROW_ON_ERROR));
     }
 
     /**
