@@ -1,8 +1,8 @@
 # ADR-023 — Monitoring stack: Prometheus + Grafana as opt-in infra
 
-- **Status:** Proposed (owner ratification required before merge — DF-032 review HIGH)
+- **Status:** Accepted (ratified by owner 2026-12-21, post-merge of DF-032 #38)
 - **Date:** 2026-12-21
-- **Deciders:** project owner (pending)
+- **Deciders:** fairulmuhammad (project owner)
 - **Related:** DF-032, `docs/OPERATIONS.md` §1–§2, `docs/ARCHITECTURE.md` §Stack
 
 ## Context
