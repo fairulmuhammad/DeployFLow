@@ -256,7 +256,12 @@ services:
   # and pushes through TCP on the internal network only — never published,
   # never privileged, no Docker socket anywhere near it.
   buildkit:
-    image: moby/buildkit:v0.35.2-rootless
+    # Both daemon and worker-bundled buildctl client stay on
+    # v0.17.1-rootless: v0.35.2 rootless breaks in this topology
+    # (`mkdir /home/worker: permission denied` resolving base images —
+    # root-owned home, DF-034 rehearsal; client skew hits the same wall).
+    # Revisit when upstream fixes rootless home creation.
+    image: moby/buildkit:v0.17.1-rootless
     profiles: ["workers"]
     restart: unless-stopped
     command:
