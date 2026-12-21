@@ -1280,4 +1280,9 @@ test('DF-034: agent attaches to the env network before the health probe', async 
 
   assert.equal(outcome.status, 'completed');
   assert.deepEqual(docker.attachCalls.map((c) => c.network), [NETWORK_NAME]);
+  assert.deepEqual(
+    docker.traefikAttachCalls.map((c) => [c.network, c.traefikContainer]),
+    [[NETWORK_NAME, 'traefik']],
+    'traefik is joined to the env network before activation',
+  );
 });

@@ -698,6 +698,43 @@ export class DockerCliRuntime {
   }
 
   /**
+   * Attach the Traefik container to an environment network so routed
+   * traffic can reach app containers on it (DF-034 rehearsal: on
+   * Docker Desktop, cross-network routing from the compose subnet
+   * times out; on Linux bridges route natively and this is a no-op
+   * confirm). Idempotent, best-effort for the caller.
+   *
+   * @param {string} network
+   * @param {string} traefikContainer
+   * @param {{ signal?: AbortSignal }} [options]
+   * @returns {Promise<boolean>}
+   */
+  async attachTraefikToNetwork(network, traefikContainer, options = {}) {
+    const { signal } = options;
+    if (typeof network !== 'string' || !NAME_RE.test(network)) {
+      throw startFailed('Network name is invalid.');
+    }
+    if (typeof traefikContainer !== 'string' || !NAME_RE.test(traefikContainer)) {
+      return false;
+    }
+    try {
+      const result = await this._runDocker(['network', 'connect', network, traefikContainer], {
+        signal,
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+      });
+      if (result?.aborted || signal?.aborted) throw new CancelledError('Job was cancelled.', { step: 'activate' });
+      if (result && result.exitCode === 0) return true;
+      const stderr = String(result?.stderr ?? '');
+      if (/already exists|already attached|endpoint.*exists/i.test(stderr)) return true;
+      return false;
+    } catch (error) {
+      if (error instanceof CancelledError) throw error;
+      if (signal?.aborted) throw new CancelledError('Job was cancelled.', { step: 'activate' });
+      return false;
+    }
+  }
+
+  /**
    * Shared start/stop/rm runner with deploy-step error mapping.
    *
    * @param {string[]} args
@@ -766,6 +803,7 @@ export class FakeDockerRuntime {
     this.removeCalls = [];
     this.networkCalls = [];
     this.attachCalls = [];
+    this.traefikAttachCalls = [];
     /** @type {Map<string, any>} */
     this.containers = new Map();
     /** @type {Map<string, Record<string, string>>} network name -> labels */
@@ -968,6 +1006,17 @@ export class FakeDockerRuntime {
   async attachToNetwork(network, options = {}) {
     this.attachCalls.push({ network, options });
     await this._maybeFail('attachToNetwork', { network, options });
+    return true;
+  }
+
+  /**
+   * @param {string} network
+   * @param {string} traefikContainer
+   * @param {{ signal?: AbortSignal }} [options]
+   */
+  async attachTraefikToNetwork(network, traefikContainer, options = {}) {
+    this.traefikAttachCalls.push({ network, traefikContainer, options });
+    await this._maybeFail('attachTraefikToNetwork', { network, traefikContainer, options });
     return true;
   }
 }

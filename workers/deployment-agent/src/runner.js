@@ -629,6 +629,22 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     await docker.ensureNetwork(networkName, networkLabels, { signal: controller.signal });
     assertActive();
 
+    // DF-034: Traefik must reach app containers on this network.
+    // On Linux bridges route natively; on Docker Desktop the proxy
+    // container must join the env network explicitly (best-effort).
+    if (docker && typeof docker.attachTraefikToNetwork === 'function') {
+      try {
+        await docker.attachTraefikToNetwork(
+          networkName,
+          typeof config?.traefikHost === 'string' && config.traefikHost !== '' ? config.traefikHost : 'traefik',
+          { signal: controller.signal },
+        );
+      } catch {
+        if (controller.signal.aborted) throw new CancelledError('Job was cancelled.', { step: 'deploy' });
+      }
+    }
+    assertActive();
+
     await report('deploy', 'running', { metadata: {} });
     startedStep = 'deploy';
     assertActive();
