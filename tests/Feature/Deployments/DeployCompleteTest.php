@@ -221,6 +221,10 @@ it('activates the first release on green and succeeds the deployment', function 
         ->and($metadata['container_id'])->toBe('container-abc123')
         ->and($metadata['health_attempts'])->toBe(3)
         ->and($metadata['job_type'])->toBe('deploy');
+
+    // FT-02 funnel (DF-031 review): the success path never writes a
+    // deployment.failed audit row.
+    expect(DB::table('audit_logs')->where('action', 'deployment.failed')->where('resource_id', $deployment->id)->count())->toBe(0);
 });
 
 it('flips to the idle slot and deactivates the previous active release', function (): void {

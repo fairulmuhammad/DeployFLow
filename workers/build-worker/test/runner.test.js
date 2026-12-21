@@ -871,10 +871,355 @@ test('afterBuild hook drives the DF-019 extension point; workspace still cleaned
     assert.equal(outcome.status, 'completed');
     assert.ok(received);
     assert.equal(received.job.job_id, job.job_id);
-    assert.equal(received.client, client);
+    // FT-18: context client is the callback-retry wrapper around the
+    // injected client; identity differs but calls land on the fake
+    // (asserted via client.calls below).
+    assert.equal(typeof received.client.completeJob, 'function');
     assert.ok(received.workspace.startsWith(root));
     assert.equal(client.calls.fail.length, 0);
     assert.ok(client.calls.step.some(({ payload }) => payload.step === 'push' && payload.status === 'succeeded'));
+    assert.deepEqual(await listDir(root), []);
+  });
+});
+
+test('FT-18: transient step-report failure retries with backoff and the job still completes', async () => {
+  await withWorkspaceRoot(async ({ root, config }) => {
+    const job = makeJob();
+    const sleeps = [];
+    let stepAttempts = 0;
+    const client = createFakeClient({
+      step: () => {
+        stepAttempts += 1;
+        if (stepAttempts <= 2) {
+          throw new HttpError('Control plane database unavailable.', { status: 500, code: 'INTERNAL_ERROR' });
+        }
+      },
+    });
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        sleep: async (ms) => { sleeps.push(ms); },
+        cloneAtCommit: async ({ source, workspace }) => ({ commitSha: source.commit_sha, repository: source.repository, workspace }),
+        buildImage: async ({ workspace }) => ({ outputPath: path.join(workspace, 'image.oci.tar'), durationMs: 9 }),
+        pushImage: async () => ({ status: 'completed', image_digest: 'sha256:abc' }),
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'completed');
+    assert.ok(stepAttempts >= 3, 'first step report should need 3 attempts');
+    assert.deepEqual(sleeps.slice(0, 2), [1000, 2000]);
+    assert.deepEqual(await listDir(root), []);
+  });
+});
+
+test('FT-18: transient fail-report failure retries and the failure still lands', async () => {
+  await withWorkspaceRoot(async ({ root, config }) => {
+    const job = makeJob();
+    const sleeps = [];
+    let failAttempts = 0;
+    const client = createFakeClient({
+      fail: () => {
+        failAttempts += 1;
+        if (failAttempts === 1) {
+          throw new HttpError('Control plane database unavailable.', { status: 503, code: 'INTERNAL_ERROR' });
+        }
+      },
+    });
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        sleep: async (ms) => { sleeps.push(ms); },
+        cloneAtCommit: async ({ source, workspace }) => ({ commitSha: source.commit_sha, repository: source.repository, workspace }),
+        buildImage: async () => { throw new BuildError('BUILD_FAILED', 'Build failed.'); },
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'failed');
+    assert.equal(failAttempts, 2);
+    assert.deepEqual(sleeps, [1000]);
+    assert.equal(client.calls.fail[0].payload.code, 'BUILD_FAILED');
+    assert.deepEqual(await listDir(root), []);
+  });
+});
+
+test('FT-18: a definitive step rejection is never retried', async () => {
+  await withWorkspaceRoot(async ({ root, config }) => {
+    const job = makeJob();
+    const sleeps = [];
+    let stepAttempts = 0;
+    const client = createFakeClient({
+      step: () => {
+        stepAttempts += 1;
+        throw new HttpError('Control plane reported a conflict.', { status: 409, code: 'STATE_CONFLICT' });
+      },
+    });
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        sleep: async (ms) => { sleeps.push(ms); },
+        cloneAtCommit: async ({ source, workspace }) => ({ commitSha: source.commit_sha, repository: source.repository, workspace }),
+        buildImage: async ({ workspace }) => ({ outputPath: path.join(workspace, 'image.oci.tar'), durationMs: 9 }),
+        pushImage: async () => ({ status: 'completed', image_digest: 'sha256:abc' }),
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'failed');
+    assert.equal(stepAttempts, 1);
+    assert.deepEqual(sleeps, []);
+    assert.equal(client.calls.fail.length, 1);
+  });
+});
+
+test('FT-18: transient startJob failure retries thrice-attempted start then proceeds', async () => {
+  await withWorkspaceRoot(async ({ root, config }) => {
+    const job = makeJob();
+    const sleeps = [];
+    let startAttempts = 0;
+    const client = createFakeClient({
+      start: () => {
+        startAttempts += 1;
+        if (startAttempts <= 2) {
+          throw new HttpError('Control plane database unavailable.', { status: 500, code: 'INTERNAL_ERROR' });
+        }
+      },
+    });
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        sleep: async (ms) => { sleeps.push(ms); },
+        cloneAtCommit: async ({ source, workspace }) => ({ commitSha: source.commit_sha, repository: source.repository, workspace }),
+        buildImage: async ({ workspace }) => ({ outputPath: path.join(workspace, 'image.oci.tar'), durationMs: 9 }),
+        pushImage: async () => ({ status: 'completed', image_digest: 'sha256:abc' }),
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'completed');
+    assert.equal(client.calls.start.length, 3);
+    assert.deepEqual(sleeps, [1000, 2000]);
+  });
+});
+
+test('FT-18: transient completeJob failure retries (ambiguous-processed case)', async () => {
+  await withWorkspaceRoot(async ({ root, config }) => {
+    const job = makeJob();
+    const sleeps = [];
+    let completeAttempts = 0;
+    const client = createFakeClient({
+      complete: () => {
+        completeAttempts += 1;
+        if (completeAttempts <= 2) {
+          throw new HttpError('Control plane request failed.', { status: 500, code: 'HTTP_500' });
+        }
+      },
+    });
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        sleep: async (ms) => { sleeps.push(ms); },
+        cloneAtCommit: async ({ source, workspace }) => ({ commitSha: source.commit_sha, repository: source.repository, workspace }),
+        buildImage: async ({ workspace }) => ({ outputPath: path.join(workspace, 'image.oci.tar'), durationMs: 9 }),
+        pushImage: async ({ client: ctxClient, job: ctxJob }) => {
+          await ctxClient.completeJob(ctxJob.job_id, { lease_token: ctxJob.lease_token, image_digest: 'sha256:abc' });
+          return { status: 'completed', image_digest: 'sha256:abc' };
+        },
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'completed');
+    assert.equal(client.calls.complete.length, 3);
+    assert.deepEqual(sleeps, [1000, 2000]);
+  });
+});
+
+test('FT-18: status-0 network error on a step report is retried', async () => {
+  await withWorkspaceRoot(async ({ root, config }) => {
+    const job = makeJob();
+    const sleeps = [];
+    let stepAttempts = 0;
+    const client = createFakeClient({
+      step: () => {
+        stepAttempts += 1;
+        if (stepAttempts === 1) {
+          throw new HttpError('fetch failed', { status: 0, code: 'NETWORK_ERROR' });
+        }
+      },
+    });
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        sleep: async (ms) => { sleeps.push(ms); },
+        cloneAtCommit: async ({ source, workspace }) => ({ commitSha: source.commit_sha, repository: source.repository, workspace }),
+        buildImage: async ({ workspace }) => ({ outputPath: path.join(workspace, 'image.oci.tar'), durationMs: 9 }),
+        pushImage: async () => ({ status: 'completed', image_digest: 'sha256:abc' }),
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'completed');
+    assert.deepEqual(sleeps, [1000]);
+  });
+});
+
+test('FT-18: a 429 honors Retry-After over the default backoff', async () => {
+  await withWorkspaceRoot(async ({ root, config }) => {
+    const job = makeJob();
+    const sleeps = [];
+    let stepAttempts = 0;
+    const client = createFakeClient({
+      step: () => {
+        stepAttempts += 1;
+        if (stepAttempts === 1) {
+          throw new HttpError('Rate limit exceeded.', { status: 429, code: 'HTTP_429', retryAfterMs: 5000 });
+        }
+      },
+    });
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        sleep: async (ms) => { sleeps.push(ms); },
+        cloneAtCommit: async ({ source, workspace }) => ({ commitSha: source.commit_sha, repository: source.repository, workspace }),
+        buildImage: async ({ workspace }) => ({ outputPath: path.join(workspace, 'image.oci.tar'), durationMs: 9 }),
+        pushImage: async () => ({ status: 'completed', image_digest: 'sha256:abc' }),
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'completed');
+    assert.deepEqual(sleeps, [5000]);
+  });
+});
+
+test('FT-18: persistent transient step failure exhausts after 3 attempts and fails the job', async () => {
+  await withWorkspaceRoot(async ({ root, config }) => {
+    const job = makeJob();
+    const sleeps = [];
+    let stepAttempts = 0;
+    const client = createFakeClient({
+      step: () => {
+        stepAttempts += 1;
+        throw new HttpError('Control plane database unavailable.', { status: 500, code: 'INTERNAL_ERROR' });
+      },
+    });
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        sleep: async (ms) => { sleeps.push(ms); },
+        cloneAtCommit: async ({ source, workspace }) => ({ commitSha: source.commit_sha, repository: source.repository, workspace }),
+        buildImage: async ({ workspace }) => ({ outputPath: path.join(workspace, 'image.oci.tar'), durationMs: 9 }),
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'failed');
+    assert.equal(stepAttempts, 3);
+    assert.deepEqual(sleeps, [1000, 2000]);
+    assert.equal(client.calls.fail.length, 1, 'failure itself reported once (fail path healthy)');
+  });
+});
+
+test('FT-18: LeaseLostError on failJob is never retried', async () => {
+  await withWorkspaceRoot(async ({ root, config }) => {
+    const job = makeJob();
+    const sleeps = [];
+    let failAttempts = 0;
+    const client = createFakeClient({
+      fail: () => {
+        failAttempts += 1;
+        throw new LeaseLostError('Lease lost.');
+      },
+    });
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        sleep: async (ms) => { sleeps.push(ms); },
+        cloneAtCommit: async ({ source, workspace }) => ({ commitSha: source.commit_sha, repository: source.repository, workspace }),
+        buildImage: async () => { throw new BuildError('BUILD_FAILED', 'Build failed.'); },
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'lease_lost');
+    assert.equal(failAttempts, 1);
+    assert.deepEqual(sleeps, []);
+  });
+});
+
+test('FT-05: build timeout reports BUILD_TIMEOUT and removes the workspace', async () => {
+  await withWorkspaceRoot(async ({ root, config }) => {
+    const job = makeJob();
+    const client = createFakeClient();
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log: createCapturingLogger(),
+        cloneAtCommit: async ({ source, workspace }) => ({ commitSha: source.commit_sha, repository: source.repository, workspace }),
+        buildImage: async ({ workspace }) => {
+          await fs.writeFile(path.join(workspace, 'partial.tar'), 'partial');
+          throw new BuildError('BUILD_TIMEOUT', 'Build timed out.');
+        },
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'failed');
+    assert.equal(client.calls.fail.length, 1);
+    assert.equal(client.calls.fail[0].payload.code, 'BUILD_TIMEOUT');
+    assert.equal(client.calls.fail[0].payload.step, 'build');
+    assert.ok(client.calls.step.some(({ payload }) => payload.step === 'build' && payload.status === 'failed' && payload.error_code === 'BUILD_TIMEOUT'));
     assert.deepEqual(await listDir(root), []);
   });
 });

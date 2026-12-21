@@ -154,6 +154,44 @@ it('fails a running job, its deployment, and its remaining steps', function (): 
         ->and($push->finished_at)->toBeNull();
 });
 
+it('writes one deployment.failed audit row on worker fail without leaking the message (FT-02)', function (): void {
+    [$worker, $secret] = workerWithCredential();
+    $job = failTestStartedJob($this, $worker, $secret);
+
+    postJobFail($this, $worker, $secret, $job->id, failTestPayload($job, [
+        'code' => 'GIT_AUTH_FAILED',
+        'message' => 'Installation token rejected: SECRET_SENTINEL',
+        'step' => 'clone',
+    ]))->assertNoContent();
+
+    $audit = DB::table('audit_logs')
+        ->where('action', 'deployment.failed')
+        ->where('resource_id', $job->deployment_id)
+        ->first();
+
+    expect($audit)->not->toBeNull()
+        ->and($audit->actor_type)->toBe('system')
+        ->and(json_decode((string) $audit->metadata, true))->toMatchArray([
+            'failure_code' => 'GIT_AUTH_FAILED',
+            'source' => 'worker_fail',
+            'worker_job_id' => $job->id,
+        ])
+        ->and((string) $audit->metadata)->not->toContain('SECRET_SENTINEL')
+        ->and(DB::table('audit_logs')->where('action', 'deployment.failed')->where('resource_id', $job->deployment_id)->count())->toBe(1);
+});
+
+it('still audits deployment.failed when the organization is soft-deleted (FT-02 review)', function (): void {
+    [$worker, $secret] = workerWithCredential();
+    $job = failTestStartedJob($this, $worker, $secret);
+
+    Organization::query()->findOrFail($job->organization_id)->delete();
+
+    postJobFail($this, $worker, $secret, $job->id, failTestPayload($job))->assertNoContent();
+
+    expect($job->fresh()->status)->toBe(WorkerJobStatus::Failed)
+        ->and(DB::table('audit_logs')->where('action', 'deployment.failed')->where('resource_id', $job->deployment_id)->count())->toBe(1);
+});
+
 it('fails from cloning and skips the remaining build steps', function (): void {
     [$worker, $secret] = workerWithCredential();
     $job = failTestStartedJob($this, $worker, $secret);
@@ -207,7 +245,10 @@ it('treats repeated failure reports from the holding worker as idempotent 204', 
         ->and($job->last_error_code)->toBe('BUILD_FAILED')
         ->and(failTestStep($job, DeploymentStepName::Clone)->status)->toBe(DeploymentStepStatus::Skipped)
         ->and(failTestStep($job, DeploymentStepName::Build)->status)->toBe(DeploymentStepStatus::Failed)
-        ->and(failTestStep($job, DeploymentStepName::Push)->status)->toBe(DeploymentStepStatus::Skipped);
+        ->and(failTestStep($job, DeploymentStepName::Push)->status)->toBe(DeploymentStepStatus::Skipped)
+        // FT-02/FT-18 (DF-031 review): the replayed report writes no
+        // second deployment.failed audit row.
+        ->and(DB::table('audit_logs')->where('action', 'deployment.failed')->where('resource_id', $job->deployment_id)->count())->toBe(1);
 });
 
 it('rejects failure reports from a different worker after the job already failed', function (): void {

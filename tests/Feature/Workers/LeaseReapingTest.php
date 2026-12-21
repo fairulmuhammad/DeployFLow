@@ -12,6 +12,7 @@ use App\Domain\Workers\Enums\WorkerJobStatus;
 use App\Domain\Workers\Models\WorkerJob;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 
 uses(RefreshDatabase::class);
@@ -211,4 +212,11 @@ it('recovers a crashed build job across workers, then fails it at max attempts (
         ->and($job->fresh()->last_error_code)->toBe('WORKER_LOST')
         ->and($job->deployment->fresh()->status)->toBe(DeploymentStatus::Failed)
         ->and($job->deployment->fresh()->failure_code)->toBe('WORKER_LOST');
+
+    // FT-02 (DF-031): lease-expiry exhaustion audits deployment.failed.
+    expect(DB::table('audit_logs')->where('action', 'deployment.failed')->where('resource_id', $job->deployment_id)->count())->toBe(1)
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'deployment.failed')->where('resource_id', $job->deployment_id)->value('metadata'), true))->toMatchArray([
+            'failure_code' => 'WORKER_LOST',
+            'source' => 'lease_expired',
+        ]);
 });

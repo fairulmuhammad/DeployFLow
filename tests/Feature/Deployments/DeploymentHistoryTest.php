@@ -615,10 +615,28 @@ it('rejects cancelling a succeeded deployment with 409 CANNOT_CANCEL_AFTER_ACTIV
         'status' => DeploymentStatus::Succeeded,
     ]);
 
+    // FT-15 (DF-031): the active release must be unchanged by the 409.
+    $digest = 'sha256:'.str_repeat('a', 64);
+    $release = Release::query()->create([
+        'organization_id' => $organization->getKey(),
+        'deployment_id' => $deployment->getKey(),
+        'environment_id' => $staging->getKey(),
+        'image_uri' => 'registry.local:5000/deployflow/app@'.$digest,
+        'image_digest' => $digest,
+        'slot' => ReleaseSlot::Green,
+        'status' => ReleaseStatus::Active,
+        'activated_at' => now(),
+    ]);
+
     $this->actingAs($developer)
         ->postJson(route('deployments.cancel', ['deployment' => $deployment->getKey()]))
         ->assertStatus(409)
         ->assertJsonPath('error.code', 'CANNOT_CANCEL_AFTER_ACTIVATION');
+
+    expect($release->fresh()->status)->toBe(ReleaseStatus::Active)
+        ->and($release->fresh()->slot)->toBe(ReleaseSlot::Green)
+        ->and($release->fresh()->image_digest)->toBe($digest)
+        ->and($deployment->fresh()->status)->toBe(DeploymentStatus::Succeeded);
 });
 
 it('returns the current state with 202 when cancelling a terminal failed deployment', function (): void {

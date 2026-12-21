@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Workers\Actions;
 
 use App\Application\DTOs\Workers\FailJobData;
+use App\Domain\Audit\Actions\AuditDeploymentFailed;
 use App\Domain\Deployments\Enums\DeploymentStepName;
 use App\Domain\Deployments\Enums\DeploymentStepStatus;
 use App\Domain\Deployments\Models\DeploymentStep;
@@ -48,6 +49,7 @@ final class FailJob
         private readonly WorkerFailureCodeResolver $failureCodes,
         private readonly Redactor $redactor,
         private readonly NotifyDeploymentFailed $notifyDeploymentFailed,
+        private readonly AuditDeploymentFailed $auditDeploymentFailed,
     ) {}
 
     public function execute(Worker $worker, string $jobId, FailJobData $data): void
@@ -136,6 +138,10 @@ final class FailJob
                 // isolated per user so delivery cannot roll back the
                 // failure. The cancelled branch above never notifies.
                 $this->notifyDeploymentFailed->execute($deployment);
+
+                // FT-02 (DF-031): one deployment.failed audit row in
+                // the same transaction (ids + code only).
+                $this->auditDeploymentFailed->execute($deployment, $deploymentFailureCode, 'worker_fail', (string) $job->getKey());
 
                 $this->recordFailedSteps($deployment->id, $job->attempts, $data, $code, $now, $sequence);
             }

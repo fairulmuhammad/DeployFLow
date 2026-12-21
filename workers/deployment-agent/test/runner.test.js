@@ -1006,6 +1006,76 @@ test('H2: complete transient 500 twice then success -> completed, NO restore, ro
   assert.equal(docker.containers.size, 1);
 });
 
+test('FT-08: container create failure with previous blue seeded -> blue untouched, no route written', async () => {
+  const docker = new FakeDockerRuntime({ failures: { create: 'docker daemon exploded' } });
+  seedPrevious(docker, { createdAt: new Date(Date.now() - 60 * 1000).toISOString() });
+  const { deps, traefikDir } = makeDeps({ docker });
+  const client = new FakeClient();
+
+  const outcome = await runJob({ job: previousBlueJob(), client, config: BASE_CONFIG, deps });
+
+  assert.equal(outcome.status, 'failed');
+  assert.equal(outcome.failure.code, 'CONTAINER_START_FAILED');
+  assert.equal(outcome.failure.step, 'deploy');
+  assert.equal(client.failCalls[0].payload.code, 'CONTAINER_START_FAILED');
+  assert.equal(client.completeCalls.length, 0);
+  assert.ok(docker.containers.has('prev-1'), 'previous blue container untouched');
+  assert.equal(docker.containers.size, 1, 'only previous remains (nothing created)');
+  await assert.rejects(() => fs.stat(path.join(traefikDir, `${ENV_ID}.yml`)), /ENOENT/, 'no traffic switch attempted');
+});
+
+test('FT-09: health failure with previous blue seeded -> NO traffic switch, previous route byte-identical', async () => {
+  const docker = new FakeDockerRuntime();
+  seedPrevious(docker, { createdAt: new Date(Date.now() - 60 * 1000).toISOString() });
+  const { deps, traefikDir } = makeDeps({
+    docker,
+    probeHealth: async () => {
+      throw new DeployError('HEALTH_CHECK_FAILED', 'Health check failed.', { step: 'health_check', retriable: false });
+    },
+  });
+  const client = new FakeClient();
+
+  // Existing routing for the environment points at previous blue.
+  const traefikPath = path.join(traefikDir, `${ENV_ID}.yml`);
+  const prevRoute = 'router:\n  loadBalancer:\n    servers:\n    - url: http://172.28.0.99:8080\n';
+  await fs.writeFile(traefikPath, prevRoute, 'utf8');
+
+  const outcome = await runJob({ job: previousBlueJob(), client, config: BASE_CONFIG, deps });
+
+  assert.equal(outcome.failure.code, 'HEALTH_CHECK_FAILED');
+  assert.equal(outcome.failure.step, 'health_check');
+  assert.equal(client.completeCalls.length, 0);
+  assert.equal(await fs.readFile(traefikPath, 'utf8'), prevRoute, 'traefik file byte-identical: no switch happened');
+  assert.ok(docker.containers.has('prev-1'), 'previous blue container still running');
+  assert.equal(docker.containers.size, 1, 'new green container cleaned up');
+  assert.ok(!docker.containers.has(docker.startCalls[0]?.id));
+});
+
+test('FT-12: complete network disconnect (status 0) then 500 then success -> completed, route stays new', async () => {
+  const docker = new FakeDockerRuntime();
+  const sleeps = [];
+  const { deps, traefikDir } = makeDeps({
+    docker,
+    extraDeps: { sleep: async (ms) => { sleeps.push(ms); } },
+  });
+  const client = new FakeClient({
+    completeErrors: [
+      new HttpError('fetch failed', { status: 0, code: 'NETWORK_ERROR' }),
+      new HttpError('Control plane request failed.', { status: 500, code: 'HTTP_500' }),
+    ],
+  });
+
+  const outcome = await runJob({ job: previousBlueJob(), client, config: BASE_CONFIG, deps });
+
+  assert.equal(outcome.status, 'completed');
+  assert.equal(outcome.slot, 'green');
+  assert.equal(client.completeCalls.length, 3, 'disconnected completion retried to success');
+  assert.deepEqual(sleeps, [1000, 2000]);
+  assert.equal(client.failCalls.length, 0, 'no restore/failure path taken');
+  const written = await fs.readFile(path.join(traefikDir, `${ENV_ID}.yml`), 'utf8');
+  assert.ok(written.includes('- url: http://172.28.0.2:8080'), 'route reconciled to the NEW container');
+});
+
 test('H2: complete 409 with previous -> route restored to prev BEFORE new container cleaned', async () => {
   const docker = new FakeDockerRuntime();
   seedPrevious(docker, { createdAt: new Date(Date.now() - 60 * 1000).toISOString() });
