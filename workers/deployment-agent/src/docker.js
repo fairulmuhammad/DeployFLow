@@ -718,14 +718,24 @@ export class DockerCliRuntime {
       return false;
     }
     try {
-      const result = await this._runDocker(['network', 'connect', network, traefikContainer], {
-        signal,
-        timeoutMs: DEFAULT_TIMEOUT_MS,
-      });
-      if (result?.aborted || signal?.aborted) throw new CancelledError('Job was cancelled.', { step: 'activate' });
-      if (result && result.exitCode === 0) return true;
-      const stderr = String(result?.stderr ?? '');
-      if (/already exists|already attached|endpoint.*exists/i.test(stderr)) return true;
+      // The configured name is a DNS/service alias (`traefik`), but
+      // `docker network connect` needs a container id/name — compose
+      // names it `<project>-traefik-1`. Try as given, then the
+      // conventional `<project>-<name>-1` form (DF-034 rehearsal).
+      const targets = [traefikContainer];
+      if (!/-\d+$/.test(traefikContainer)) {
+        targets.push(`deployflow-${traefikContainer}-1`, `${traefikContainer}-1`);
+      }
+      for (const target of targets) {
+        const result = await this._runDocker(['network', 'connect', network, target], {
+          signal,
+          timeoutMs: DEFAULT_TIMEOUT_MS,
+        });
+        if (result?.aborted || signal?.aborted) throw new CancelledError('Job was cancelled.', { step: 'activate' });
+        if (result && result.exitCode === 0) return true;
+        const stderr = String(result?.stderr ?? '');
+        if (/already exists|already attached|endpoint.*exists/i.test(stderr)) return true;
+      }
       return false;
     } catch (error) {
       if (error instanceof CancelledError) throw error;
