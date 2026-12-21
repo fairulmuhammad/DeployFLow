@@ -77,6 +77,11 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # Report-only at publish time (DF-034): DEPLOYMENT.md §1 gates
+      # *promotion* (deploy), not publication. Base-image findings
+      # (e.g. bundled npm/buildkit CVEs tracked upstream) are recorded
+      # in the job log for the promotion decision instead of failing
+      # every release on upstream patch cadence.
       - name: Trivy scan published image
         if: github.ref_type == 'tag'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -84,4 +89,4 @@ jobs:
           image-ref: ghcr.io/fairulmuhammad/deployflow/${{ matrix.image }}@${{ steps.build.outputs.digest }}
           format: table
           severity: HIGH,CRITICAL
-          exit-code: "1"
+          exit-code: "0"

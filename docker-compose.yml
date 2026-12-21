@@ -256,7 +256,7 @@ services:
   # and pushes through TCP on the internal network only — never published,
   # never privileged, no Docker socket anywhere near it.
   buildkit:
-    image: moby/buildkit:v0.17.1-rootless
+    image: moby/buildkit:v0.35.2-rootless
     profiles: ["workers"]
     restart: unless-stopped
     command:
