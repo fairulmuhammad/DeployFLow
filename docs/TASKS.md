@@ -322,6 +322,12 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   `HandleDeploymentQueued` null-outbox dedupe, crash/concurrency injection tests (SEC-08/09, FT-13/19/20)
   in `DeploymentIdempotencyTest` + `DeploymentOutboxTest`. Exit: SEC-08/09, FT-13/19/20 green.
   See `docs/agents/DF-030-step-by-step.md`.
+- DF-031 failure injection (M7, on `feat/DF-031-failure-injection`): `tests/FailureInjection/` suite
+  (FT-03/04 integrated, FT-14 CP chain, FT-18 CP bogus-connection injection), FT-02 `deployment.failed`
+  audit in all three failure funnels, build-worker FT-18 callback retry (transient 5xx/status-0/429,
+  never definitive 4xx), FT-05/08/09/12 worker clause tests, FT-15/16 release-unchanged assertions,
+  FT-16 matrix reconciled (tenant-safe 404/409), `workerWithCredential()` extracted to `Pest.php`.
+  Exit: FT-01…20 each have automated evidence (`TESTING.md` §7). See `docs/agents/DF-031-step-by-step.md`.
 
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.

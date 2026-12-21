@@ -4,11 +4,33 @@ declare(strict_types=1);
 
 use App\Domain\Organizations\Models\Organization;
 use App\Domain\Tenancy\TenantContext;
+use App\Domain\Workers\Models\Worker;
+use App\Domain\Workers\Models\WorkerCredential;
+use Database\Factories\WorkerCredentialFactory;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
-pest()->extend(TestCase::class)->in('Feature', 'Security');
+pest()->extend(TestCase::class)->in('Feature', 'Security', 'FailureInjection');
+
+/**
+ * DF-031: shared worker credential helper (moved from
+ * WorkerHeartbeatTest so standalone test-file runs work; ~96 call sites).
+ *
+ * @param  array<string, mixed>  $workerState
+ * @param  array<string, mixed>  $credentialState
+ * @return array{0: Worker, 1: string}
+ */
+function workerWithCredential(array $workerState = [], array $credentialState = []): array
+{
+    $worker = Worker::factory()->create($workerState);
+    WorkerCredential::factory()->create(array_merge(
+        ['worker_id' => $worker->id],
+        $credentialState,
+    ));
+
+    return [$worker, WorkerCredentialFactory::FAKE_SECRET];
+}
 
 /**
  * Start the tenant context for a test that queries tenant-owned models

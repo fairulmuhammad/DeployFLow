@@ -345,6 +345,13 @@ it('fails the deployment with DIGEST_MISMATCH when the registry resolves a diffe
         ->and(completeTestStep($job, DeploymentStepName::Push)->status)->toBe(DeploymentStepStatus::Failed)
         ->and(completeTestStep($job, DeploymentStepName::Push)->error_code)->toBe('DIGEST_MISMATCH')
         ->and(completeTestStep($job, DeploymentStepName::Clone)->status)->toBe(DeploymentStepStatus::Succeeded);
+
+    // FT-02 (DF-031): verification failures audit deployment.failed.
+    expect(DB::table('audit_logs')->where('action', 'deployment.failed')->where('resource_id', $job->deployment_id)->count())->toBe(1)
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'deployment.failed')->where('resource_id', $job->deployment_id)->value('metadata'), true))->toMatchArray([
+            'failure_code' => 'DIGEST_MISMATCH',
+            'source' => 'registry_verification',
+        ]);
 });
 
 it('fails with DIGEST_MISMATCH when manifest_sha256 disagrees with the resolved digest', function (): void {

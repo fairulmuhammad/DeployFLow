@@ -318,7 +318,7 @@ it('rolls back to an explicit inactive release_id', function (): void {
 
 it('rejects an explicit release from another environment and unknown release ids with 404', function (): void {
     [$owner, $organization, $application, $staging, $production] = rb028Context();
-    [, $b] = rb028History($organization, $application, $staging);
+    [, $b, , $releaseB] = rb028History($organization, $application, $staging);
 
     $foreignDeployment = rb028Deployment($organization, $application, $production, 'c');
     $foreignRelease = rb028Release($organization, $production, $foreignDeployment, ReleaseSlot::Green, ReleaseStatus::Active, CarbonImmutable::now());
@@ -332,6 +332,11 @@ it('rejects an explicit release from another environment and unknown release ids
         ->postJson(route('deployments.rollback', ['deployment' => $b->getKey()]), [
             'release_id' => (string) Str::uuid(),
         ])->assertNotFound();
+
+    // FT-16 (DF-031): the active release is unchanged by the
+    // rejections, and no rollback deployment was created.
+    expect($releaseB->fresh()->status)->toBe(ReleaseStatus::Active)
+        ->and(Deployment::query()->where('trigger_type', DeploymentTrigger::Rollback->value)->count())->toBe(0);
 });
 
 it('returns 409 when no rollback target is available by default', function (): void {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domain\Workers\Actions;
 
+use App\Domain\Audit\Actions\AuditDeploymentFailed;
 use App\Domain\Deployments\Models\Deployment;
 use App\Domain\Deployments\Models\DeploymentStep;
 use App\Domain\Deployments\StateMachine\DeploymentStateMachine;
@@ -31,6 +32,7 @@ final class ReapExpiredLeases
     public function __construct(
         private readonly DeploymentStateMachine $stateMachine,
         private readonly NotifyDeploymentFailed $notifyDeploymentFailed,
+        private readonly AuditDeploymentFailed $auditDeploymentFailed,
     ) {}
 
     public function execute(int $limit = 100): int
@@ -156,9 +158,10 @@ final class ReapExpiredLeases
         // Rollback deployments always derive ROLLBACK_FAILED (FT-17,
         // mirroring FailJob); the lease-expiry cause stays in the reason.
         $isRollback = $job->job_type === WorkerJobType::Rollback;
+        $failureCode = $isRollback ? WorkerFailureCode::RollbackFailed->value : WorkerFailureCode::WorkerLost->value;
         $this->stateMachine->fail(
             $deployment,
-            $isRollback ? WorkerFailureCode::RollbackFailed->value : WorkerFailureCode::WorkerLost->value,
+            $failureCode,
             $isRollback
                 ? 'Rollback failed: worker lease expired after maximum attempts (WORKER_LOST).'
                 : 'Worker lease expired after maximum attempts.',
@@ -169,5 +172,8 @@ final class ReapExpiredLeases
         // inside this transaction; the cancelled branch above returns
         // before this point and never notifies.
         $this->notifyDeploymentFailed->execute($deployment);
+
+        // FT-02 (DF-031): one deployment.failed audit row, same tx.
+        $this->auditDeploymentFailed->execute($deployment, $failureCode, 'lease_expired', (string) $job->getKey());
     }
 }

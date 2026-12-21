@@ -7,25 +7,13 @@ use App\Domain\Workers\Enums\WorkerStatus;
 use App\Domain\Workers\Models\Worker;
 use App\Domain\Workers\Models\WorkerCredential;
 use Carbon\CarbonImmutable;
-use Database\Factories\WorkerCredentialFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 
 uses(RefreshDatabase::class);
 
-/**
- * @return array{0: Worker, 1: string}
- */
-function workerWithCredential(array $workerState = [], array $credentialState = []): array
-{
-    $worker = Worker::factory()->create($workerState);
-    WorkerCredential::factory()->create(array_merge(
-        ['worker_id' => $worker->id],
-        $credentialState,
-    ));
-
-    return [$worker, WorkerCredentialFactory::FAKE_SECRET];
-}
+// workerWithCredential() lives in tests/Pest.php (DF-031 extraction so
+// standalone file runs resolve the shared helper).
 
 it('accepts a signed heartbeat and stamps liveness', function (): void {
     [$worker, $secret] = workerWithCredential([

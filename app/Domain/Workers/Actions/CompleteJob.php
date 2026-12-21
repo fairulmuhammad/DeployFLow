@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Workers\Actions;
 
 use App\Application\DTOs\Workers\CompleteJobData;
+use App\Domain\Audit\Actions\AuditDeploymentFailed;
 use App\Domain\Audit\Enums\AuditAction;
 use App\Domain\Deployments\Enums\DeploymentStatus;
 use App\Domain\Deployments\Enums\DeploymentStepName;
@@ -96,6 +97,7 @@ final class CompleteJob
         private readonly AuditRecorder $auditRecorder,
         private readonly TenantContext $tenantContext,
         private readonly NotifyDeploymentFailed $notifyDeploymentFailed,
+        private readonly AuditDeploymentFailed $auditDeploymentFailed,
     ) {}
 
     public function execute(Worker $worker, string $jobId, CompleteJobData $data): void
@@ -237,6 +239,9 @@ final class CompleteJob
                 // this transaction. The deploy-complete path has no
                 // failure branch and never reaches this notify.
                 $this->notifyDeploymentFailed->execute($deployment);
+
+                // FT-02 (DF-031): one deployment.failed audit row.
+                $this->auditDeploymentFailed->execute($deployment, $code->value, 'registry_verification', (string) $job->getKey());
 
                 return;
             }

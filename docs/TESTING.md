@@ -138,24 +138,24 @@ the release state, and that no orphan container/job is left behind.
 
 | ID | Injected failure | Expected result |
 |---|---|---|
-| FT-01 | GitHub API timeout during clone | `GIT_CLONE_FAILED`, retry <= 2, then failed |
-| FT-02 | Invalid installation token | `GIT_AUTH_FAILED`, no retry, audit entry |
-| FT-03 | Dockerfile missing | `DOCKERFILE_MISSING`, `build` step failed |
-| FT-04 | Build command exits non-zero | `BUILD_FAILED`, logs preserved, previous release intact |
-| FT-05 | Build timeout | process killed, `BUILD_TIMEOUT`, workspace removed |
-| FT-06 | Registry push failure | bounded retries, `PUSH_FAILED`/`REGISTRY_UNAVAILABLE` |
-| FT-07 | Digest mismatch | `DIGEST_MISMATCH`, deployment failed, no deploy job |
-| FT-08 | Container start failure | `CONTAINER_START_FAILED`, green removed, blue active |
-| FT-09 | Health check failure | `HEALTH_CHECK_FAILED`, **no traffic switch**, previous release active |
-| FT-10 | Traffic switch failure | `TRAFFIC_SWITCH_FAILED`, previous route restored |
-| FT-11 | Worker crash mid-build | lease expires, requeue if attempts remain, else `WORKER_LOST` |
-| FT-12 | Agent disconnect after switch | completion retried, release reconciled to green |
+| FT-01 | GitHub API timeout during clone | `GIT_CLONE_FAILED`, retry <= 2, then failed (build-worker `clone.test.js` attempts+sleeps; CP `JobFailureTest`) |
+| FT-02 | Invalid installation token | `GIT_AUTH_FAILED`, no retry, audit entry (build-worker `clone.test.js` no-retry; CP `deployment.failed` audit in `JobFailureTest`/`LeaseReapingTest`/`JobCompleteTest` — DF-031) |
+| FT-03 | Dockerfile missing | `DOCKERFILE_MISSING`, `build` step failed (`FailureInjection\BuildFailureTest` end-to-end + build-worker `build.test.js`) |
+| FT-04 | Build command exits non-zero | `BUILD_FAILED`, logs preserved, previous release intact (`FailureInjection\BuildFailureTest`: seeded Active release byte-identical + log retrievable after failure) |
+| FT-05 | Build timeout | process killed, `BUILD_TIMEOUT`, workspace removed (build-worker `process.test.js` kill + `runner.test.js` FT-05 single test) |
+| FT-06 | Registry push failure | bounded retries, `PUSH_FAILED`/`REGISTRY_UNAVAILABLE` (build-worker `push.test.js`; CP `JobCompleteTest` bounded calls) |
+| FT-07 | Digest mismatch | `DIGEST_MISMATCH`, deployment failed, no deploy job (CP `JobCompleteTest`) |
+| FT-08 | Container start failure | `CONTAINER_START_FAILED`, green removed, blue active (agent `runner.test.js` FT-08: previous blue seeded+untouched, no route written) |
+| FT-09 | Health check failure | `HEALTH_CHECK_FAILED`, **no traffic switch**, previous release active (agent `runner.test.js` FT-09: Traefik file byte-identical; CP gate in `DeployCompleteTest`) |
+| FT-10 | Traffic switch failure | `TRAFFIC_SWITCH_FAILED`, previous route restored (agent `traefik.test.js` + `runner.test.js` DF-025 cases) |
+| FT-11 | Worker crash mid-build | lease expires, requeue if attempts remain, else `WORKER_LOST` (CP `LeaseReapingTest` full arc) |
+| FT-12 | Agent disconnect after switch | completion retried, release reconciled to green (agent `runner.test.js` FT-12 status-0 disconnect + H2 500 retries; CP replay in `DeployCompleteTest`) |
 | FT-13 | Duplicate queue delivery | handler idempotent, one transition (`Feature\Deployments\DeploymentOutboxTest`: Queued incl. null-outbox-id redelivery, DeployRequested, CancelRequested) |
-| FT-14 | Cancel during build | steps stopped, `cancelled`, workspace cleaned |
-| FT-15 | Cancel after activation | 409, release unchanged |
-| FT-16 | Rollback target invalid | 422, active release unchanged |
-| FT-17 | Rollback health failure | `ROLLBACK_FAILED`, current release still serving |
-| FT-18 | Database unavailable during callback | worker retries, eventual idempotent success |
+| FT-14 | Cancel during build | steps stopped, `cancelled`, workspace cleaned (CP chain `FailureInjection\CallbackResilienceTest`: action cancel → heartbeat `cancel_requested` → `/fail CANCELLED`; worker abort+workspace in build-worker `runner.test.js`) |
+| FT-15 | Cancel after activation | 409, release unchanged (`DeploymentHistoryTest`: seeded Active release asserted unchanged) |
+| FT-16 | Rollback target invalid | tenant-safe `404` (unknown/cross-environment) / `409` (no target) — **not 422** (422 is malformed payload only), active release unchanged (`RollbackTest`) |
+| FT-17 | Rollback health failure | `ROLLBACK_FAILED`, current release still serving (CP `RollbackTest` incl. reaper path; agent side via shared FT-09 path) |
+| FT-18 | Database unavailable during callback | worker retries, eventual idempotent success (CP `FailureInjection\CallbackResilienceTest` bogus-connection injection; build-worker runner FT-18 callback retry 5xx/status-0, never on definitive 4xx) |
 | FT-19 | Outbox relay crash after dispatch | consumer dedupes, one side effect (`DeploymentOutboxTest`: crashing dispatcher → tx rollback → redispatch → one worker job) |
 | FT-20 | Two concurrent deployments, same environment | one accepted, one `409` (`DeploymentIdempotencyTest`: forked-process race + held row-lock proof; sequential HTTP 409 in `DeploymentHistoryTest`) |
 

@@ -153,6 +153,64 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
   let heartbeatPromise = null;
 
   const controller = new AbortController();
+
+  // FT-18 (DF-031): control-plane callback retry. A transient CP
+  // failure (DB outage -> 5xx, network reset -> status 0, 429) during
+  // start/step/fail/complete must not lose the report: retry up to 3
+  // attempts total (1s/2s backoff, Retry-After honored when larger),
+  // mirroring the deployment agent's /complete retry. Definitive
+  // errors (409 LEASE_LOST/STATE_CONFLICT, other 4xx) never retry;
+  // CP handlers are idempotent so a replayed report is safe. Lease
+  // renewal (heartbeat) and log uploads keep their own retry paths.
+  // Known cosmetic edge: if CP processed a /complete verification
+  // FAILURE but the response was lost, the retry meets a Failed job
+  // (LEASE_LOST) and this worker reports lease_lost, not failed —
+  // CP state and the single audit row are still correct.
+  const CALLBACK_RETRY_BACKOFFS_MS = [1000, 2000];
+  const isTransientCallbackError = (/** @type {any} */ error) => {
+    if (!error || typeof error !== 'object') return false;
+    if (error instanceof LeaseLostError) return false;
+    if (typeof error.status === 'number') {
+      return error.status === 0 || error.status === 429 || error.status >= 500;
+    }
+    return error.code === 'NETWORK_ERROR' || error.code === 'REQUEST_TIMEOUT';
+  };
+  const withCallbackRetry = async (/** @type {string} */ phase, /** @type {() => Promise<any>} */ operation) => {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await operation();
+      } catch (error) {
+        if (!isTransientCallbackError(error) || attempt >= CALLBACK_RETRY_BACKOFFS_MS.length || controller.signal.aborted) {
+          throw error;
+        }
+        const retryAfterMs = Number.isFinite(error?.retryAfterMs) ? error.retryAfterMs : 0;
+        // Cap honored Retry-After at 60s (CP throttles are <=60s
+        // windows; heartbeat keeps renewing the lease meanwhile).
+        const delayMs = Math.min(Math.max(CALLBACK_RETRY_BACKOFFS_MS[attempt], retryAfterMs), 60_000);
+        log.warn('job_callback_retry', {
+          job_id: jobId, phase, attempt: attempt + 1, code: error?.code ?? null, delay_ms: delayMs,
+        });
+        try {
+          await sleepFn(delayMs, controller.signal);
+        } catch {
+          throw error;
+        }
+        if (controller.signal.aborted) throw error;
+      }
+    }
+  };
+  const CALLBACK_METHODS = new Set(['startJob', 'reportStep', 'failJob', 'completeJob']);
+  const retryClient = new Proxy(client, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target);
+      if (typeof value !== 'function') return value;
+      if (CALLBACK_METHODS.has(String(prop))) {
+        return (/** @type {any[]} */ ...args) => withCallbackRetry(String(prop), () => value.apply(target, args));
+      }
+      return value.bind(target);
+    },
+  });
+
   const currentSecrets = () => {
     const basicCredential = installationToken
       ? Buffer.from(`x-access-token:${installationToken}`, 'utf8').toString('base64')
@@ -203,7 +261,7 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
   };
 
   const report = (step, status, options = {}) => reportStep({
-    client,
+    client: retryClient,
     job,
     step,
     status,
@@ -248,7 +306,7 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
 
   // 1. Acknowledge job start. A lost lease here means discard silently.
   try {
-    await client.startJob(jobId, leaseToken);
+    await retryClient.startJob(jobId, leaseToken);
   } catch (error) {
     if (error instanceof LeaseLostError) {
       leaseLost = true;
@@ -337,7 +395,7 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
 
   const reportFailure = async (failure) => {
     try {
-      await client.failJob(jobId, {
+      await retryClient.failJob(jobId, {
         lease_token: leaseToken,
         code: failure.code,
         message: failure.message,
@@ -509,7 +567,7 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     if (typeof deps.afterBuild === 'function') {
       const afterResult = await deps.afterBuild({
         job,
-        client,
+        client: retryClient,
         workspace: workspacePath,
         token: installationToken,
         buildResult,
@@ -532,7 +590,7 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
       const pushFlow = typeof deps.pushImage === 'function' ? deps.pushImage : pushAndComplete;
       const pushResult = await pushFlow({
         job,
-        client,
+        client: retryClient,
         workspace: workspacePath,
         token: installationToken,
         buildResult,
