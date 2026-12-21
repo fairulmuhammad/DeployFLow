@@ -400,8 +400,8 @@ From blueprint §14, plus local additions:
 - DF-032 observability on `feat/DF-032-observability`: JSON stderr logs + `request_id`
   log context (terminable clearing), worker log binding (`worker_id`/`job_id`/`deployment_id`),
   token-gated scrape-time `/metrics`, `horizon:snapshot` + long-wait warning, `infrastructure/monitoring/`
-  (9 alert rules; Prometheus+Grafana in `docker-compose.monitoring.yml`, ADR-023 **Proposed** pending
-  owner ratification). Staged drill executed (bearer scrape `up`, rules ok, dashboard provisioned).
+  (9 alert rules; Prometheus+Grafana in `docker-compose.monitoring.yml`, ADR-023 **Accepted** 2026-12-21).
+  Staged drill executed (bearer scrape `up`, rules ok, dashboard provisioned).
   Gate: PHP **314 passed** incl. Security, workers **162 + 167**. Handoff: `docs/agents/DF-032-step-by-step.md`.
 - DF-033 security review on `feat/DF-033-security-review`: SEC-13 surface sweep, SEC-15
   straddle characterization (accepted limitation), SEC-18 explicit tag case, SEC-20 live CSRF smoke
