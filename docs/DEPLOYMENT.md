@@ -43,8 +43,11 @@ PR → CI (lint, analyse, unit, feature, security, frontend, compose config)
    → tag release, publish notes
 ```
 
-Workflow files (blueprint §8.2): `ci.yml`, `security.yml`, `build-control-plane.yml`, `release.yml`,
-`dependency-review.yml`. Pin third-party actions by full SHA.
+Workflow files (blueprint §8.2): `ci.yml`, `security.yml`, `release.yml` (DF-034: on `v*.*.*` tags it
+builds and pushes the three images to GHCR with semver + SHA tags, SBOM/provenance attestations, and a
+post-push Trivy gate; `workflow_dispatch` builds without pushing). `build-control-plane.yml` and
+`dependency-review.yml` from the blueprint remain unbuilt (tracked in `docs/agents/M8-plan.md`).
+Pin third-party actions by full SHA.
 
 ---
 
