@@ -736,8 +736,8 @@ it('rejects creation without a usable Idempotency-Key with 422 IDEMPOTENCY_KEY_M
         ->assertStatus(422)
         ->assertJsonPath('error.code', 'IDEMPOTENCY_KEY_MISSING');
 
-    // Oversized key (>255 chars) is also rejected with the same code
-    // (pinned DF-026 review M1) rather than truncated.
+    // Oversized key (>128 chars, the column limit — DF-030) is also
+    // rejected with the same code rather than truncated.
     $this->actingAs($owner)
         ->withHeader('Idempotency-Key', str_repeat('k', 256))
         ->postJson(route('deployments.store', ['environment' => $staging->getKey()]), [
@@ -749,6 +749,29 @@ it('rejects creation without a usable Idempotency-Key with 422 IDEMPOTENCY_KEY_M
     useTenant($organization);
 
     expect(Deployment::query()->count())->toBe(0);
+});
+
+it('accepts a 128-char Idempotency-Key and rejects 129 chars (DF-030 boundary)', function (): void {
+    [$owner, $organization, , $staging] = history026Context();
+
+    $this->actingAs($owner)
+        ->withHeader('Idempotency-Key', str_repeat('k', 128))
+        ->postJson(route('deployments.store', ['environment' => $staging->getKey()]), [
+            'commit_sha' => str_repeat('a', 40),
+        ])
+        ->assertStatus(202);
+
+    $this->actingAs($owner)
+        ->withHeader('Idempotency-Key', str_repeat('k', 129))
+        ->postJson(route('deployments.store', ['environment' => $staging->getKey()]), [
+            'commit_sha' => str_repeat('a', 40),
+        ])
+        ->assertStatus(422)
+        ->assertJsonPath('error.code', 'IDEMPOTENCY_KEY_MISSING');
+
+    useTenant($organization);
+
+    expect(Deployment::query()->count())->toBe(1);
 });
 
 it('normalizes an uppercase commit_sha to lowercase and validates branch as a git ref', function (): void {

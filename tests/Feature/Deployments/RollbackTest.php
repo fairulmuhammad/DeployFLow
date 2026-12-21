@@ -645,6 +645,41 @@ it('replays a rollback create with the same idempotency key and target, and reje
     ])))->toThrow(IdempotencyKeyReused::class);
 });
 
+it('replays an unpinned keyed rollback after activation changes the default target (DF-030)', function (): void {
+    // Default-target resolution at replay time would pick the
+    // rollback's own (newest) release after activation and break
+    // replay identity; the stored target must be used instead.
+    [$owner, $organization, $application, $staging] = rb028Context();
+    [$a, $b, $releaseA, $releaseB] = rb028History($organization, $application, $staging);
+    $action = app(CreateDeployment::class);
+
+    $data = rb028Data($organization, $application, $staging, [
+        'sourceDeploymentId' => $b->getKey(),
+        'idempotencyKey' => 'rb028-unpinned-1',
+    ]);
+
+    $first = $action->execute($data);
+
+    expect($first->replayed)->toBeFalse()
+        ->and($first->targetReleaseId)->toBe($releaseA->getKey());
+
+    // Simulate activation: the rollback deployment now owns the most
+    // recent release. Status is irrelevant to default resolution
+    // (it orders by activated_at); Inactive avoids the
+    // one-active-release-per-environment partial unique.
+    rb028Release($organization, $staging, $first->deployment, ReleaseSlot::Green, ReleaseStatus::Inactive, CarbonImmutable::now());
+
+    $second = $action->execute($data);
+
+    expect($second->replayed)->toBeTrue()
+        ->and($second->deployment->id)->toBe($first->deployment->id)
+        ->and($second->targetReleaseId)->toBe($releaseA->getKey());
+
+    useTenant($organization);
+
+    expect(Deployment::query()->where('trigger_type', DeploymentTrigger::Rollback->value)->count())->toBe(1);
+});
+
 it('derives ROLLBACK_FAILED for a failed rollback job while preserving step evidence (FT-17)', function (): void {
     [$owner, $organization, $application, $staging] = rb028Context();
     [$a, $b, $releaseA, $releaseB] = rb028History($organization, $application, $staging);

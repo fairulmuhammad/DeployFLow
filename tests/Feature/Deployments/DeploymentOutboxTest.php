@@ -453,3 +453,184 @@ it('claim skips and cancels jobs whose deployment has cancellation requested (re
         ->and($job->fresh()->status)->toBe(WorkerJobStatus::Cancelled)
         ->and($otherJob->fresh()->status)->toBe(WorkerJobStatus::Leased);
 });
+
+it('HandleDeploymentQueued dedupes redelivery when outbox id is null (DF-030, FT-13)', function (): void {
+    $deployment = df021Deployment();
+    $builder = app(BuildJobPayloadBuilder::class);
+
+    // First delivery carries no outbox id (builder stores ''), the
+    // redelivery with null must still be a no-op — previously the
+    // "" === null comparison missed and created a second job.
+    (new HandleDeploymentQueued($deployment->id))->handle($builder);
+    (new HandleDeploymentQueued($deployment->id))->handle($builder);
+
+    // And a later redelivery that DOES carry an id must not duplicate
+    // either: deployment.queued fires exactly once per deployment.
+    (new HandleDeploymentQueued($deployment->id, (string) Str::uuid7()))->handle($builder);
+
+    expect(WorkerJob::query()->where('deployment_id', $deployment->id)->count())->toBe(1);
+});
+
+it('HandleDeploymentCancelRequested redelivery transitions exactly once (DF-030, FT-13)', function (): void {
+    $deployment = df021Deployment([
+        'status' => DeploymentStatus::Deploying,
+        'cancellation_requested_at' => CarbonImmutable::now(),
+    ]);
+    WorkerJob::factory()->deployJob()->create(['deployment_id' => $deployment->id]);
+
+    $consumer = new HandleDeploymentCancelRequested($deployment->id, (string) Str::uuid7(), $deployment->organization_id);
+    $consumer->handle(app(DeploymentStateMachine::class));
+    $firstFinishedAt = $deployment->fresh()->finished_at;
+
+    $consumer->handle(app(DeploymentStateMachine::class));
+
+    expect($deployment->fresh()->status)->toBe(DeploymentStatus::Cancelled)
+        ->and($deployment->fresh()->finished_at)->toEqual($firstFinishedAt)
+        ->and(DB::table('deployment_events')->where('deployment_id', $deployment->id)
+            ->where('message', 'deploying → cancelled')->count())->toBe(1);
+});
+
+it('outbox relay crash after dispatch replays to exactly one side effect (DF-030, FT-19)', function (): void {
+    // Two deployments, one queued row each, in a single relay batch.
+    // The second row closing the batch makes the relay transaction's
+    // rollback observable: the FIRST row's dispatched-mark must also
+    // roll back when the second dispatch crashes — not explainable
+    // by "update never ran".
+    $deployments = [df021Deployment(), df021Deployment()];
+    $now = CarbonImmutable::now();
+    $ids = [(string) Str::uuid7(), (string) Str::uuid7()];
+
+    foreach ($deployments as $index => $deployment) {
+        DB::table('outbox_messages')->insert([
+            'id' => $ids[$index],
+            'aggregate_type' => 'Deployment',
+            'aggregate_id' => $deployment->id,
+            'event_type' => 'deployment.queued',
+            'payload' => json_encode(['deployment_id' => $deployment->id, 'organization_id' => $deployment->organization_id], JSON_THROW_ON_ERROR),
+            'status' => 'pending',
+            'attempts' => 0,
+            'available_at' => $now,
+            'created_at' => $now->addSeconds($index),
+            'updated_at' => $now,
+        ]);
+    }
+
+    // Crash after publishing the SECOND job, before marking dispatched:
+    // the whole relay transaction rolls back.
+    $crashing = new Df030RecordingDispatcher(crashOnCall: 2);
+
+    try {
+        (new OutboxRelay($crashing))->relayPending();
+        $this->fail('expected the injected crash to propagate');
+    } catch (RuntimeException) {
+        // expected
+    }
+
+    foreach ($ids as $outboxId) {
+        expect(DB::table('outbox_messages')->where('id', $outboxId)->value('status'))->toBe('pending');
+    }
+
+    expect($crashing->dispatched)->toHaveCount(2);
+
+    // Next relay run redispatches both outbox ids; every published
+    // delivery is handled, but the consumer dedupes (FT-13).
+    $recording = new Df030RecordingDispatcher;
+    expect((new OutboxRelay($recording))->relayPending())->toBe(2)
+        ->and($recording->dispatched)->toHaveCount(2);
+
+    foreach ($ids as $outboxId) {
+        expect(DB::table('outbox_messages')->where('id', $outboxId)->value('status'))->toBe('dispatched');
+    }
+
+    $published = array_merge($crashing->dispatched, $recording->dispatched);
+
+    foreach ($published as $job) {
+        if (! $job instanceof HandleDeploymentQueued) {
+            throw new UnexpectedValueException('Relay published an unexpected job type.');
+        }
+
+        $job->handle(app(BuildJobPayloadBuilder::class));
+    }
+
+    foreach ($deployments as $deployment) {
+        // DB::table: the two deployments belong to different tenants
+        // and WorkerJob::query() is tenant-scoped to the last handled.
+        expect(DB::table('worker_jobs')->where('deployment_id', $deployment->id)->count())->toBe(1);
+    }
+});
+
+/**
+ * Recording Dispatcher for FT-19: captures published jobs and
+ * optionally crashes (throws) after publishing, simulating a relay
+ * process dying between dispatch and the dispatched mark.
+ */
+final class Df030RecordingDispatcher implements Dispatcher
+{
+    /**
+     * @var array<int, object>
+     */
+    public array $dispatched = [];
+
+    private int $calls = 0;
+
+    public function __construct(
+        private readonly ?int $crashOnCall = null,
+    ) {}
+
+    public function dispatch($job, $handler = null)
+    {
+        $this->dispatched[] = $job;
+        $this->calls++;
+
+        if ($this->crashOnCall !== null && $this->calls >= $this->crashOnCall) {
+            throw new RuntimeException('Simulated relay crash after publish.');
+        }
+
+        return null;
+    }
+
+    public function dispatchNow($job, $handler = null)
+    {
+        return $this->dispatch($job, $handler);
+    }
+
+    public function dispatchAfterResponse($job, $handler = null)
+    {
+        $this->dispatch($job, $handler);
+    }
+
+    public function dispatchSync($job, $handler = null)
+    {
+        return $job;
+    }
+
+    public function dispatchToQueue($job, $queue = null)
+    {
+        return $this->dispatch($job);
+    }
+
+    public function chain($jobs = null)
+    {
+        return $this;
+    }
+
+    public function hasCommandHandler($command)
+    {
+        return false;
+    }
+
+    public function getCommandHandler($command)
+    {
+        return null;
+    }
+
+    public function pipeThrough(array $pipes)
+    {
+        return $this;
+    }
+
+    public function map(array $map)
+    {
+        return $this;
+    }
+}

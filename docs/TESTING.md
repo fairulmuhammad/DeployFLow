@@ -115,8 +115,8 @@ Rules: no test hits the public internet. Fixtures are checked in and contain no 
 | SEC-05 | Invalid webhook signature | 401, no row created |
 | SEC-06 | Duplicate webhook delivery | one row, one deployment max |
 | SEC-07 | Webhook for another installation/repo | ignored, no deployment |
-| SEC-08 | Duplicate deployment request (same key) | one deployment, 202 replay |
-| SEC-09 | Same key, different body | 409 |
+| SEC-08 | Duplicate deployment request (same key) | one deployment, 202 replay (`Feature\Deployments\DeploymentIdempotencyTest`: hash replay, per-environment scope, concurrent-insert raced re-check via forked processes) |
+| SEC-09 | Same key, different body | 409 (`DeploymentIdempotencyTest`: hash mismatch + legacy field-equality fallback; `DeploymentHistoryTest` HTTP 409) |
 | SEC-10 | Expired worker lease | rejected, job recoverable |
 | SEC-11 | Replayed worker request | 401 (nonce) |
 | SEC-12 | Worker acts on a job it does not hold | 409/403 |
@@ -150,14 +150,14 @@ the release state, and that no orphan container/job is left behind.
 | FT-10 | Traffic switch failure | `TRAFFIC_SWITCH_FAILED`, previous route restored |
 | FT-11 | Worker crash mid-build | lease expires, requeue if attempts remain, else `WORKER_LOST` |
 | FT-12 | Agent disconnect after switch | completion retried, release reconciled to green |
-| FT-13 | Duplicate queue delivery | handler idempotent, one transition |
+| FT-13 | Duplicate queue delivery | handler idempotent, one transition (`Feature\Deployments\DeploymentOutboxTest`: Queued incl. null-outbox-id redelivery, DeployRequested, CancelRequested) |
 | FT-14 | Cancel during build | steps stopped, `cancelled`, workspace cleaned |
 | FT-15 | Cancel after activation | 409, release unchanged |
 | FT-16 | Rollback target invalid | 422, active release unchanged |
 | FT-17 | Rollback health failure | `ROLLBACK_FAILED`, current release still serving |
 | FT-18 | Database unavailable during callback | worker retries, eventual idempotent success |
-| FT-19 | Outbox relay crash after dispatch | consumer dedupes, one side effect |
-| FT-20 | Two concurrent deployments, same environment | one accepted, one `409` |
+| FT-19 | Outbox relay crash after dispatch | consumer dedupes, one side effect (`DeploymentOutboxTest`: crashing dispatcher → tx rollback → redispatch → one worker job) |
+| FT-20 | Two concurrent deployments, same environment | one accepted, one `409` (`DeploymentIdempotencyTest`: forked-process race + held row-lock proof; sequential HTTP 409 in `DeploymentHistoryTest`) |
 
 Concurrency tests use real transactions (`RefreshDatabase` with parallel connections where possible) or explicit
 `DB::transaction` + row locks; never `sleep()` to "probably" avoid a race.

@@ -7,8 +7,9 @@ namespace App\Domain\Deployments\Exceptions;
 use RuntimeException;
 
 /**
- * The Idempotency-Key header is absent, empty, or longer than 255
- * characters (docs/ERROR-CODES.md IDEMPOTENCY_KEY_MISSING, I-8).
+ * The Idempotency-Key header is absent, empty, or longer than 128
+ * characters (docs/ERROR-CODES.md IDEMPOTENCY_KEY_MISSING, I-8; the
+ * 128 limit matches the deployments.idempotency_key column, DF-030).
  * Manual deployment creation always requires a usable key so a
  * retry can never create a duplicate deployment (DF-026 review M1).
  * Rendered centrally as 422.
