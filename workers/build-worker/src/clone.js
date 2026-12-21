@@ -176,25 +176,32 @@ export async function cloneAtCommit(options) {
 
   const validated = validateSource(source);
 
-  if (typeof token !== 'string' || token.length === 0) {
+  // DF-034: anonymous fallback ONLY when the operator explicitly opted in
+  // via token === null (GIT_PUBLIC_CLONE). A present-but-empty/failed token
+  // still fails closed as GIT_AUTH_FAILED; the fallback never injects a
+  // credential header and only works for public repositories (git itself
+  // enforces that — private repos return 404, mapped below).
+  const anonymous = token === null;
+  if (!anonymous && (typeof token !== 'string' || token.length === 0)) {
     throw new CloneError('GIT_AUTH_FAILED', 'GitHub installation token is unavailable.', { retriable: false });
   }
 
   const runFn = typeof run === 'function' ? run : runCommand;
   const maxRetries = Number.isInteger(retries) && retries >= 0 ? retries : DEFAULT_RETRIES;
   const delays = Array.isArray(backoffMs) && backoffMs.length > 0 ? backoffMs : DEFAULT_BACKOFF_MS;
-  const basicCredential = Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
   const remoteUrl = `https://github.com/${validated.repository}.git`;
   const env = gitEnv();
   // Only the network-touching fetch receives the credential, through the git
   // child's environment (not argv). Local commands (init/remote/checkout/
-  // rev-parse) never see it.
-  const networkEnv = {
-    ...env,
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: 'http.https://github.com/.extraHeader',
-    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basicCredential}`,
-  };
+  // rev-parse) never see it. Anonymous mode sends no credential at all.
+  const networkEnv = anonymous
+    ? env
+    : {
+      ...env,
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'http.https://github.com/.extraHeader',
+      GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64')}`,
+    };
 
   // Output callbacks must never break the clone lifecycle; the caller's
   // handler (log streaming, DF-020) redacts before upload.

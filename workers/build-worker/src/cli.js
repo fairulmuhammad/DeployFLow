@@ -100,10 +100,25 @@ export function createRuntime(config, options = {}) {
     base: { worker_id: config.workerId, worker_type: 'build' },
   });
 
-  const tokenProvider = createGitHubTokenProvider({
-    appId: config.githubAppId,
-    privateKeyPath: config.githubAppPrivateKeyPath,
-  });
+  let tokenProvider;
+  try {
+    tokenProvider = createGitHubTokenProvider({
+      appId: config.githubAppId,
+      privateKeyPath: config.githubAppPrivateKeyPath,
+    });
+  } catch (error) {
+    // DF-034: GIT_PUBLIC_CLONE=true (validated in config.js) permits
+    // anonymous cloning of public repos without an App key — staging /
+    // rehearsal only. The sentinel provider always throws, and the
+    // runner's anonymous fallback catches it (allowAnonymous).
+    if (config.gitPublicClone !== true) throw error;
+    tokenProvider = {
+      allowAnonymous: true,
+      async getInstallationToken() {
+        throw new Error('Anonymous public clone mode (GIT_PUBLIC_CLONE=true).');
+      },
+    };
+  }
 
   const client = new WorkerClient({
     baseUrl: config.controlPlaneUrl,

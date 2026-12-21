@@ -276,9 +276,14 @@ export function loadConfig(env = process.env) {
   }
 
   // --- GitHub App credentials -------------------------------------------
+  // DF-034: GIT_PUBLIC_CLONE=true opts into anonymous cloning of PUBLIC
+  // repositories only (staging rehearsals without an App key). Default
+  // (unset) keeps the fail-closed App requirement. The flag is read in
+  // cli.js too; keep both in sync.
+  const publicClone = env.GIT_PUBLIC_CLONE === 'true';
   const githubAppId = typeof env.GITHUB_APP_ID === 'string' ? env.GITHUB_APP_ID.trim() : '';
   if (githubAppId === '') {
-    errors.push('GITHUB_APP_ID is required.');
+    if (!publicClone) errors.push('GITHUB_APP_ID is required.');
   } else if (!/^[1-9][0-9]*$/.test(githubAppId)) {
     errors.push('GITHUB_APP_ID must be a positive integer.');
   }
@@ -288,7 +293,7 @@ export function loadConfig(env = process.env) {
     ? env.GITHUB_APP_PRIVATE_KEY_PATH.trim()
     : '';
   if (rawPrivateKeyPath === '') {
-    errors.push('GITHUB_APP_PRIVATE_KEY_PATH is required.');
+    if (!publicClone) errors.push('GITHUB_APP_PRIVATE_KEY_PATH is required.');
   } else if (/[\x00-\x1f\x7f]/.test(rawPrivateKeyPath)) {
     errors.push('GITHUB_APP_PRIVATE_KEY_PATH must not contain control characters.');
   } else {
@@ -395,6 +400,7 @@ export function loadConfig(env = process.env) {
     workspaceRoot,
     githubAppId,
     githubAppPrivateKeyPath,
+    gitPublicClone: publicClone,
     buildkitHost,
     registryHost,
     registryPushHost,
