@@ -1250,3 +1250,22 @@ test('DF-025 strictness: non-blue_green strategy -> INTERNAL_ERROR at pull', asy
   assert.equal(outcome.failure.step, 'pull');
   assert.equal(docker.pullCalls.length, 0);
 });
+
+test('DF-032: job-scoped log lines carry job_id and deployment_id', async () => {
+  const docker = new FakeDockerRuntime({ failures: { pull: new Error('registry unreachable') } });
+  const { deps, logLines } = makeDeps({ docker });
+  const client = new FakeClient();
+  const job = makeJob();
+
+  const outcome = await runJob({ job, client, config: BASE_CONFIG, deps });
+
+  assert.equal(outcome.status, 'failed');
+  const parsed = logLines.map((line) => {
+    try { return JSON.parse(line); } catch { return null; }
+  }).filter(Boolean);
+  const failedLine = parsed.find((entry) => entry.msg === 'job_failed');
+
+  assert.ok(failedLine, 'job_failed line emitted');
+  assert.equal(failedLine.job_id, job.job_id);
+  assert.equal(failedLine.deployment_id, job.deployment_id);
+});

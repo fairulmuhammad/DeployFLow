@@ -83,6 +83,15 @@ return [
         'chunk_max_bytes' => (int) env('LOG_CHUNK_MAX_BYTES', 65536),
     ],
 
+    // DF-032: Prometheus exposition at GET /metrics. Disabled unless
+    // METRICS_ENABLED; when a token is configured it is required
+    // (Bearer), and enabled-without-token serves only in `local`
+    // (fail-closed elsewhere). Token value is never serialized.
+    'metrics' => [
+        'enabled' => filter_var(env('METRICS_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'token' => env('METRICS_TOKEN'),
+    ],
+
     'github' => [
         'app_id' => env('GITHUB_APP_ID'),
         'client_id' => env('GITHUB_APP_CLIENT_ID'),

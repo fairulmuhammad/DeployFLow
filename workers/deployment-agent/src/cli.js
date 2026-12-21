@@ -100,6 +100,8 @@ export function createRuntime(config, options = {}) {
   const log = createLogger({
     stream: options.stream,
     secrets: [config.workerSecret, ...registrySecrets(config)],
+    // DF-032: every worker log line carries worker identity.
+    base: { worker_id: config.workerId, worker_type: 'deploy' },
   });
 
   const client = new WorkerClient({

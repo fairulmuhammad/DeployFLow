@@ -328,6 +328,13 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   never definitive 4xx), FT-05/08/09/12 worker clause tests, FT-15/16 release-unchanged assertions,
   FT-16 matrix reconciled (tenant-safe 404/409), `workerWithCredential()` extracted to `Pest.php`.
   Exit: FT-01…20 each have automated evidence (`TESTING.md` §7). See `docs/agents/DF-031-step-by-step.md`.
+- DF-032 observability (M7, on `feat/DF-032-observability`): JSON stderr logs + `request_id` log
+  context, worker `base`/`child` log binding (`worker_id`/`job_id`/`deployment_id`), scrape-time
+  Prometheus `/metrics` (token-gated, fail-closed; queue depth, deployment counts/failures/duration
+  histogram, heartbeat age, outbox pending age, failed jobs), `horizon:snapshot` scheduled +
+  `LongWaitDetected` structured warning, `infrastructure/monitoring/` (9 alert rules, Prometheus +
+  Grafana under `--profile monitoring`, dashboard JSON), staged drill executed.
+  Exit: metric assertions in tests; drill output recorded. See `docs/agents/DF-032-step-by-step.md`.
 
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.

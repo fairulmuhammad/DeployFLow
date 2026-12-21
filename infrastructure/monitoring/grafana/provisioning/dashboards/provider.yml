@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: deployflow
+    orgId: 1
+    folder: DeployFlow
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

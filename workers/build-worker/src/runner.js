@@ -117,7 +117,7 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
   const runFn = typeof deps.run === 'function' ? deps.run : runCommand;
   const sleepFn = typeof deps.sleep === 'function' ? deps.sleep : defaultSleep;
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
-  const log = deps.log ?? createLogger({
+  const baseLog = deps.log ?? createLogger({
     secrets: [config?.workerSecret, ...registrySecrets(config)].filter(Boolean),
   });
   const createWorkspaceFn = typeof deps.createWorkspace === 'function' ? deps.createWorkspace : createWorkspace;
@@ -138,6 +138,11 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
 
   const jobId = job.job_id;
   const leaseToken = job.lease_token;
+
+  // DF-032: job-scoped log lines carry job_id + deployment_id.
+  const log = typeof baseLog.child === 'function'
+    ? baseLog.child({ job_id: jobId, deployment_id: job.deployment_id ?? null })
+    : baseLog;
 
   let leaseLost = false;
   let cancelled = false;

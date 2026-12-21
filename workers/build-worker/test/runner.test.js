@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runJob, runOnce, runLoop } from '../src/runner.js';
+import { createLogger } from '../src/logger.js';
 import { HttpError, LeaseLostError } from '../src/http-client.js';
 import { BuildError, CancelledError, CloneError } from '../src/errors.js';
 
@@ -1530,5 +1531,37 @@ test('log streaming: job.attempt=2 offsets upload sequences by the attempt strid
       [1_000_000],
       'attempt 2 starts at 1 x SEQUENCE_STRIDE, never colliding with attempt 1',
     );
+  });
+});
+
+test('DF-032: job-scoped log lines carry job_id and deployment_id', async () => {
+  await withWorkspaceRoot(async ({ config }) => {
+    const job = makeJob();
+    const lines = [];
+    const log = createLogger({ stream: { write: (chunk) => lines.push(String(chunk)) } });
+    const client = createFakeClient();
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: makeTokenProvider(),
+        log,
+        cloneAtCommit: async ({ source, workspace }) => ({ commitSha: source.commit_sha, repository: source.repository, workspace }),
+        buildImage: async () => { throw new BuildError('BUILD_FAILED', 'Build failed.'); },
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'failed');
+    const parsed = lines.map((line) => {
+      try { return JSON.parse(line); } catch { return null; }
+    }).filter(Boolean);
+    const failedLine = parsed.find((entry) => entry.msg === 'job_failed');
+
+    assert.ok(failedLine, 'job_failed line emitted');
+    assert.equal(failedLine.job_id, job.job_id);
+    assert.equal(failedLine.deployment_id, job.deployment_id);
   });
 });

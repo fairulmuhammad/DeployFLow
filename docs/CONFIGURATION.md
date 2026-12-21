@@ -160,7 +160,8 @@ chosen registry driver pushes to GHCR with installation tokens (verify in DF-009
 | `RATE_LIMIT_DEPLOYMENTS_PER_MINUTE` | `10` | | | per environment |
 | `RATE_LIMIT_WEBHOOKS_PER_MINUTE` | `200` | | | per installation |
 | `RATE_LIMIT_INTERNAL_PER_MINUTE` | `600` | | | per worker |
-| `METRICS_ENABLED` | `true` | | | Prometheus endpoint on the internal port only |
+| `METRICS_ENABLED` | `false` | | | `GET /metrics` Prometheus text (DF-032); serves only with a valid token below |
+| `METRICS_TOKEN` | — | S | | Bearer token, minimum 16 chars, always required when metrics are enabled (fail-closed 404 otherwise) |
 | `SENTRY_DSN` | — | S | | optional; scrub secrets before send |
 
 ---

@@ -14,12 +14,33 @@ use App\Http\Controllers\GitHubIntegrationController;
 use App\Http\Controllers\GitHubWebhookController;
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\HomeController;
+use App\Http\Controllers\Observability\MetricsController;
+use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\ResolveOrganization;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 Route::get('/', HomeController::class)->name('home');
 
 // Infrastructure readiness (database + Redis). Liveness stays on the framework's `/up` route.
 Route::get('/healthz', HealthController::class)->name('healthz');
+
+// Prometheus metrics (DF-032). Gated inside the controller:
+// deployflow.metrics.enabled + Bearer token (fail-closed). Kept out
+// of the session/Inertia/tenant middleware: a scrape every 15s must
+// not depend on (or pollute) the session store (DF-032 review).
+Route::get('/metrics', MetricsController::class)
+    ->withoutMiddleware([
+        StartSession::class,
+        ShareErrorsFromSession::class,
+        PreventRequestForgery::class,
+        HandleInertiaRequests::class,
+        ResolveOrganization::class,
+    ])
+    ->middleware('throttle:metrics')
+    ->name('metrics');
 
 // GitHub App webhooks (DF-010). Authentication is raw-body HMAC, not session/CSRF.
 Route::post('/webhooks/github', GitHubWebhookController::class)->name('webhooks.github');
