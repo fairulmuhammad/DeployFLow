@@ -27,8 +27,8 @@ final class HomeController extends Controller
     private static function currentMilestone(): array
     {
         return [
-            'id' => 'M7',
-            'name' => 'Security & reliability',
+            'id' => 'M8',
+            'name' => 'Release',
             'status' => 'in_progress',
         ];
     }
@@ -87,6 +87,12 @@ final class HomeController extends Controller
                 'id' => 'M7',
                 'name' => 'Security & reliability',
                 'detail' => 'Idempotency and failure-injection suites, observability, security review.',
+                'status' => 'done',
+            ],
+            [
+                'id' => 'M8',
+                'name' => 'Release',
+                'detail' => 'Control-plane release, staging/prod deploy, smoke tests and release notes.',
                 'status' => 'in_progress',
             ],
         ];
@@ -125,12 +131,30 @@ final class HomeController extends Controller
             [
                 'id' => 'DF-030',
                 'title' => 'End-to-end idempotency suite',
-                'status' => 'planned',
-                'note' => null,
+                'status' => 'done',
+                'note' => 'Local stack',
             ],
             [
                 'id' => 'DF-031',
                 'title' => 'Failure-injection suite (FT-01…20)',
+                'status' => 'done',
+                'note' => 'Local stack',
+            ],
+            [
+                'id' => 'DF-032',
+                'title' => 'Observability (logs, metrics, alerts)',
+                'status' => 'done',
+                'note' => 'Local stack',
+            ],
+            [
+                'id' => 'DF-033',
+                'title' => 'Security review (SEC-01…20)',
+                'status' => 'done',
+                'note' => 'Local stack',
+            ],
+            [
+                'id' => 'DF-034',
+                'title' => 'Release',
                 'status' => 'planned',
                 'note' => null,
             ],
@@ -143,8 +167,8 @@ final class HomeController extends Controller
     private static function nextSteps(): array
     {
         return [
-            'DF-030: end-to-end idempotency suite (SEC-08/09, FT-13/19/20).',
-            'Then DF-031 failure-injection suite (FT-01…20) and DF-032 observability.',
+            'Push the stacked DF-030…DF-033 branches and open the M7 PR stack (connectivity pending).',
+            'DF-034: staging + production deploy, smoke tests, release notes.',
         ];
     }
 }

@@ -3,11 +3,13 @@
 A self-hosted deployment control plane: connect a GitHub repository, build an immutable container image in an isolated
 worker, deploy it blue-green, verify health, and roll back to a previously verified release.
 
-> **Status:** M6 complete — the full pipeline runs end to end: GitHub App + webhooks, organizations/RBAC,
-> applications/environments/encrypted variables, isolated rootless builds pushed to a registry with verified
-> digests, leased workers, blue-green deployment with HTTP health gates and Traefik switching, build-log
-> capture/viewer, one-click rollback to a verified release, and in-app failure notifications. M7 (security &
-> reliability hardening) is next. See `docs/ROADMAP.md` and `docs/TASKS.md` §3 for the per-task record.
+> **Status:** M7 complete locally (stacked DF-030…DF-033 branches, PRs pending) — the full pipeline runs
+> end to end: GitHub App + webhooks, organizations/RBAC, applications/environments/encrypted variables,
+> isolated rootless builds pushed to a registry with verified digests, leased workers, blue-green
+> deployment with HTTP health gates and Traefik switching, build-log capture/viewer, one-click rollback
+> to a verified release, in-app failure notifications, and the M7 hardening set (end-to-end idempotency,
+> FT-01…20 failure-injection evidence, JSON logs + Prometheus metrics/alerts, SEC-01…20 security review
+> with completed audit coverage). M8 (release) is next. See `docs/ROADMAP.md` and `docs/TASKS.md` §3.
 
 ---
 
