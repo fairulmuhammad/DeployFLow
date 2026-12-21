@@ -206,10 +206,17 @@ it('requires a failure code to transition to failed', function (): void {
 });
 
 it('keeps terminal states immutable, including through fail()', function (DeploymentStatus $terminal): void {
+    // One captured instant for both stamps: capturing finished_at
+    // before the factory created_at crosses a second boundary and
+    // violates deployments_finished_after_created_check (CI flake
+    // found on DF-030 PR #36, fixed here deterministically).
+    $now = now();
+
     $deployment = Deployment::factory()->create([
         'status' => $terminal,
         'failure_code' => $terminal === DeploymentStatus::Failed ? 'BUILD_FAILED' : null,
-        'finished_at' => $terminal === DeploymentStatus::Failed ? now() : null,
+        'created_at' => $now,
+        'finished_at' => $terminal === DeploymentStatus::Failed ? $now : null,
     ]);
     useTenant(Organization::query()->findOrFail($deployment->organization_id));
 
