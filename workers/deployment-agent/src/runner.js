@@ -875,13 +875,19 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
         throw trafficFailed('Traffic activation failed.');
       }
       const serviceUrl = `http://${ipAddress}:${containerPort}`;
-      await writeTraefikConfigFn(traefikDir, environmentId, buildTraefikConfig({
+      const renderedConfig = buildTraefikConfig({
         routerName,
         publicHost,
         serviceUrl,
-      }));
+      });
+      await writeTraefikConfigFn(traefikDir, environmentId, renderedConfig);
       assertActive();
       await verifyRouteFn({
+        // DF-034: re-touch (rewrite) the config between verify
+        // retries so watcher-less bind mounts converge.
+        onRetry: async () => {
+          await writeTraefikConfigFn(traefikDir, environmentId, renderedConfig);
+        },
         traefikHost: typeof config?.traefikHost === 'string' && config.traefikHost !== ''
           ? config.traefikHost
           : 'traefik',
