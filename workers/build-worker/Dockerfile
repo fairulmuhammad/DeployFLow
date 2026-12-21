@@ -10,7 +10,7 @@
 # control-plane host (AGENTS.md I-1, WORKER-CONTRACTS §12).
 
 # buildctl client copied from the official rootless BuildKit image.
-FROM moby/buildkit:v0.17.1-rootless AS buildkit
+FROM moby/buildkit:v0.35.2-rootless AS buildkit
 
 FROM node:22-alpine AS runtime
 
