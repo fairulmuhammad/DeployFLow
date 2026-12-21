@@ -292,7 +292,7 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     : 900;
   const sleepFn = typeof deps.sleep === 'function' ? deps.sleep : defaultSleep;
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
-  const log = deps.log ?? createLogger({
+  const baseLog = deps.log ?? createLogger({
     secrets: [config?.workerSecret, ...registrySecrets(config)].filter(Boolean),
     // Env values are fetched after logger creation; re-read them per write
     // so later log lines redact values that did not exist at startup.
@@ -306,6 +306,11 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
 
   const jobId = job.job_id;
   const leaseToken = job.lease_token;
+
+  // DF-032: job-scoped log lines carry job_id + deployment_id.
+  const log = typeof baseLog.child === 'function'
+    ? baseLog.child({ job_id: jobId, deployment_id: job.deployment_id ?? null })
+    : baseLog;
 
   let leaseLost = false;
   let cancelled = false;
@@ -1122,7 +1127,9 @@ export async function runOnce({ client, config, deps = {}, signal } = {}) {
   if (job === null || job === undefined) {
     return { status: 'idle' };
   }
-  return runJob({ job, client, config, deps, signal });
+  const outcome = await runJob({ job, client, config, deps, signal });
+  // DF-032 review: carry deployment_id so loop-level finish logs correlate.
+  return { ...outcome, deployment_id: job.deployment_id ?? null };
 }
 
 /**
@@ -1155,6 +1162,7 @@ export async function runLoop({
       } else {
         log.info('job_run_finished', {
           job_id: outcome.job_id ?? null,
+          deployment_id: outcome.deployment_id ?? null,
           status: outcome.status,
           ...(outcome.failure ? { failure_code: outcome.failure.code, failure_step: outcome.failure.step } : {}),
         });

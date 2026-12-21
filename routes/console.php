@@ -35,3 +35,10 @@ Schedule::call(fn (PruneOldDeploymentLogs $prune): int => $prune->execute())
     ->name('logs:prune-retention')
     ->daily()
     ->withoutOverlapping();
+
+// DF-032: Horizon metrics snapshots (trend data for the Horizon UI;
+// without this the snapshot store stays empty).
+Schedule::command('horizon:snapshot')
+    ->name('horizon:snapshot')
+    ->everyFiveMinutes()
+    ->withoutOverlapping();

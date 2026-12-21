@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLogger } from '../src/logger.js';
-import { main, parseArgs } from '../src/cli.js';
+import { createRuntime, main, parseArgs } from '../src/cli.js';
 import { FakeDockerRuntime } from '../src/docker.js';
 import { ConfigError } from '../src/errors.js';
 
@@ -104,4 +104,19 @@ test('main --once with injected fakes heartbeats docker capabilities and claims 
   });
   assert.deepEqual(client.claims, [{ types: ['deploy', 'rollback'], capacity: 1 }]);
   assert.ok(!stream.text().includes('dfw_test_secret_value'));
+});
+
+test('DF-032: createRuntime logger binds worker_id and worker_type on every line', () => {
+  const stream = memoryStream();
+  const { log } = createRuntime({
+    workerId: UUID,
+    workerSecret: 'dfw_test_secret_value',
+    controlPlaneUrl: 'http://app:8000',
+  }, { stream });
+
+  log.info('df032-probe');
+
+  const line = JSON.parse(stream.text());
+  assert.equal(line.worker_id, UUID);
+  assert.equal(line.worker_type, 'deploy');
 });

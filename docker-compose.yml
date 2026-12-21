@@ -16,7 +16,7 @@ x-app-environment: &app-environment
   APP_DEBUG: ${APP_DEBUG:-true}
   APP_URL: ${APP_URL:-http://localhost:8000}
   APP_TIMEZONE: UTC
-  LOG_CHANNEL: ${LOG_CHANNEL:-stack}
+  LOG_CHANNEL: ${LOG_CHANNEL:-stderr}
   LOG_LEVEL: ${LOG_LEVEL:-debug}
   DB_CONNECTION: pgsql
   DB_HOST: postgres
@@ -51,7 +51,10 @@ x-app-environment: &app-environment
   HORIZON_PREFIX: ${HORIZON_PREFIX:-deployflow_horizon}
   PLATFORM_ADMIN_EMAILS: ${PLATFORM_ADMIN_EMAILS:-}
   FORCE_HTTPS: ${FORCE_HTTPS:-false}
-  METRICS_ENABLED: ${METRICS_ENABLED:-true}
+  # DF-032 review: metrics are OFF by default; enabling requires a
+  # >=16-char METRICS_TOKEN (endpoint 404s otherwise, fail-closed).
+  METRICS_ENABLED: ${METRICS_ENABLED:-false}
+  METRICS_TOKEN: ${METRICS_TOKEN:-}
 
 x-app-service: &app-service
   build:
@@ -347,6 +350,10 @@ services:
     logging: *default-logging
     networks:
       - deployflow
+
+  # DF-032: observability stack (Prometheus + Grafana) lives in
+  # docker-compose.monitoring.yml (separate override file) so the
+  # default stack never interpolates its required secrets.
 
   # One-shot migration runner (`make up` invokes it). Migrations use a
   # separate DDL role in production; the local stack keeps the same shape.

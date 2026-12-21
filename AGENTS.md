@@ -387,6 +387,22 @@ From blueprint §14, plus local additions:
   table + failure funnel (FailJob/reaper/CompleteJob, deduped per user+deployment, savepoint-isolated inserts),
   list/read endpoints + `notificationUnreadCount` shared prop, bell UI. Gate: NotificationTest **11 passed**,
   tsc/build clean. Handoff: `docs/agents/DF-029-step-by-step.md`.
+- M7 in progress. DF-030 idempotency on `feat/DF-030-idempotency` (stacked on `chore/smoke-fixes-docs`):
+  stored `request_hash` per ADR-016 (legacy field-equality fallback, unpinned-rollback replay pinned to
+  stored target), `Idempotency-Key` limit aligned to the 128-char column (was 255 → 500 bug),
+  `HandleDeploymentQueued` null-outbox dedupe, fork-based FT-20/SEC-08 concurrency + FT-19 crash injection.
+  Gate: Deployments+Workers **266 passed**, Pint/PHPStan clean. Handoff: `docs/agents/DF-030-step-by-step.md`.
+- M7 in progress. DF-031 failure injection on `feat/DF-031-failure-injection`: `tests/FailureInjection/`
+  (FT-03/04 integrated, FT-14 CP chain, FT-18 bogus-connection), FT-02 `deployment.failed` audit in all
+  three failure funnels, build-worker FT-18 callback retry, FT-05/08/09/12 worker clauses, FT-16 matrix
+  reconciled to tenant-safe 404/409. Gate: PHP **274 passed**, workers **160 + 165**. Handoff:
+  `docs/agents/DF-031-step-by-step.md`.
+- M7 in progress. DF-032 observability on `feat/DF-032-observability`: JSON stderr logs + `request_id`
+  log context (terminable clearing), worker log binding (`worker_id`/`job_id`/`deployment_id`),
+  token-gated scrape-time `/metrics`, `horizon:snapshot` + long-wait warning, `infrastructure/monitoring/`
+  (9 alert rules; Prometheus+Grafana in `docker-compose.monitoring.yml`, ADR-023 **Proposed** pending
+  owner ratification). Staged drill executed (bearer scrape `up`, rules ok, dashboard provisioned).
+  Gate: PHP **314 passed** incl. Security, workers **162 + 167**. Handoff: `docs/agents/DF-032-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

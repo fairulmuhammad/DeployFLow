@@ -16,6 +16,7 @@ use App\Domain\GitHub\Models\Repository;
 use App\Domain\GitHub\Policies\RepositoryPolicy;
 use App\Domain\Identity\Models\User;
 use App\Domain\Identity\Policies\UserPolicy;
+use App\Domain\Observability\Listeners\LogHorizonLongWait;
 use App\Domain\Organizations\Models\Organization;
 use App\Domain\Organizations\Models\OrganizationInvitation;
 use App\Domain\Organizations\Models\OrganizationMember;
@@ -48,10 +49,12 @@ use Illuminate\Contracts\Auth\Access\Gate as GateContract;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
+use Laravel\Horizon\Events\LongWaitDetected;
 use Symfony\Component\HttpFoundation\Response;
 
 class AppServiceProvider extends ServiceProvider
@@ -107,6 +110,13 @@ class AppServiceProvider extends ServiceProvider
         $this->configureRateLimiting();
         $this->registerPolicies();
         $this->bindRouteParameters();
+        $this->registerObservabilityListeners();
+    }
+
+    private function registerObservabilityListeners(): void
+    {
+        // DF-032: structured warning when Horizon detects a long queue wait.
+        Event::listen(LongWaitDetected::class, LogHorizonLongWait::class);
     }
 
     private function registerPolicies(): void
@@ -191,6 +201,11 @@ class AppServiceProvider extends ServiceProvider
         // keyed after worker.auth runs so the header cannot be spoofed.
         RateLimiter::for('worker-api', fn (Request $request): Limit => Limit::perMinute(600)
             ->by($this->workerKey($request)));
+
+        // Metrics scrapes (DF-032 review): generous for Prometheus
+        // (15s interval = 4/min) while bounding token-guessing cost.
+        RateLimiter::for('metrics', fn (Request $request): Limit => Limit::perMinute(60)
+            ->by((string) $request->ip()));
 
         // Log uploads get a separate, larger budget (DF-020 review F1): a
         // chatty build can emit many chunks per minute and must not starve

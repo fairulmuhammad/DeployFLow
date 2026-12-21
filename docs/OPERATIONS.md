@@ -41,7 +41,25 @@ copy-pasteable commands, explicit stop conditions.
 | Disk > 85% | High | chat |
 | Failed jobs > 0 for 15 min | Warning | chat |
 
-Alert rules live in `infrastructure/monitoring/` (created in DF-032). Every alert links to the matching runbook section.
+Alert rules live in `infrastructure/monitoring/rules.yml` (DF-032), scraped by the Prometheus in
+`docker-compose.monitoring.yml` (separate override file; start with
+`docker compose -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d prometheus grafana`
+after writing `infrastructure/monitoring/metrics-token` from `METRICS_TOKEN` and setting
+`GRAFANA_ADMIN_PASSWORD`); Grafana dashboard
+`infrastructure/monitoring/grafana/dashboards/deployflow-overview.json` is provisioned from the same
+file. NOTE: `docker compose down` stops the WHOLE project — stop only the drill stack with
+`--profile monitoring stop prometheus grafana` (same `-f` flags). Every alert links to the matching
+runbook section. Two §2 alerts have no exporter signal yet and are documented gaps in `rules.yml`
+(no fake rules): secret-exposure (log-based, RB-09) and disk > 85% (needs a host exporter).
+Application logs are structured JSON on stderr (DF-032) with `request_id` context on HTTP paths
+(cleared on terminate) and `job_id`/`deployment_id` context in worker logs; the
+`horizon.long_wait_detected` warning marks queue waits beyond Horizon's threshold.
+Staged drill (2026-12-21, Windows dev host, token-authenticated): `/metrics` 401 without bearer,
+200 with; Prometheus target `app:8000` health `up` (bearer file), all rules loaded `health: ok`,
+Grafana `DeployFlow Overview` + `prometheus` datasource provisioned (fresh volume). Screenshots are
+taken from a running profile at PR time. Existing Grafana volumes provisioned before the datasource
+`uid` was pinned need a reset (`docker volume rm` the grafana-data volume) — provisioning errors
+`data source not found` otherwise.
 
 ---
 

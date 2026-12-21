@@ -1,0 +1,80 @@
+{
+  "uid": "deployflow-overview",
+  "title": "DeployFlow Overview",
+  "description": "Control-plane signals from docs/OPERATIONS.md §1 (DF-032).",
+  "tags": ["deployflow"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "graph",
+      "title": "Queue depth by queue",
+      "description": "Healthy: < 100 and draining (OPERATIONS §1).",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "deployflow_queue_depth", "refId": "A", "legendFormat": "{{queue}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "graph",
+      "title": "Outbox pending + oldest age",
+      "description": "Healthy: pending age < 60s (OPERATIONS §1).",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "deployflow_outbox_pending", "refId": "A", "legendFormat": "pending" },
+        { "expr": "deployflow_outbox_oldest_pending_age_seconds", "refId": "B", "legendFormat": "oldest age (s)" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "graph",
+      "title": "Deployment success ratio (24h rate)",
+      "description": "Healthy: > 95% over 24h (OPERATIONS §1).",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "rate(deployflow_deployments_total{status=\"succeeded\"}[24h]) / clamp_min(rate(deployflow_deployments_total[24h]), 0.0001)", "refId": "A", "legendFormat": "succeeded ratio" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "graph",
+      "title": "Registry failures rate",
+      "description": "Healthy: 0 over 15m (OPERATIONS §1).",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum by (code) (rate(deployflow_registry_failures_total[15m]))", "refId": "A", "legendFormat": "{{code}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "graph",
+      "title": "Worker heartbeat age",
+      "description": "Healthy: < 60s per worker (OPERATIONS §1).",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "deployflow_worker_heartbeat_age_seconds", "refId": "A", "legendFormat": "{{worker}} ({{type}}/{{status}})" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "graph",
+      "title": "Deployment duration p95",
+      "description": "Bucketed histogram (60s..7200s) from finished deployments, last 30d. Instant-vector quantile: the series is a sliding-window snapshot, NOT a cumulative counter, so rate() must NOT be applied (DF-032 review).",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le) (deployflow_deployment_duration_seconds_bucket))", "refId": "A", "legendFormat": "p95 (instant snapshot)" }
+      ]
+    }
+  ]
+}

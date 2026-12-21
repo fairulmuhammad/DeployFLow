@@ -50,3 +50,6 @@ Homestead.yaml
 *.tar.gz
 *.zip
 /coverage
+
+# DF-032: Prometheus bearer token for /metrics (created from METRICS_TOKEN)
+/infrastructure/monitoring/metrics-token

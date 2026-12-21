@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { main, parseArgs } from '../src/cli.js';
+import { generateKeyPairSync } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRuntime, main, parseArgs } from '../src/cli.js';
 
 const VALID_ENV = {
   CONTROL_PLANE_URL: 'https://deployflow.internal',
@@ -100,4 +104,31 @@ test('main --once sends a worker heartbeat, runs once with injected deps, and cl
   assert.ok(log.entries.some((entry) => entry.msg === 'worker_once_finished' && entry.fields.status === 'idle'));
   assert.ok(log.entries.some((entry) => entry.msg === 'worker_stopped'));
   assert.ok(!JSON.stringify(log.entries).includes(VALID_ENV.WORKER_SECRET));
+});
+
+test('DF-032: createRuntime logger binds worker_id and worker_type on every line', () => {
+  const chunks = [];
+  // createRuntime eagerly builds the GitHub token provider, which
+  // reads the private key file; supply a throwaway RSA key.
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const keyPath = path.join(os.tmpdir(), `df032-test-key-${process.pid}.pem`);
+  fs.writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+
+  try {
+    const { log } = createRuntime({
+      workerId: VALID_ENV.WORKER_ID,
+      workerSecret: VALID_ENV.WORKER_SECRET,
+      controlPlaneUrl: VALID_ENV.CONTROL_PLANE_URL,
+      githubAppId: VALID_ENV.GITHUB_APP_ID,
+      githubAppPrivateKeyPath: keyPath,
+    }, { stream: { write: (chunk) => chunks.push(String(chunk)) } });
+
+    log.info('df032-probe');
+
+    const line = JSON.parse(chunks.join(''));
+    assert.equal(line.worker_id, VALID_ENV.WORKER_ID);
+    assert.equal(line.worker_type, 'build');
+  } finally {
+    fs.rmSync(keyPath, { force: true });
+  }
 });

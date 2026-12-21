@@ -1,0 +1,52 @@
+# DF-032 observability stack (Prometheus + Grafana) — separate override
+# file so the default stack never interpolates these services' required
+# secrets (DF-032 review). Start with:
+#
+#   printf %s "$METRICS_TOKEN" > infrastructure/monitoring/metrics-token
+#   METRICS_ENABLED=true METRICS_TOKEN=... GRAFANA_ADMIN_PASSWORD=... \
+#     docker compose -f docker-compose.yml -f docker-compose.monitoring.yml \
+#       --profile monitoring up -d prometheus grafana
+#
+# Ports bind to loopback only. Stop only these two with:
+#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml \
+#     --profile monitoring stop prometheus grafana
+# (plain `docker compose down` stops the WHOLE project.)
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.4.1
+    profiles: ["monitoring"]
+    restart: "no"
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/monitoring/rules.yml:/etc/prometheus/rules.yml:ro
+      - ./infrastructure/monitoring/metrics-token:/etc/prometheus/metrics-token:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    networks:
+      - deployflow
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: ["monitoring"]
+    restart: "no"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      # Required (no repo-known default credential, DF-032 review).
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD before starting the monitoring profile}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infrastructure/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - deployflow
+
+volumes:
+  prometheus-data:
+  grafana-data:

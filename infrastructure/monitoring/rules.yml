@@ -1,0 +1,92 @@
+# Alert rules transcribed from docs/OPERATIONS.md §2 (DF-032).
+# Every alert carries severity + the runbook section to follow.
+#
+# Deliberately NOT rules here (no exporter signal exists yet):
+# - "Secret exposure suspected" (Critical): log-based detection is a
+#   follow-up exporter; until then this stays a manual RB-09 action.
+# - "Disk > 85%" (High): needs a host/node exporter, out of stack.
+# The database-unavailable alert keys on series absence: when Postgres
+# is down the /metrics scrape itself fails, so the series disappears.
+groups:
+  - name: deployflow
+    rules:
+      - alert: DeployFlowApiUnavailable
+        expr: up{job="deployflow"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "DeployFlow control-plane API unavailable for 2m"
+          runbook: "docs/OPERATIONS.md §2 (page), §3 RB-05 procedure family"
+
+      - alert: DeployFlowDatabaseUnavailable
+        expr: absent(deployflow_deployments_total)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "DeployFlow metrics series absent — database (or app) unavailable"
+          runbook: "docs/OPERATIONS.md §3 RB-05"
+
+      - alert: WorkerHeartbeatMissing
+        expr: deployflow_worker_heartbeat_age_seconds > 300
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Worker {{ $labels.worker }} ({{ $labels.type }}) heartbeat older than 5m"
+          runbook: "docs/OPERATIONS.md §3 RB-01 (build) / RB-02 (agent)"
+
+      - alert: BuildWorkerUnavailable
+        expr: deployflow_worker_heartbeat_age_seconds{type="build"} > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No build worker heartbeat for 5m"
+          runbook: "docs/OPERATIONS.md §3 RB-01"
+
+      - alert: QueueBacklogGrowing
+        expr: deployflow_queue_depth > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queue {{ $labels.queue }} depth above 100 for 10m"
+          runbook: "docs/OPERATIONS.md §3 RB-03"
+
+      - alert: HealthCheckFailureSpike
+        expr: sum(rate(deployflow_deployment_failures_total{failure_code="HEALTH_CHECK_FAILED"}[10m])) > 0
+        for: 0m
+        labels:
+          severity: high
+        annotations:
+          summary: "Health-check failures occurring (10m window)"
+          runbook: "docs/OPERATIONS.md §3 RB-06"
+
+      - alert: RegistryFailuresRepeated
+        expr: sum(rate(deployflow_registry_failures_total[10m])) * 600 > 3
+        for: 0m
+        labels:
+          severity: high
+        annotations:
+          summary: "Repeated registry failures (more than 3 in 10m)"
+          runbook: "docs/OPERATIONS.md §3 RB-04"
+
+      - alert: OutboxPendingAgeHigh
+        expr: deployflow_outbox_oldest_pending_age_seconds > 300
+        for: 1m
+        labels:
+          severity: high
+        annotations:
+          summary: "Oldest pending outbox message older than 5m"
+          runbook: "docs/OPERATIONS.md §3 RB-03 (outbox relay check)"
+
+      - alert: FailedJobsIncreased
+        expr: increase(deployflow_failed_jobs_total[15m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Laravel queue jobs failed in the last 15m"
+          runbook: "docs/OPERATIONS.md §3 RB-03"

@@ -1,0 +1,20 @@
+# Prometheus scrape config for DeployFlow (DF-032).
+# The app exposes Prometheus text at GET /metrics, gated by
+# METRICS_ENABLED + a >=16-char METRICS_TOKEN (Bearer, always
+# required; DF-032 review). Write the token to
+# infrastructure/monitoring/metrics-token (gitignored) from the same
+# METRICS_TOKEN value given to the app before starting the profile:
+#   printf %s "$METRICS_TOKEN" > infrastructure/monitoring/metrics-token
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules.yml
+
+scrape_configs:
+  - job_name: deployflow
+    metrics_path: /metrics
+    bearer_token_file: /etc/prometheus/metrics-token
+    static_configs:
+      - targets: ["app:8000"]
