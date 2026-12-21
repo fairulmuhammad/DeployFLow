@@ -185,6 +185,7 @@ export async function removeTraefikConfig(dir, environmentId, deps = {}) {
  *   signal?: AbortSignal,
  *   fetchImpl?: typeof fetch,
  *   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>,
+ *   onRetry?: (attempt: number) => Promise<void> | void,
  * }} options
  * @returns {Promise<{ attempts: number, status: number }>}
  * @throws {DeployError} ROUTE_VERIFY_FAILED (retriable) on exhaustion
@@ -203,6 +204,7 @@ export async function verifyRoute(options) {
     signal,
     fetchImpl = globalThis.fetch,
     sleep = defaultSleep,
+    onRetry,
   } = options ?? {};
 
   const fetchFn = typeof fetchImpl === 'function' ? fetchImpl : globalThis.fetch;
@@ -265,6 +267,16 @@ export async function verifyRoute(options) {
     }
 
     if (attempt < totalAttempts - 1 && intervalMs > 0) {
+      // DF-034: give the caller a chance to re-touch the dynamic
+      // config between attempts (watchers on some bind mounts miss
+      // the initial rename; a rewrite generates a fresh event).
+      if (typeof onRetry === 'function') {
+        try {
+          await onRetry(attempt + 1);
+        } catch {
+          // Best-effort only; verification outcome stays authoritative.
+        }
+      }
       await sleepFn(intervalMs, signal);
       if (signal?.aborted) {
         throw new CancelledError('Job was cancelled.', { step: 'activate' });
