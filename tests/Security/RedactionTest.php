@@ -83,3 +83,30 @@ it('redacts nested structured context', function (): void {
         ->and($redacted['attempt'])->toBe(2)
         ->and($redacted['message'])->toContain(Redactor::MASK);
 });
+
+it('characterizes the chunk-straddle redaction gap (SEC-15 accepted limitation, DF-033)', function (): void {
+    // Accepted v1 limitation (docs/WORKER-CONTRACTS.md log section):
+    // redaction is per-chunk exact-value + shape matching, so a secret
+    // split exactly across a chunk boundary reassembles in plaintext.
+    // This characterization MUST fail if overlapping-window redaction
+    // is ever implemented — then update the contracts doc + this test.
+    $secret = 'straddle-secret-value-1234567890';
+    $half = intdiv(strlen($secret), 2);
+    $redactor = new Redactor;
+
+    $chunk1 = $redactor->redact('deploy output starts '.substr($secret, 0, $half), [$secret]);
+    $chunk2 = $redactor->redact(substr($secret, $half).' done', [$secret]);
+
+    expect($chunk1.$chunk2)->toContain($secret);
+
+    // Pattern-only path (what control-plane storage actually runs):
+    // a ghp_ token split across chunks matches no pattern in either
+    // half alone and reassembles in the stored stream.
+    $token = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+    $tokenHalf = intdiv(strlen($token), 2);
+
+    $patternChunk1 = $redactor->redact('out '.substr($token, 0, $tokenHalf));
+    $patternChunk2 = $redactor->redact(substr($token, $tokenHalf).' end');
+
+    expect($patternChunk1.$patternChunk2)->toContain($token);
+});

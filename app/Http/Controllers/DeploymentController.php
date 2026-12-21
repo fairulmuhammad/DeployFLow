@@ -176,7 +176,10 @@ final class DeploymentController extends Controller
     {
         $this->authorize('cancel', $deployment);
 
-        $result = $this->cancelDeployment->execute($deployment);
+        /** @var User $actor */
+        $actor = $request->user();
+
+        $result = $this->cancelDeployment->execute($deployment, $actor, $request);
 
         return response()->json([
             'data' => [

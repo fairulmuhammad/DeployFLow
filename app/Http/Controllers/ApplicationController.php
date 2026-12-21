@@ -97,6 +97,7 @@ final class ApplicationController extends Controller
                 healthCheckPath: (string) ($validated['health_check_path'] ?? '/health'),
                 healthCheckPort: isset($validated['health_check_port']) ? (int) $validated['health_check_port'] : null,
             ),
+            $request,
         );
 
         return redirect()
@@ -118,6 +119,9 @@ final class ApplicationController extends Controller
         $buildConfiguration = $request->input('build_configuration')
             ?? ($validated['build_configuration'] ?? $currentBuildConfiguration);
 
+        /** @var User $actor */
+        $actor = $request->user();
+
         $this->updateApplication->execute(
             $application,
             new UpdateApplicationData(
@@ -135,25 +139,33 @@ final class ApplicationController extends Controller
                     ? (isset($validated['health_check_port']) ? (int) $validated['health_check_port'] : null)
                     : $application->health_check_port,
             ),
+            $actor,
+            $request,
         );
 
         return back()->with('status', 'Application updated.');
     }
 
-    public function archive(Application $application): RedirectResponse
+    public function archive(Request $request, Application $application): RedirectResponse
     {
         $this->authorize('archive', $application);
 
-        $this->archiveApplication->execute($application);
+        /** @var User $actor */
+        $actor = $request->user();
+
+        $this->archiveApplication->execute($application, $actor, $request);
 
         return back()->with('status', 'Application archived.');
     }
 
-    public function restore(Application $application): RedirectResponse
+    public function restore(Request $request, Application $application): RedirectResponse
     {
         $this->authorize('restore', $application);
 
-        $this->restoreApplication->execute($application);
+        /** @var User $actor */
+        $actor = $request->user();
+
+        $this->restoreApplication->execute($application, $actor, $request);
 
         return back()->with('status', 'Application restored.');
     }

@@ -134,7 +134,7 @@ it('FT-14: HTTP cancel chains through heartbeat notification to a cancelled depl
     // a common real cancel window, no state-machine bypass.
     expect($deployment->fresh()->status)->toBe(DeploymentStatus::Cloning);
 
-    app(CancelDeployment::class)->execute($deployment);
+    app(CancelDeployment::class)->execute($deployment, null);
 
     expect($deployment->fresh()->status)->toBe(DeploymentStatus::Cloning)
         ->and($deployment->fresh()->cancellation_requested_at)->not->toBeNull();

@@ -31,4 +31,15 @@ enum AuditAction: string
     case DeploymentFailed = 'deployment.failed';
     case DeploymentCancellationRequested = 'deployment.cancellation_requested';
     case WorkerConfigAccess = 'worker.config_access';
+    // DF-033 audit-completion cases (SECURITY §14 gaps closed).
+    case ApplicationCreated = 'application.created';
+    case ApplicationUpdated = 'application.updated';
+    case ApplicationArchived = 'application.archived';
+    case ApplicationRestored = 'application.restored';
+    case EnvironmentCreated = 'environment.created';
+    case EnvironmentUpdated = 'environment.updated';
+    case AuthLoginSucceeded = 'auth.login_succeeded';
+    case AuthLoginFailed = 'auth.login_failed';
+    case WorkerRegistered = 'worker.registered';
+    case GitHubInstallationSuspended = 'github_installation.suspended';
 }

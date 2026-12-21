@@ -79,6 +79,12 @@ jobs:
       - name: Verify migrations
         run: php artisan migrate --force
 
+      # I-13 (DF-033): prove the newest migrations are reversible.
+      - name: Verify migrations roll back and re-apply
+        run: |
+          php artisan migrate:rollback --step=2 --force
+          php artisan migrate --force
+
       - name: Create test database
         run: |
           php -r '

@@ -335,6 +335,15 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   `LongWaitDetected` structured warning, `infrastructure/monitoring/` (9 alert rules, Prometheus +
   Grafana under `--profile monitoring`, dashboard JSON), staged drill executed.
   Exit: metric assertions in tests; drill output recorded. See `docs/agents/DF-032-step-by-step.md`.
+- DF-033 security review (M7, on `feat/DF-033-security-review`): SEC-13 surface sweep, SEC-15
+  straddle characterization, SEC-18 explicit tag case, SEC-20 live CSRF smoke (419 proven),
+  I-1 `ContainerSurfaceTest`, §14 audit completion (application/environment lifecycle, deployment
+  cancellation, installation suspend, login success/failure, worker registration; recorder now
+  org-nullable), CI migration rollback step, `SECURITY.md` §8 limitations + §16 real test paths.
+  Residuals: GitHub Actions SHA pinning (network-blocked, documented), Trivy CI-only evidence,
+  worker-revocation audit (no endpoint), admin-export audit (no exporter).
+  Exit: SEC-01…20 evidenced (SEC-20 live smoke; SEC-15 straddle accepted limitation). See
+  `docs/agents/DF-033-step-by-step.md`.
 
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.

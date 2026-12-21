@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 use App\Domain\Applications\Models\Application;
 use App\Domain\Audit\Models\AuditLog;
+use App\Domain\Deployments\Models\Deployment;
+use App\Domain\Deployments\Models\DeploymentLog;
 use App\Domain\Environments\Models\Environment;
 use App\Domain\GitHub\Models\GitHubInstallation;
 use App\Domain\GitHub\Models\Repository;
 use App\Domain\Identity\Models\User;
 use App\Domain\Organizations\Models\Organization;
 use App\Domain\Secrets\Models\EnvironmentVariable;
+use App\Infrastructure\Storage\FakeLogStore;
+use App\Infrastructure\Storage\LogStore;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Log;
@@ -293,4 +297,72 @@ it('rejects environment-derived build args when creating an application (SEC-14)
     expect((string) json_encode($response->json('error.details')))
         ->toContain('build_args')
         ->and(Application::query()->where('slug', 'acme-secrets-two')->exists())->toBeFalse();
+});
+
+it('keeps planted secrets out of deployment and application surfaces (SEC-13 sweep, DF-033)', function (): void {
+    [$user, $organization, $application, $environment] = secretExposureContext();
+
+    $secret = 'sweep-secret-value-a1b2c3-never-rendered';
+
+    $this->actingAs($user)->putJson(
+        route('variables.upsert', ['environment' => $environment->getKey()]),
+        ['variables' => [['key' => 'DATABASE_PASSWORD', 'value' => $secret, 'is_secret' => true]]],
+    )->assertOk()->assertDontSee($secret);
+
+    // Deployment creation response (202 JSON) never carries env values.
+    $created = $this->actingAs($user)
+        ->withHeader('Idempotency-Key', 'sec13-sweep-1')
+        ->postJson(route('deployments.store', ['environment' => $environment->getKey()]), [
+            'commit_sha' => str_repeat('a', 40),
+        ]);
+
+    $created->assertStatus(202)->assertDontSee($secret);
+
+    $deploymentId = (string) $created->json('data.id');
+
+    // Inertia surfaces: history, detail, application, home.
+    $this->actingAs($user)->get(
+        route('deployments.index', ['application' => $application->getKey()]),
+    )->assertOk()->assertDontSee($secret);
+
+    $this->actingAs($user)->get(
+        route('deployments.show', ['deployment' => $deploymentId]),
+    )->assertOk()->assertDontSee($secret);
+
+    $this->actingAs($user)->get(
+        route('applications.show', ['application' => $application->getKey()]),
+    )->assertOk()->assertDontSee($secret);
+
+    $this->actingAs($user)->get('/')->assertOk()->assertDontSee($secret);
+
+    // Logs list metadata endpoint (cursor API) also carries no values.
+    // (A deployment with zero chunks 404s by design, so seed one chunk.)
+    $fake = new FakeLogStore;
+    app()->instance(LogStore::class, $fake);
+
+    useTenant($organization);
+
+    $deployment = Deployment::query()->findOrFail($deploymentId);
+    $cloneStep = $deployment->steps()->where('name', 'clone')->firstOrFail();
+    $key = 'org/'.$organization->getKey().'/deployments/'.$deploymentId.'/clone/1.log';
+    $fake->put($key, 'sweep chunk body');
+
+    DeploymentLog::query()->create([
+        'deployment_id' => $deploymentId,
+        'step_id' => $cloneStep->id,
+        'sequence' => 1,
+        'storage_key' => $key,
+        'size_bytes' => strlen('sweep chunk body'),
+    ]);
+
+    $this->actingAs($user)->getJson(
+        route('deployments.logs', ['deployment' => $deploymentId]).'?limit=2',
+    )->assertOk()->assertDontSee($secret);
+
+    // Content endpoint serves stored bytes verbatim (redaction happens
+    // at upload, proven in JobLogUploadTest); this asserts serving does
+    // not inject environment values into log responses.
+    $this->actingAs($user)->get(
+        route('deployments.logs.content', ['deployment' => $deploymentId]).'?sequence=1',
+    )->assertOk()->assertDontSee($secret);
 });

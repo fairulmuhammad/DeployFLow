@@ -122,6 +122,12 @@ final class InstallationActions
     public function revoke(GitHubInstallation $installation): void
     {
         DB::transaction(function () use ($installation): void {
+            // DF-033 review: idempotent — a repeat revoke (new delivery,
+            // processor retry) writes no second audit row.
+            if ($installation->status === 'revoked') {
+                return;
+            }
+
             $installation->update([
                 'status' => 'revoked',
                 'revoked_at' => now(),
@@ -146,10 +152,25 @@ final class InstallationActions
     public function suspend(GitHubInstallation $installation): void
     {
         DB::transaction(function () use ($installation): void {
+            // DF-033 review: idempotent — repeats write no second row.
+            if ($installation->status === 'suspended') {
+                return;
+            }
+
             $installation->update([
                 'status' => 'suspended',
                 'suspended_at' => now(),
             ]);
+
+            // DF-033: suspend was the one unaudited installation transition.
+            $this->audits->record(
+                organization: $installation->organization()->firstOrFail(),
+                actor: null,
+                action: AuditAction::GitHubInstallationSuspended,
+                resourceType: 'github_installation',
+                resourceId: (string) $installation->getKey(),
+                metadata: ['installation_id' => (int) $installation->installation_id],
+            );
         });
 
         $this->tokens->invalidate((int) $installation->installation_id);

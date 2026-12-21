@@ -403,6 +403,15 @@ From blueprint §14, plus local additions:
   (9 alert rules; Prometheus+Grafana in `docker-compose.monitoring.yml`, ADR-023 **Proposed** pending
   owner ratification). Staged drill executed (bearer scrape `up`, rules ok, dashboard provisioned).
   Gate: PHP **314 passed** incl. Security, workers **162 + 167**. Handoff: `docs/agents/DF-032-step-by-step.md`.
+- M7 in progress. DF-033 security review on `feat/DF-033-security-review`: SEC-13 surface sweep, SEC-15
+  straddle characterization (accepted limitation), SEC-18 explicit tag case, SEC-20 live CSRF smoke
+  (419 proven; untestable in PHPUnit by design), I-1 `ContainerSurfaceTest`, §14 audit completion
+  (application/environment lifecycle, deployment cancellation, installation suspend, login
+  success/failure, worker registration; recorder org-nullable, actor required-positional, mutations+audit
+  transactional), CI migration rollback step, `SECURITY.md` §8 limitations + §16 real paths (flagged edits).
+  Residuals: Actions SHA pinning (network-blocked), Trivy CI-only, revocation/export audits (no endpoints).
+  Gate: full Pest **787 passed**, Pint/PHPStan clean, composer+npm audits clean. Handoff:
+  `docs/agents/DF-033-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by
