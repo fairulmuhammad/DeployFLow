@@ -755,6 +755,19 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
       });
     }
 
+    // DF-034: join the env network first so the probe can reach the
+    // container IP even when the agent sits on another subnet
+    // (Docker Desktop cross-network probes time out otherwise).
+    // Best-effort: probe outcome remains authoritative.
+    if (docker && typeof docker.attachToNetwork === 'function') {
+      try {
+        await docker.attachToNetwork(networkName, { signal: controller.signal });
+      } catch {
+        // Intentionally swallowed (CancelledError rethrown by assertActive below via aborted check).
+        if (controller.signal.aborted) throw new CancelledError('Job was cancelled.', { step: 'health_check' });
+      }
+    }
+
     const healthStartedAt = now();
     const healthResult = await probeHealthFn({
       host: ipAddress,

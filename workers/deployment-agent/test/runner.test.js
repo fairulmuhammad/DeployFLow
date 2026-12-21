@@ -1269,3 +1269,15 @@ test('DF-032: job-scoped log lines carry job_id and deployment_id', async () => 
   assert.equal(failedLine.job_id, job.job_id);
   assert.equal(failedLine.deployment_id, job.deployment_id);
 });
+
+test('DF-034: agent attaches to the env network before the health probe', async () => {
+  const docker = new FakeDockerRuntime();
+  seedPrevious(docker, { createdAt: new Date(Date.now() - 60 * 1000).toISOString() });
+  const { deps } = makeDeps({ docker });
+  const client = new FakeClient();
+
+  const outcome = await runJob({ job: previousBlueJob(), client, config: BASE_CONFIG, deps });
+
+  assert.equal(outcome.status, 'completed');
+  assert.deepEqual(docker.attachCalls.map((c) => c.network), [NETWORK_NAME]);
+});

@@ -660,6 +660,44 @@ export class DockerCliRuntime {
   }
 
   /**
+   * Attach THIS agent container to the environment network so the
+   * health probe can reach container IPs on it (DF-034 rehearsal:
+   * cross-subnet probes time out on Docker Desktop/Windows when the
+   * agent only sits on the compose network). Idempotent: an
+   * already-attached agent is a no-op. Best-effort for the caller —
+   * probe failure stays the authoritative outcome.
+   *
+   * @param {string} network
+   * @param {{ signal?: AbortSignal }} [options]
+   * @returns {Promise<boolean>} true when attached (or already was)
+   */
+  async attachToNetwork(network, options = {}) {
+    const { signal } = options;
+    if (typeof network !== 'string' || !NAME_RE.test(network)) {
+      throw startFailed('Network name is invalid.');
+    }
+    try {
+      // No "self" pseudo-target in the CLI: use our own hostname
+      // (the container id inside the agent container).
+      const selfId = typeof process !== 'undefined' ? (process.env.HOSTNAME ?? '') : '';
+      const target = selfId !== '' ? selfId : 'self';
+      const result = await this._runDocker(['network', 'connect', network, target], {
+        signal,
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+      });
+      if (result?.aborted || signal?.aborted) throw new CancelledError('Job was cancelled.', { step: 'deploy' });
+      if (result && result.exitCode === 0) return true;
+      const stderr = String(result?.stderr ?? '');
+      if (/already exists|already attached|endpoint.*exists/i.test(stderr)) return true;
+      return false;
+    } catch (error) {
+      if (error instanceof CancelledError) throw error;
+      if (signal?.aborted) throw new CancelledError('Job was cancelled.', { step: 'deploy' });
+      return false;
+    }
+  }
+
+  /**
    * Shared start/stop/rm runner with deploy-step error mapping.
    *
    * @param {string[]} args
@@ -727,6 +765,7 @@ export class FakeDockerRuntime {
     this.stopCalls = [];
     this.removeCalls = [];
     this.networkCalls = [];
+    this.attachCalls = [];
     /** @type {Map<string, any>} */
     this.containers = new Map();
     /** @type {Map<string, Record<string, string>>} network name -> labels */
@@ -923,5 +962,12 @@ export class FakeDockerRuntime {
     }
     this.networks.set(name, { ...(labels ?? {}) });
     return { name, created: true };
+  }
+
+  /** @param {string} network @param {{ signal?: AbortSignal }} [options] */
+  async attachToNetwork(network, options = {}) {
+    this.attachCalls.push({ network, options });
+    await this._maybeFail('attachToNetwork', { network, options });
+    return true;
   }
 }

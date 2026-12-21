@@ -10,7 +10,7 @@
 # control-plane host (AGENTS.md I-1, WORKER-CONTRACTS §12).
 
 # buildctl client copied from the official rootless BuildKit image.
-FROM moby/buildkit:v0.35.2-rootless AS buildkit
+FROM moby/buildkit:v0.17.1-rootless AS buildkit
 
 FROM node:22-alpine AS runtime
 
@@ -20,8 +20,8 @@ RUN apk add --no-cache \
         tini \
     && addgroup -S -g 10001 worker \
     && adduser -S -D -H -u 10001 -G worker worker \
-    && mkdir -p /app /var/lib/deployflow/workspaces \
-    && chown -R 10001:10001 /var/lib/deployflow
+    && mkdir -p /app /var/lib/deployflow/workspaces /home/worker \
+    && chown -R 10001:10001 /var/lib/deployflow /home/worker
 
 COPY --from=buildkit /usr/bin/buildctl /usr/bin/buildctl
 
