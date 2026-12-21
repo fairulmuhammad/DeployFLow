@@ -530,6 +530,9 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 
 ### M7 — Hardening
 
+Status: **complete locally** (DF-030…DF-033 stacked branches; PRs pending connectivity).
+Exit proof: SEC-01…20 evidenced, FT-01…20 automated, alerts drill executed (DF-032 handoff).
+
 **DF-030 — Idempotency**
 - Deployment keys (scope + body hash), webhook dedupe, outbox consumer dedupe, worker callback replay, concurrency tests.
 - Exit: SEC-08/09, FT-13/19/20.

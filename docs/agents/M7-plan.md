@@ -1,6 +1,8 @@
 # M7 — Security & reliability (execution plan)
 
-Status: **in progress.** M6 complete (#30–#34 merged; `main` @ `81167cb` + local
+Status: **complete locally** (DF-030 `e11fe30`, DF-031 `b6c32de`, DF-032 `16810cf`,
+DF-033 `b885e7a`, stacked; PRs pending GitHub connectivity — proxy 503 throughout).
+M6 complete (#30–#34 merged; `main` @ `81167cb` + local
 `chore/smoke-fixes-docs` @ `c776407` Flysystem-S3 fix, pushed, not yet on `main`).
 This note is the durable chunk plan (`breaking-down-tasks` skill): one DF per PR,
 each chunk verified before moving on. Inventories (3 read-only agents, 2026-12-21)
