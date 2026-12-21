@@ -476,13 +476,19 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     try {
       installationToken = await tokenProvider.getInstallationToken(validatedSource.installationId);
     } catch (error) {
-      if (error && typeof error === 'object' && error.code === 'GITHUB_UNAVAILABLE') {
+      // DF-034: explicit public-clone opt-in (GIT_PUBLIC_CLONE=true in cli)
+      // falls back to anonymous cloning. Any other token failure stays
+      // fail-closed; anonymous mode sends no credential (clone.js).
+      if (tokenProvider.allowAnonymous === true) {
+        log.warn('job_clone_anonymous_fallback', { job_id: jobId, step: 'clone' });
+        installationToken = null;
+      } else if (error && typeof error === 'object' && error.code === 'GITHUB_UNAVAILABLE') {
         throw new CloneError('GIT_CLONE_FAILED', 'GitHub token service is unavailable.', { retriable: true });
-      }
-      if (error && typeof error === 'object' && error.code === 'GITHUB_AUTH_FAILED') {
+      } else if (error && typeof error === 'object' && error.code === 'GITHUB_AUTH_FAILED') {
         throw new CloneError('GIT_AUTH_FAILED', 'GitHub authentication failed.', { retriable: false });
+      } else {
+        throw new CloneError('GIT_AUTH_FAILED', 'GitHub installation token request failed.', { retriable: false });
       }
-      throw new CloneError('GIT_AUTH_FAILED', 'GitHub installation token request failed.', { retriable: false });
     }
     assertActive();
 

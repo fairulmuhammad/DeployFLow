@@ -277,6 +277,17 @@ test('clone aborts to CANCELLED when the signal aborts or command reports aborte
   );
 });
 
+test('DF-034: anonymous clone (token null) sends no credential header', async () => {
+  const run = fakeRun();
+  const resultClone = await cloneAtCommit({ workspace: '/tmp/ws', source: SOURCE, token: null, run });
+
+  assert.equal(resultClone.commitSha, SOURCE.commit_sha);
+  const fetchCall = run.calls.find((c) => c.args[0] === 'fetch');
+  assert.ok(fetchCall);
+  assert.equal(fetchCall.env.GIT_CONFIG_COUNT ?? null, null);
+  assert.equal(JSON.stringify(fetchCall.env).includes('AUTHORIZATION'), false);
+});
+
 test('clone rejects a missing token before invoking git', async () => {
   let called = false;
   const run = async () => {

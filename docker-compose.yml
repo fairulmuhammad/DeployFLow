@@ -292,6 +292,9 @@ services:
       WORKSPACE_ROOT: /var/lib/deployflow/workspaces
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/github-app.pem
+      # DF-034: staging rehearsals without an App key may clone PUBLIC
+      # repos anonymously (default off; fail-closed App auth otherwise).
+      GIT_PUBLIC_CLONE: ${GIT_PUBLIC_CLONE:-false}
       BUILDKIT_HOST: tcp://buildkit:1234
       REGISTRY_HOST: registry:5000
       REGISTRY_PUSH_HOST: localhost:5000

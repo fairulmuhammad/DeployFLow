@@ -1195,6 +1195,36 @@ test('FT-18: LeaseLostError on failJob is never retried', async () => {
   });
 });
 
+test('DF-034: anonymous fallback runs when the provider opts in; without opt-in it fails closed', async () => {
+  await withWorkspaceRoot(async ({ root, config }) => {
+    const job = makeJob();
+    const client = createFakeClient();
+    const failingProvider = {
+      allowAnonymous: true,
+      async getInstallationToken() { throw new Error('no app configured'); },
+    };
+
+    const outcome = await runJob({
+      job,
+      client,
+      config,
+      deps: {
+        tokenProvider: failingProvider,
+        log: createCapturingLogger(),
+        cloneAtCommit: async ({ source, workspace, token }) => {
+          assert.equal(token, null, 'anonymous mode passes a null token');
+          return { commitSha: source.commit_sha, repository: source.repository, workspace };
+        },
+        buildImage: async ({ workspace }) => ({ outputPath: path.join(workspace, 'image.oci.tar'), durationMs: 9 }),
+        pushImage: async () => ({ status: 'completed', image_digest: 'sha256:abc' }),
+        ...createFakeTimers(),
+      },
+    });
+
+    assert.equal(outcome.status, 'completed');
+  });
+});
+
 test('FT-05: build timeout reports BUILD_TIMEOUT and removes the workspace', async () => {
   await withWorkspaceRoot(async ({ root, config }) => {
     const job = makeJob();

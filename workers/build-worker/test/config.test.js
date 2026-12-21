@@ -22,6 +22,19 @@ const BASE_ENV = {
   REGISTRY_HOST: 'registry.local:5000',
 };
 
+test('DF-034: GIT_PUBLIC_CLONE=true permits missing GitHub App credentials; default stays fail-closed', () => {
+  const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_PATH, ...withoutApp } = BASE_ENV;
+
+  assert.throws(() => loadConfig(withoutApp), (error) => error instanceof ConfigError
+    && error.message.includes('GITHUB_APP_ID is required.'));
+
+  const config = loadConfig({ ...withoutApp, GIT_PUBLIC_CLONE: 'true' });
+  assert.equal(config.gitPublicClone, true);
+  assert.equal(config.githubAppId, '');
+
+  assert.equal(loadConfig(BASE_ENV).gitPublicClone, false);
+});
+
 test('loadConfig accepts a valid environment and applies defaults', () => {
   const config = loadConfig(BASE_ENV);
   assert.deepEqual(config, {
@@ -32,6 +45,7 @@ test('loadConfig accepts a valid environment and applies defaults', () => {
     workspaceRoot: path.resolve(DEFAULT_WORKSPACE_ROOT),
     githubAppId: '123456',
     githubAppPrivateKeyPath: path.resolve('/run/secrets/github-app.pem'),
+    gitPublicClone: false,
     buildkitHost: 'unix:///run/buildkit/buildkitd.sock',
     registryHost: 'registry.local:5000',
     registryPushHost: null,
