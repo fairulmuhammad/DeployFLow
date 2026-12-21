@@ -520,6 +520,8 @@ it('validates the completion payload', function (): void {
         completeTestPayload($job, ['lease_token' => 'not-a-uuid']),
         completeTestPayload($job, ['image_digest' => 'sha256:abc']),
         completeTestPayload($job, ['image_uri' => 'registry.local:5000/deployflow/app']),
+        // SEC-18 (DF-033): a mutable tag where a digest is required.
+        completeTestPayload($job, ['image_uri' => 'registry.local:5000/deployflow/app:v1.2.3']),
         completeTestPayload($job, ['manifest_sha256' => 'not-a-digest']),
         completeTestPayload($job, [
             'steps' => [

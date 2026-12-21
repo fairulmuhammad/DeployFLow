@@ -6,9 +6,11 @@ namespace App\Domain\Workers\Actions;
 
 use App\Application\DTOs\Workers\RegisterWorkerData;
 use App\Application\DTOs\Workers\RegisterWorkerResult;
+use App\Domain\Audit\Enums\AuditAction;
 use App\Domain\Workers\Enums\WorkerStatus;
 use App\Domain\Workers\Exceptions\WorkerNameTaken;
 use App\Domain\Workers\Models\Worker;
+use App\Infrastructure\Audit\AuditRecorder;
 use App\Infrastructure\Execution\WorkerSecretGenerator;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
@@ -25,6 +27,7 @@ final class RegisterWorker
 {
     public function __construct(
         private readonly WorkerSecretGenerator $secrets,
+        private readonly AuditRecorder $audits,
     ) {}
 
     public function execute(RegisterWorkerData $data): RegisterWorkerResult
@@ -61,6 +64,8 @@ final class RegisterWorker
                 ->where('name', $data->name)
                 ->lockForUpdate()
                 ->first();
+
+            $rotated = $worker !== null;
 
             if ($worker !== null) {
                 if ($worker->currentCredential() !== null) {
@@ -101,6 +106,21 @@ final class RegisterWorker
                 'secret_encrypted' => $secret,
                 'expires_at' => $expiresAt,
             ]);
+
+            // DF-033: platform-level registration audit (no organization,
+            // no secret material — ids, name, type, rotation flag only).
+            $this->audits->record(
+                organization: null,
+                actor: null,
+                action: AuditAction::WorkerRegistered,
+                resourceType: 'worker',
+                resourceId: (string) $worker->getKey(),
+                metadata: [
+                    'worker_name' => $worker->name,
+                    'worker_type' => $worker->type->value,
+                    'rotated' => $rotated,
+                ],
+            );
 
             return new RegisterWorkerResult($worker, $secret, $expiresAt);
         });

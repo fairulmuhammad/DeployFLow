@@ -64,6 +64,7 @@ explicitly. The only allowed escapes from the global scope are:
 | `LeaseGuard` (`app/Domain/Workers/Support`) | shared job/deployment lock for `StartJob`, `ReportJobStep`, `FailJob`; ownership verified by worker id + live lease token before any tenant read |
 | `ResolvesDeploymentTenant` (`app/Jobs/Concerns`) | discovery-only: reads `organization_id` from the outbox payload / deployments row solely to establish `TenantContext` before any scoped query; no tenant data is read through the unscoped reads (DF-021) |
 | `Notification::scopeForUser` (`app/Domain/Notifications/Models`) | cross-tenant inbox: `/notifications` runs without tenant context, so user-owned rows are pinned by `user_id` = authenticated user instead of the organization scope; the user pin is the isolation boundary (DF-029) |
+| Platform audit rows (`audit_logs`, `organization_id` null) | login/worker-registration events are cross-tenant by nature; they are written via `AuditRecorder` with a null organization and are never readable through tenant-scoped queries (`AuditLogPolicy` denies null-org rows) — platform tooling reads them unscoped only (DF-033) |
 
 Any other `withoutGlobalScope`/`withoutTenantScope` is a review blocker.
 
@@ -163,6 +164,20 @@ Reference: <https://docs.github.com/en/webhooks/using-webhooks/validating-webhoo
 - Scope restriction (blueprint §6.5): v1 accepts repositories the operator owns or explicitly authorizes. Public
   multi-tenant builds require a hardened, separately reviewed builder.
 
+**Known limitations (accepted for v1, DF-033):**
+
+- CPU/memory/disk limits are validated from the job payload but enforced by the BuildKit daemon/host quotas;
+  the worker does not repartition cgroups or quota its workspace directory (`workers/build-worker/README.md`
+  §Known limitations). Egress default-deny is enforced at clone/push time (Git host + registry allowlists),
+  not by a network policy around arbitrary build steps — a malicious Dockerfile's RUN steps are bounded by
+  rootless BuildKit + timeouts + no privileged/host mounts, which is containment, not a sandbox proof.
+- The BuildKit daemon cache is shared across jobs on one worker host: cache entries from one (trusted)
+  repository are visible to later builds on that host. Acceptable only under the trusted-repo scope above;
+  per-tenant cache isolation is future work.
+- Linux/amd64 only in v1; persistent cache export is reserved/unimplemented (best-effort daemon cache).
+- Log redaction is per-chunk: a secret split exactly across a 64 KiB chunk boundary can reassemble in
+  plaintext downstream (characterized by `tests/Security/RedactionTest.php`; contracts doc updated when fixed).
+
 ---
 
 ## 9. Deployment agent
@@ -237,6 +252,9 @@ The control plane never fetches user-supplied URLs in v1.
 Recorded for at least: login success/failure (metadata only), organization/member changes, installation connect/revoke,
 application/environment changes, variable writes (keys only), deployment create/cancel/rollback, worker registration and
 revocation, secret config access by a worker, and admin exports.
+(DF-033 status: all of the above write rows today except worker *revocation* and admin *exports*,
+whose endpoints do not exist yet — registration/rotation is audited; revocation/export rows land
+with those endpoints. Platform rows carry a null `organization_id` for login/registration events.)
 
 Each record: `organization_id`, `actor_id` + `actor_type`, `action`, `resource_type` + `resource_id`, `ip_address`,
 `user_agent`, sanitized `metadata`, `created_at`. Append-only; no update/delete path in the application.
@@ -261,17 +279,20 @@ Every incident ends with a regression test and a doc update. See `docs/OPERATION
 
 | Invariant | Test |
 |---|---|
-| I-1 no docker socket in app | `Security\ContainerSurfaceTest` (compose file assertion) + review |
+| I-1 no docker socket in app | `Security\ContainerSurfaceTest` (compose file assertion, DF-033) + review |
 | I-2 tenant isolation | `Security\TenantIsolationTest` (all resources) |
-| I-3 policies | `Feature\AuthorizationMatrixTest` |
+| I-3 policies | `Feature\Authorization\AuthorizationMatrixTest`, per-resource policy tests in Feature suites |
 | I-4 secrets | `Security\SecretExposureTest`, `Security\RedactionTest` |
-| I-5 immutable artifacts | `Unit\ImageReferenceTest`, `Feature\DeploymentImageTest` |
-| I-6 state machine | `Unit\DeploymentStateMachineTest` (all transitions) |
-| I-7 outbox | `Feature\OutboxTest` (transaction rollback leaves no job) |
-| I-8 idempotency | `Feature\DeploymentIdempotencyTest` |
-| I-9 health gate | `Security\HealthGateTest`, `FailureInjection\HealthCheckTest` |
-| I-10 release retention | `Feature\ReleaseRetentionTest` |
-| I-11 webhook | `Feature\WebhookSignatureTest`, `Feature\WebhookDeduplicationTest` |
-| I-12 lease | `Feature\JobLeaseTest`, `Feature\LeaseReplayTest` |
-| I-13 migrations | CI `migrate` + `migrate:rollback` |
-| I-14 docs | PR checklist + contract tests |
+| I-5 immutable artifacts | `Unit\Workers\RegistryGatewayTest`, `Unit\Workers\WorkerContractTest`, `Feature\Workers\JobCompleteTest` |
+| I-6 state machine | `Unit\Workers\DeploymentStateMachineTest` (all transitions) |
+| I-7 outbox | `Feature\Deployments\DeploymentOutboxTest` (transaction rollback leaves no job; FT-19 crash replay) |
+| I-8 idempotency | `Feature\Deployments\DeploymentIdempotencyTest` |
+| I-9 health gate | agent `health.test.js` + FT-09 in agent `runner.test.js`; CP gate in `Feature\Deployments\DeployCompleteTest` |
+| I-10 release retention | `Feature\Deployments\DeployCompleteTest` (slot flip + prev deactivation), `RollbackTest` |
+| I-11 webhook | `Unit\GitHub\WebhookVerifierTest`, `Feature\GitHub\GitHubWebhookTest`, `Feature\GitHub\WebhookDeduplicationTest` |
+| I-12 lease | `Feature\Workers\LeaseRenewalTest`, `LeaseReapingTest`, `JobStartTest`/`JobStepTest`/`JobFailureTest`, `WorkerHeartbeatTest` (SEC-11 replay) |
+| I-13 migrations | CI `migrate` + `migrate:rollback --step=2` + re-migrate (DF-033) |
+| I-14 docs | PR checklist + `Unit\Workers\WorkerContractTest` |
+
+SEC-20 (CSRF 419) is covered by the live smoke `infrastructure/scripts/csrf-smoke.sh` — Laravel's
+test runner bypasses CSRF, so no PHPUnit test can exercise it (DF-033).

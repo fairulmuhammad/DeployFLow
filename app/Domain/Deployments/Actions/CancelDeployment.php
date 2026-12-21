@@ -4,16 +4,21 @@ declare(strict_types=1);
 
 namespace App\Domain\Deployments\Actions;
 
+use App\Domain\Audit\Enums\AuditAction;
 use App\Domain\Deployments\Enums\DeploymentStatus;
 use App\Domain\Deployments\Exceptions\CannotCancelAfterActivation;
 use App\Domain\Deployments\Models\Deployment;
 use App\Domain\Deployments\Models\DeploymentStep;
 use App\Domain\Deployments\StateMachine\DeploymentStateMachine;
+use App\Domain\Identity\Models\User;
+use App\Domain\Organizations\Models\Organization;
 use App\Domain\Tenancy\TenantContext;
 use App\Domain\Workers\Enums\WorkerJobStatus;
 use App\Domain\Workers\Enums\WorkerJobType;
 use App\Domain\Workers\Models\WorkerJob;
+use App\Infrastructure\Audit\AuditRecorder;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -50,13 +55,14 @@ final class CancelDeployment
     public function __construct(
         private readonly DeploymentStateMachine $stateMachine,
         private readonly TenantContext $tenant,
+        private readonly AuditRecorder $audits,
     ) {}
 
-    public function execute(Deployment $deployment): Deployment
+    public function execute(Deployment $deployment, ?User $actor, ?Request $request = null): Deployment
     {
         $this->tenant->for($deployment->organization_id);
 
-        return DB::transaction(function () use ($deployment): Deployment {
+        return DB::transaction(function () use ($deployment, $actor, $request): Deployment {
             /** @var Deployment $locked */
             $locked = Deployment::query()
                 ->whereKey($deployment->id)
@@ -81,6 +87,8 @@ final class CancelDeployment
 
                 DeploymentStep::skipLiveStepsForDeployment($locked->id);
 
+                $this->auditCancellation($locked, $actor, $request);
+
                 return $locked;
             }
 
@@ -98,6 +106,8 @@ final class CancelDeployment
                 ['status' => $locked->status->value],
                 $now,
             );
+
+            $this->auditCancellation($locked, $actor, $request);
 
             DB::table('outbox_messages')->insert([
                 'id' => (string) Str::uuid7(),
@@ -117,6 +127,30 @@ final class CancelDeployment
 
             return $locked;
         });
+    }
+
+    /**
+     * DF-033: one deployment.cancellation_requested audit row when (and
+     * only when) a new cancellation is recorded; idempotent repeats and
+     * terminal no-ops write nothing. Actor comes from the HTTP layer.
+     */
+    private function auditCancellation(Deployment $deployment, ?User $actor, ?Request $request): void
+    {
+        // DF-033 review: actor is required-positional (null = system);
+        // the audit is never silently skipped.
+        $this->audits->record(
+            organization: Organization::query()->findOrFail($deployment->organization_id),
+            actor: $actor,
+            action: AuditAction::DeploymentCancellationRequested,
+            resourceType: 'Deployment',
+            resourceId: (string) $deployment->getKey(),
+            metadata: [
+                'status' => $deployment->status->value,
+                'environment_id' => (string) $deployment->environment_id,
+                'application_id' => (string) $deployment->application_id,
+            ],
+            request: $request,
+        );
     }
 
     /**

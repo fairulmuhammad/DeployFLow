@@ -120,14 +120,14 @@ Rules: no test hits the public internet. Fixtures are checked in and contain no 
 | SEC-10 | Expired worker lease | rejected, job recoverable |
 | SEC-11 | Replayed worker request | 401 (nonce) |
 | SEC-12 | Worker acts on a job it does not hold | 409/403 |
-| SEC-13 | Secret requested via any endpoint | value absent |
+| SEC-13 | Secret requested via any endpoint | value absent (`Security\SecretExposureTest` incl. DF-033 deployment/application surface sweep) |
 | SEC-14 | Secret appears in build args | rejected at configuration |
-| SEC-15 | Secret in build log | redacted before storage |
+| SEC-15 | Secret in build log | redacted before storage (`Security\RedactionTest` + `JobLogUploadTest`; chunk-straddle gap characterized as accepted limitation, DF-033) |
 | SEC-16 | Health-check SSRF path/host injection | rejected by validation |
 | SEC-17 | Image from a non-allowlisted registry | 422 |
-| SEC-18 | Tag used where digest required | 422 |
+| SEC-18 | Tag used where digest required | 422 (CP `JobCompleteTest` payload validation incl. tag-form URI, DF-033; agent-side in `docker.test.js`) |
 | SEC-19 | Member removal revokes access immediately | 403/404 on next request |
-| SEC-20 | CSRF on browser mutation | 419 |
+| SEC-20 | CSRF on browser mutation | 419 (live smoke `infrastructure/scripts/csrf-smoke.sh` — PHPUnit bypasses CSRF by design, DF-033) |
 
 ---
 

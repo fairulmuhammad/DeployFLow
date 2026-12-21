@@ -6,12 +6,18 @@ namespace App\Domain\Environments\Actions;
 
 use App\Application\DTOs\Environments\UpdateEnvironmentData;
 use App\Domain\Applications\ValueObjects\HealthCheckPath;
+use App\Domain\Audit\Enums\AuditAction;
 use App\Domain\Environments\Enums\EnvironmentStatus;
 use App\Domain\Environments\Models\Environment;
 use App\Domain\Environments\ValueObjects\EnvironmentBranch;
 use App\Domain\Environments\ValueObjects\EnvironmentName;
 use App\Domain\Environments\ValueObjects\PublicHost;
+use App\Domain\Identity\Models\User;
+use App\Domain\Organizations\Models\Organization;
+use App\Infrastructure\Audit\AuditRecorder;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -22,7 +28,11 @@ use Illuminate\Validation\ValidationException;
  */
 final class UpdateEnvironment
 {
-    public function execute(Environment $environment, UpdateEnvironmentData $data): Environment
+    public function __construct(
+        private readonly AuditRecorder $audits,
+    ) {}
+
+    public function execute(Environment $environment, UpdateEnvironmentData $data, ?User $actor, ?Request $request = null): Environment
     {
         $name = EnvironmentName::validate($data->name);
         $branch = EnvironmentBranch::validate($data->branch);
@@ -43,19 +53,36 @@ final class UpdateEnvironment
             throw ValidationException::withMessages(['status' => ['The status must be active or disabled.']]);
         }
 
-        try {
-            $environment->update([
-                'name' => $name,
-                'branch' => $branch,
-                'is_auto_deploy' => $data->isAutoDeploy,
-                'status' => $data->status,
-                'health_check_path' => $healthCheckPath,
-                'health_check_port' => $data->healthCheckPort,
-                'public_host' => $publicHost,
-            ]);
-        } catch (QueryException $exception) {
-            throw $this->mapUniqueViolation($exception);
-        }
+        DB::transaction(function () use ($environment, $actor, $request, $name, $branch, $data, $healthCheckPath, $publicHost): void {
+            try {
+                $environment->update([
+                    'name' => $name,
+                    'branch' => $branch,
+                    'is_auto_deploy' => $data->isAutoDeploy,
+                    'status' => $data->status,
+                    'health_check_path' => $healthCheckPath,
+                    'health_check_port' => $data->healthCheckPort,
+                    'public_host' => $publicHost,
+                ]);
+            } catch (QueryException $exception) {
+                throw $this->mapUniqueViolation($exception);
+            }
+
+            $this->audits->record(
+                organization: Organization::query()->findOrFail($environment->organization_id),
+                actor: $actor,
+                action: AuditAction::EnvironmentUpdated,
+                resourceType: 'environment',
+                resourceId: (string) $environment->getKey(),
+                metadata: [
+                    'name' => $name,
+                    'branch' => $branch,
+                    'status' => $data->status,
+                    'public_host' => $publicHost,
+                ],
+                request: $request,
+            );
+        });
 
         return $environment->refresh();
     }

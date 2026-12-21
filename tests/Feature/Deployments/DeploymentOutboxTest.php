@@ -322,7 +322,7 @@ it('CancelDeployment cancels a queued deployment immediately, cancels queued+lea
         'metadata' => [],
     ]);
 
-    $result = app(CancelDeployment::class)->execute($deployment);
+    $result = app(CancelDeployment::class)->execute($deployment, null);
 
     expect($result->status)->toBe(DeploymentStatus::Cancelled)
         ->and($result->finished_at)->not->toBeNull()
@@ -342,7 +342,7 @@ it('CancelDeployment cancels a queued deployment immediately, cancels queued+lea
 it('CancelDeployment on a running deployment only records the request once', function (): void {
     $deployment = df021Deployment(['status' => DeploymentStatus::Building]);
 
-    $result = app(CancelDeployment::class)->execute($deployment);
+    $result = app(CancelDeployment::class)->execute($deployment, null);
 
     expect($result->status)->toBe(DeploymentStatus::Building)
         ->and($result->cancellation_requested_at)->not->toBeNull();
@@ -355,7 +355,7 @@ it('CancelDeployment on a running deployment only records the request once', fun
         ->and(DB::table('outbox_messages')->where('event_type', 'deployment.cancel_requested')->count())->toBe(1)
         ->and(DB::table('deployment_events')->where('deployment_id', $deployment->id)->where('type', 'status_changed')->count())->toBe(0);
 
-    app(CancelDeployment::class)->execute($result->fresh());
+    app(CancelDeployment::class)->execute($result->fresh(), null);
 
     expect(DB::table('outbox_messages')->where('event_type', 'deployment.cancel_requested')->count())->toBe(1)
         ->and(DB::table('deployment_events')->where('deployment_id', $deployment->id)->where('type', 'cancellation_requested')->count())->toBe(1);
@@ -366,7 +366,7 @@ it('CancelDeployment rejects succeeded and returns failed unchanged', function (
     // the attribute evaluates in an earlier second (check constraint).
     $succeeded = df021Deployment(['status' => DeploymentStatus::Succeeded, 'finished_at' => CarbonImmutable::now()->addMinute()]);
 
-    expect(fn () => app(CancelDeployment::class)->execute($succeeded))
+    expect(fn () => app(CancelDeployment::class)->execute($succeeded, null))
         ->toThrow(CannotCancelAfterActivation::class);
 
     $failed = df021Deployment([
@@ -375,7 +375,7 @@ it('CancelDeployment rejects succeeded and returns failed unchanged', function (
         'finished_at' => CarbonImmutable::now()->addMinute(),
     ]);
 
-    $result = app(CancelDeployment::class)->execute($failed);
+    $result = app(CancelDeployment::class)->execute($failed, null);
 
     expect($result->status)->toBe(DeploymentStatus::Failed)
         ->and($result->failure_code)->toBe('BUILD_FAILED');

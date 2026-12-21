@@ -13,6 +13,7 @@ use App\Domain\Environments\Actions\CreateEnvironment;
 use App\Domain\Environments\Actions\ListEnvironments;
 use App\Domain\Environments\Actions\UpdateEnvironment;
 use App\Domain\Environments\Models\Environment;
+use App\Domain\Identity\Models\User;
 use App\Domain\Organizations\Models\Organization;
 use App\Domain\Secrets\Actions\ListEnvironmentVariables;
 use App\Domain\Secrets\Models\EnvironmentVariable;
@@ -56,6 +57,9 @@ final class EnvironmentController extends Controller
         /** @var array<string, mixed> $validated */
         $validated = $request->validated();
 
+        /** @var User $actor */
+        $actor = $request->user();
+
         $environment = $this->createEnvironment->execute(
             $application,
             new CreateEnvironmentData(
@@ -66,6 +70,8 @@ final class EnvironmentController extends Controller
                 healthCheckPath: isset($validated['health_check_path']) ? (string) $validated['health_check_path'] : null,
                 healthCheckPort: isset($validated['health_check_port']) ? (int) $validated['health_check_port'] : null,
             ),
+            $actor,
+            $request,
         );
 
         return redirect()
@@ -105,6 +111,9 @@ final class EnvironmentController extends Controller
         /** @var array<string, mixed> $validated */
         $validated = $request->validated();
 
+        /** @var User $actor */
+        $actor = $request->user();
+
         $this->updateEnvironment->execute(
             $environment,
             new UpdateEnvironmentData(
@@ -124,6 +133,8 @@ final class EnvironmentController extends Controller
                     ? ($validated['health_check_port'] === null ? null : (int) $validated['health_check_port'])
                     : $environment->health_check_port,
             ),
+            $actor,
+            $request,
         );
 
         return back()->with('status', 'Environment updated.');

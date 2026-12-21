@@ -23,7 +23,7 @@ final class AuditRecorder
      * @param  array<string, mixed>  $metadata
      */
     public function record(
-        Organization $organization,
+        ?Organization $organization,
         ?User $actor,
         AuditAction $action,
         string $resourceType,
@@ -32,7 +32,9 @@ final class AuditRecorder
         ?Request $request = null,
     ): AuditLog {
         return AuditLog::create([
-            'organization_id' => $organization->getKey(),
+            // DF-033: platform-level events (login, worker registration)
+            // have no organization; the column is nullable by design.
+            'organization_id' => $organization?->getKey(),
             'actor_id' => $actor?->getKey(),
             'actor_type' => $actor === null ? 'system' : 'user',
             'action' => $action->value,

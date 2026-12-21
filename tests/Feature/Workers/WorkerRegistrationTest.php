@@ -9,6 +9,7 @@ use App\Domain\Workers\Models\WorkerCredential;
 use Carbon\CarbonImmutable;
 use Database\Factories\WorkerCredentialFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
@@ -203,4 +204,28 @@ it('rate-limits registration to 5 per minute per IP', function (): void {
     registerWorkerCall($this, validRegistrationPayload(['name' => 'build-06']))
         ->assertStatus(429)
         ->assertJsonPath('error.code', 'RATE_LIMITED');
+});
+
+it('audits worker registration at platform level without secret material (DF-033)', function (): void {
+    $response = registerWorkerCall($this, validRegistrationPayload(['name' => 'audit-worker-1']));
+
+    $response->assertCreated();
+
+    $secret = (string) $response->json('data.worker_secret');
+    $workerId = (string) $response->json('data.worker_id');
+
+    $audit = DB::table('audit_logs')
+        ->where('action', 'worker.registered')
+        ->where('resource_id', $workerId)
+        ->first();
+
+    expect($audit)->not->toBeNull()
+        ->and($audit->organization_id)->toBeNull()
+        ->and($audit->actor_type)->toBe('system')
+        ->and(json_decode((string) $audit->metadata, true))->toMatchArray([
+            'worker_name' => 'audit-worker-1',
+            'worker_type' => 'build',
+            'rotated' => false,
+        ])
+        ->and((string) $audit->metadata)->not->toContain($secret);
 });

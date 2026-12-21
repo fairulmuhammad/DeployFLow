@@ -8,10 +8,14 @@ use App\Application\DTOs\Applications\CreateApplicationData;
 use App\Domain\Applications\Models\Application;
 use App\Domain\Applications\ValueObjects\ApplicationBuildConfiguration;
 use App\Domain\Applications\ValueObjects\HealthCheckPath;
+use App\Domain\Audit\Enums\AuditAction;
 use App\Domain\GitHub\Actions\RepositoryAvailability;
 use App\Domain\GitHub\Models\Repository;
 use App\Domain\Identity\Models\User;
 use App\Domain\Organizations\Models\Organization;
+use App\Infrastructure\Audit\AuditRecorder;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -22,9 +26,10 @@ final class CreateApplication
 {
     public function __construct(
         private readonly RepositoryAvailability $repositoryAvailability,
+        private readonly AuditRecorder $audits,
     ) {}
 
-    public function execute(Organization $organization, User $createdBy, CreateApplicationData $data): Application
+    public function execute(Organization $organization, User $createdBy, CreateApplicationData $data, ?Request $request = null): Application
     {
         $name = trim($data->name);
 
@@ -60,18 +65,33 @@ final class CreateApplication
         $buildConfiguration = ApplicationBuildConfiguration::validate($data->buildConfiguration);
         $healthCheckPath = HealthCheckPath::validate($data->healthCheckPath);
 
-        return Application::query()->create([
-            'organization_id' => $organization->getKey(),
-            'repository_id' => $repository->getKey(),
-            'name' => $name,
-            'slug' => $slug,
-            'description' => $data->description,
-            'framework' => $data->framework,
-            'build_configuration' => $buildConfiguration,
-            'health_check_path' => $healthCheckPath,
-            'health_check_port' => $data->healthCheckPort,
-            'created_by' => $createdBy->getKey(),
-        ]);
+        // DF-033 review: mutation + audit atomic in one transaction.
+        return DB::transaction(function () use ($organization, $createdBy, $data, $repository, $name, $slug, $buildConfiguration, $healthCheckPath, $request): Application {
+            $application = Application::query()->create([
+                'organization_id' => $organization->getKey(),
+                'repository_id' => $repository->getKey(),
+                'name' => $name,
+                'slug' => $slug,
+                'description' => $data->description,
+                'framework' => $data->framework,
+                'build_configuration' => $buildConfiguration,
+                'health_check_path' => $healthCheckPath,
+                'health_check_port' => $data->healthCheckPort,
+                'created_by' => $createdBy->getKey(),
+            ]);
+
+            $this->audits->record(
+                organization: $organization,
+                actor: $createdBy,
+                action: AuditAction::ApplicationCreated,
+                resourceType: 'application',
+                resourceId: (string) $application->getKey(),
+                metadata: ['slug' => $slug, 'repository_id' => (string) $repository->getKey()],
+                request: $request,
+            );
+
+            return $application;
+        });
     }
 
     private function uniqueSlug(Organization $organization, string $name, ?string $requestedSlug): string

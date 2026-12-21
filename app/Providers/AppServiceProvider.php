@@ -6,6 +6,7 @@ namespace App\Providers;
 
 use App\Domain\Applications\Models\Application as ApplicationModel;
 use App\Domain\Applications\Policies\ApplicationPolicy;
+use App\Domain\Audit\Listeners\RecordLoginAudit;
 use App\Domain\Audit\Models\AuditLog;
 use App\Domain\Audit\Policies\AuditLogPolicy;
 use App\Domain\Deployments\Models\Deployment;
@@ -44,6 +45,8 @@ use App\Infrastructure\Registry\LocalRegistry;
 use App\Infrastructure\Registry\RegistryGateway;
 use App\Infrastructure\Storage\LogStore;
 use App\Infrastructure\Storage\S3LogStore;
+use Illuminate\Auth\Events\Failed;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Auth\Access\Gate as GateContract;
 use Illuminate\Contracts\Foundation\Application;
@@ -117,6 +120,10 @@ class AppServiceProvider extends ServiceProvider
     {
         // DF-032: structured warning when Horizon detects a long queue wait.
         Event::listen(LongWaitDetected::class, LogHorizonLongWait::class);
+
+        // DF-033: SECURITY §14 login success/failure audit rows.
+        Event::listen(Login::class, [RecordLoginAudit::class, 'handleLogin']);
+        Event::listen(Failed::class, [RecordLoginAudit::class, 'handleFailed']);
     }
 
     private function registerPolicies(): void

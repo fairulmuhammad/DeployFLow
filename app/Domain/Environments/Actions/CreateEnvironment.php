@@ -8,13 +8,19 @@ use App\Application\DTOs\Environments\CreateEnvironmentData;
 use App\Domain\Applications\Exceptions\ApplicationArchived;
 use App\Domain\Applications\Models\Application;
 use App\Domain\Applications\ValueObjects\HealthCheckPath;
+use App\Domain\Audit\Enums\AuditAction;
 use App\Domain\Environments\Enums\DeploymentStrategy;
 use App\Domain\Environments\Enums\EnvironmentStatus;
 use App\Domain\Environments\Models\Environment;
 use App\Domain\Environments\ValueObjects\EnvironmentBranch;
 use App\Domain\Environments\ValueObjects\EnvironmentName;
 use App\Domain\Environments\ValueObjects\PublicHost;
+use App\Domain\Identity\Models\User;
+use App\Domain\Organizations\Models\Organization;
+use App\Infrastructure\Audit\AuditRecorder;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -25,7 +31,11 @@ use Illuminate\Validation\ValidationException;
  */
 final class CreateEnvironment
 {
-    public function execute(Application $application, CreateEnvironmentData $data): Environment
+    public function __construct(
+        private readonly AuditRecorder $audits,
+    ) {}
+
+    public function execute(Application $application, CreateEnvironmentData $data, ?User $actor, ?Request $request = null): Environment
     {
         if ($application->isArchived()) {
             throw new ApplicationArchived;
@@ -46,22 +56,43 @@ final class CreateEnvironment
             ? null
             : HealthCheckPath::validate($data->healthCheckPath);
 
-        try {
-            return Environment::query()->create([
-                'organization_id' => $application->organization_id,
-                'application_id' => $application->getKey(),
-                'name' => $name,
-                'branch' => $branch,
-                'is_auto_deploy' => $data->isAutoDeploy,
-                'status' => EnvironmentStatus::Active,
-                'deployment_strategy' => DeploymentStrategy::BlueGreen,
-                'health_check_path' => $healthCheckPath,
-                'health_check_port' => $data->healthCheckPort,
-                'public_host' => $publicHost,
-            ]);
-        } catch (QueryException $exception) {
-            throw $this->mapUniqueViolation($exception);
-        }
+        // DF-033 review: mutation + audit atomic; actor is required
+        // positional (null = system) so audits cannot be skipped.
+        return DB::transaction(function () use ($application, $data, $actor, $request, $name, $branch, $healthCheckPath, $publicHost): Environment {
+            try {
+                $environment = Environment::query()->create([
+                    'organization_id' => $application->organization_id,
+                    'application_id' => $application->getKey(),
+                    'name' => $name,
+                    'branch' => $branch,
+                    'is_auto_deploy' => $data->isAutoDeploy,
+                    'status' => EnvironmentStatus::Active,
+                    'deployment_strategy' => DeploymentStrategy::BlueGreen,
+                    'health_check_path' => $healthCheckPath,
+                    'health_check_port' => $data->healthCheckPort,
+                    'public_host' => $publicHost,
+                ]);
+            } catch (QueryException $exception) {
+                throw $this->mapUniqueViolation($exception);
+            }
+
+            $this->audits->record(
+                organization: Organization::query()->findOrFail($application->organization_id),
+                actor: $actor,
+                action: AuditAction::EnvironmentCreated,
+                resourceType: 'environment',
+                resourceId: (string) $environment->getKey(),
+                metadata: [
+                    'name' => $name,
+                    'branch' => $branch,
+                    'public_host' => $publicHost,
+                    'application_id' => (string) $application->getKey(),
+                ],
+                request: $request,
+            );
+
+            return $environment;
+        });
     }
 
     private function publicHost(Application $application, string $name, ?string $requested): string
