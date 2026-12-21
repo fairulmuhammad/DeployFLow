@@ -112,6 +112,22 @@ export async function writeTraefikConfig(dir, environmentId, content, deps = {})
     await handle.close();
     handle = null;
     await renameFn(tmpPath, finalPath);
+    // DF-034 rehearsal: some file watchers (Docker Desktop bind mounts)
+    // miss rename events, so Traefik kept 404ing during activation.
+    // Rewriting the same content in place after the rename makes the
+    // final content visible to MODIFY-event watchers too. Best-effort:
+    // the rename already landed atomically.
+    try {
+      const rewrite = await fs.open(finalPath, 'w', 0o644);
+      try {
+        await rewrite.writeFile(content);
+        await rewrite.sync();
+      } finally {
+        await rewrite.close();
+      }
+    } catch {
+      // Ignore: rename path already succeeded.
+    }
   } catch (error) {
     if (handle) {
       try {
