@@ -53,3 +53,7 @@ Homestead.yaml
 
 # DF-032: Prometheus bearer token for /metrics (created from METRICS_TOKEN)
 /infrastructure/monitoring/metrics-token
+
+# Local operator secrets (never commit)
+/.secret
+/.secrets/

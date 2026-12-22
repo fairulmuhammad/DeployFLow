@@ -63,6 +63,9 @@ x-app-service: &app-service
   image: deployflow/control-plane:dev
   restart: unless-stopped
   environment: *app-environment
+  volumes:
+    # Optional operator-supplied GitHub App key (gitignored local secret).
+    - ./\.secrets\github-app.pem:/run/secrets/github_app.pem:ro
   depends_on:
     postgres:
       condition: service_healthy
@@ -306,6 +309,8 @@ services:
       REGISTRY_SCHEME: http
     volumes:
       - build-worker-workspaces:/var/lib/deployflow/workspaces
+      # Optional operator-supplied GitHub App key (gitignored local secret).
+      - ./\.secrets\github-app.pem:/run/secrets/github-app.pem:ro
     depends_on:
       buildkit:
         condition: service_started
