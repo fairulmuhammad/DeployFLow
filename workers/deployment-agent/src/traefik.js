@@ -21,6 +21,8 @@
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { CancelledError, DeployError } from './errors.js';
 import { sleep as defaultSleep } from './process.js';
@@ -102,46 +104,54 @@ export async function writeTraefikConfig(dir, environmentId, content, deps = {})
     throw trafficFailed('Traffic configuration is invalid.');
   }
   const finalPath = path.join(dir, `${environmentId}.yml`);
-  const tmpPath = path.join(dir, `.${environmentId}.yml.tmp-${randomFn()}`);
 
-  let handle = null;
-  try {
-    handle = await fs.open(tmpPath, 'w', 0o644);
-    await handle.writeFile(content);
-    await handle.sync();
-    await handle.close();
-    handle = null;
-    await renameFn(tmpPath, finalPath);
-    // DF-034 rehearsal: some file watchers (Docker Desktop bind mounts)
-    // miss rename events, so Traefik kept 404ing during activation.
-    // Rewriting the same content in place after the rename makes the
-    // final content visible to MODIFY-event watchers too. Best-effort:
-    // the rename already landed atomically.
+  // One atomic publish: temp file in the same directory, fsync, rename.
+  // On any failure the temp file is removed and the previous config (or
+  // its absence) is left untouched.
+  const publishOnce = async () => {
+    const tmpPath = path.join(dir, `.${environmentId}.yml.tmp-${randomFn()}`);
+    let handle = null;
     try {
-      const rewrite = await fs.open(finalPath, 'w', 0o644);
-      try {
-        await rewrite.writeFile(content);
-        await rewrite.sync();
-      } finally {
-        await rewrite.close();
+      handle = await fs.open(tmpPath, 'w', 0o644);
+      await handle.writeFile(content);
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await renameFn(tmpPath, finalPath);
+    } catch (error) {
+      if (handle) {
+        try {
+          await handle.close();
+        } catch {
+          // Best-effort only.
+        }
       }
-    } catch {
-      // Ignore: rename path already succeeded.
-    }
-  } catch (error) {
-    if (handle) {
       try {
-        await handle.close();
+        await fs.rm(tmpPath, { force: true });
       } catch {
-        // Best-effort only.
+        // Best-effort: the temp file must not linger as a half-written config.
       }
+      throw error;
     }
-    try {
-      await fs.rm(tmpPath, { force: true });
-    } catch {
-      // Best-effort: the temp file must not linger as a half-written config.
-    }
+  };
+
+  try {
+    await publishOnce();
+  } catch {
     throw trafficFailed('Writing the traffic configuration failed.');
+  }
+  // DF-034 rehearsal: some file watchers (Docker Desktop bind mounts)
+  // miss the first rename event, so Traefik kept 404ing during
+  // activation. Publishing the same content a second time atomically
+  // (never truncate-in-place: a watcher could observe an empty config
+  // mid-rewrite, and a failed in-place rewrite could strand a partial
+  // file) makes the config visible to watchers that only fire on the
+  // second event. Best-effort: the first publish already landed
+  // atomically, so a second-publish failure leaves a valid config.
+  try {
+    await publishOnce();
+  } catch {
+    // Ignore: first publish succeeded atomically.
   }
   return finalPath;
 }
@@ -167,6 +177,59 @@ export async function removeTraefikConfig(dir, environmentId, deps = {}) {
 }
 
 /**
+ * Default route-verify transport: a minimal fetch-shaped HTTP client.
+ *
+ * Node's global `fetch` (undici) treats `Host` as a forbidden header and
+ * silently drops caller-supplied values, so a request built with
+ * `fetch(url, { headers: { Host } })` reaches Traefik with
+ * `Host: <traefikHost>:<port>` and the `Host(<publicHost>)` router rule
+ * never matches (DF-034 live rehearsal: every activation exhausted with
+ * ROUTE_VERIFY_FAILED/404 while the rendered config was correct and
+ * loaded). `node:http` honors the explicit Host header. Redirects are
+ * never followed; the returned body is discard-only ({ cancel }).
+ * Supported init surface: method, plain-object headers, abort signal.
+ * Other fetch init options (redirect mode, body, credentials) are not
+ * implemented here; the only caller (verifyRoute) needs none of them.
+ *
+ * @param {string} url Absolute http(s) URL
+ * @param {{ method?: string, headers?: Record<string, string>, signal?: AbortSignal }} [init]
+ * @returns {Promise<{ status: number, body: { cancel: () => Promise<void> } }>}
+ */
+export function hostHeaderFetch(url, init = {}) {
+  return new Promise((resolve, reject) => {
+    let target;
+    try {
+      target = new URL(url);
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    const isHttps = target.protocol === 'https:';
+    const request = (isHttps ? https : http).request({
+      protocol: target.protocol,
+      hostname: target.hostname.replace(/^\[(.*)\]$/, '$1'),
+      port: target.port === '' ? (isHttps ? 443 : 80) : Number(target.port),
+      path: `${target.pathname}${target.search}`,
+      method: typeof init.method === 'string' ? init.method : 'GET',
+      headers: init.headers ?? {},
+      signal: init.signal,
+    }, (res) => {
+      res.on('error', () => {});
+      resolve({
+        status: res.statusCode ?? 0,
+        body: {
+          cancel: async () => {
+            res.destroy();
+          },
+        },
+      });
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
+
+/**
  * Poll the public route through Traefik until a success status appears.
  * Each attempt sends an explicit `Host: <publicHost>` header (the agent
  * reaches Traefik directly on the internal network, not via DNS), does not
@@ -183,7 +246,7 @@ export async function removeTraefikConfig(dir, environmentId, deps = {}) {
  *   intervalSeconds: number,
  *   timeoutSeconds: number,
  *   signal?: AbortSignal,
- *   fetchImpl?: typeof fetch,
+ *   fetchImpl?: (url: string, init?: object) => Promise<{ status: number, body?: { cancel?: () => Promise<void> } }>,
  *   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>,
  *   onRetry?: (attempt: number) => Promise<void> | void,
  * }} options
@@ -202,12 +265,12 @@ export async function verifyRoute(options) {
     intervalSeconds = 1,
     timeoutSeconds = 1,
     signal,
-    fetchImpl = globalThis.fetch,
+    fetchImpl = hostHeaderFetch,
     sleep = defaultSleep,
     onRetry,
   } = options ?? {};
 
-  const fetchFn = typeof fetchImpl === 'function' ? fetchImpl : globalThis.fetch;
+  const fetchFn = typeof fetchImpl === 'function' ? fetchImpl : hostHeaderFetch;
   const sleepFn = typeof sleep === 'function' ? sleep : defaultSleep;
   const statuses = Array.isArray(successStatuses) ? successStatuses : [];
   const totalAttempts = (Number.isInteger(retries) && retries >= 0 ? retries : 0) + 1;

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -179,6 +180,66 @@ test('LOW: write/removeTraefikConfig reject non-UUID environment ids (no path es
   }
   assert.deepEqual(await fs.readdir(dir), [], 'nothing written for invalid ids');
   await assert.rejects(() => fs.stat(path.join(dir, '..', 'evil.yml')), /ENOENT/);
+});
+
+test('verifyRoute default transport sends Host on the wire (DF-034: undici fetch drops it)', async (t) => {
+  // Regression: the previous default (global fetch) silently strips the
+  // caller-supplied Host header, so Traefik's Host() rule never matched
+  // and every live activation failed ROUTE_VERIFY_FAILED. Mock-based
+  // tests above cannot see this; assert against a real local server.
+  const seenHosts = [];
+  const server = http.createServer((req, res) => {
+    seenHosts.push(req.headers.host);
+    res.writeHead(200);
+    res.end('ok');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  const { port } = server.address();
+  const result = await verifyRoute({
+    traefikHost: '127.0.0.1',
+    traefikPort: port,
+    publicHost: 'api.example.com',
+    path: '/healthz',
+    successStatuses: [200],
+    retries: 0,
+    intervalSeconds: 0,
+    timeoutSeconds: 2,
+  });
+  assert.deepEqual(result, { attempts: 1, status: 200 });
+  assert.deepEqual(seenHosts, ['api.example.com'], 'server must observe the explicit Host header, not 127.0.0.1:<port>');
+});
+
+test('verifyRoute default transport honors per-attempt timeout against a hanging server', async (t) => {
+  // Wire-level: a server that never responds must exhaust to
+  // ROUTE_VERIFY_FAILED via the internal abort timer (not hang).
+  const server = http.createServer(() => {
+    // Intentionally never respond.
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  const { port } = server.address();
+  const started = Date.now();
+  await assert.rejects(
+    () => verifyRoute({
+      traefikHost: '127.0.0.1',
+      traefikPort: port,
+      publicHost: 'api.example.com',
+      path: '/healthz',
+      successStatuses: [200],
+      retries: 0,
+      intervalSeconds: 0,
+      timeoutSeconds: 0.3,
+    }),
+    (e) => e.code === 'ROUTE_VERIFY_FAILED' && e.step === 'activate',
+  );
+  assert.ok(Date.now() - started < 5000, 'timeout must bound the attempt');
 });
 
 test('verifyRoute caller abort -> CancelledError at activate', async () => {
