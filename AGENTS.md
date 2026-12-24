@@ -422,6 +422,15 @@ From blueprint §14, plus local additions:
   the agent's first-deploy slot is green, matching `CompleteJob`. Remaining (owner-blocked): duplicate-webhook
   rehearsal (needs a public webhook URL), production inputs/deploy, second-person PRD §10 acceptance.
   Handoff: `docs/agents/DF-034-step-by-step.md`.
+- Installer scripts (`scripts/install.sh` for Linux/macOS/WSL2, `scripts/install.ps1` for Windows) automate the
+  README first run: preflight (docker compose v2, ports, RAM, WSL `/mnt/*` guard), `.env` + generated secrets
+  (DB password only when no `deployflow_postgres-data` volume exists — it is baked in on first init),
+  `.secrets/github-app.pem` placeholder file (a missing file becomes a directory mount — never let Docker
+  create it), base-compose build/up + migrations, optional demo seed and worker registration via the
+  bootstrap-token API. README gained Prerequisites detail, a Quick install section, and a Windows vs
+  Linux vs WSL2 differences table (watcher-less bind mounts, forward-slash paths, socket/permissions,
+  dev-override blank-page trap, Traefik 504-after-recreate behavior). E2E-tested: fresh-clone install in
+  WSL2 on alternate ports (after fixing the volume-password bug the test caught); PS dry-run on Windows.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by
