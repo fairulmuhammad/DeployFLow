@@ -342,6 +342,10 @@ Implemented completion rules (DF-019, build jobs):
 `job_type=rollback` is identical except it carries `rollback_of_deployment_id` and the image comes from the target
 release. There is no build, push, or clone step.
 
+Slot selection (blue-green): the agent starts the idle slot — opposite `previous_release.slot` when a release is
+active, or `green` when `previous_release` is null (first deploy to the environment) — and reports that slot at
+completion. The control plane rejects any other reported slot with `STATE_CONFLICT` (DF-025).
+
 ---
 
 ## 7. Runtime configuration fetch (deploy only)

@@ -618,7 +618,12 @@ export async function runJob({ job, client, config = {}, deps = {}, signal: exte
     // SHA-256-derived (never a UUIDv7 prefix — timestamps collide, H1).
     const envShort = environmentShortId(environmentId);
     const networkName = `df-env-${envShort}`;
-    const slot = job.strategy?.previous_release?.slot === 'blue' ? 'green' : 'blue';
+    // Idle slot mirrors the control-plane activation rule (CompleteJob,
+    // DF-025): opposite the active release, or `green` for the first
+    // deploy to an environment (previous_release null). Reporting any
+    // other slot is rejected STATE_CONFLICT at /complete.
+    const previousSlot = job.strategy?.previous_release?.slot;
+    const slot = previousSlot === 'blue' ? 'green' : previousSlot === 'green' ? 'blue' : 'green';
     const containerName = `df-${envShort}-${slot}`;
     const organizationId = typeof job.organization_id === 'string' ? job.organization_id : '';
     const networkLabels = {

@@ -206,7 +206,9 @@ test('happy path completes: activate writes config, verifies, reports succeeded,
   const outcome = await runJob({ job, client, config: BASE_CONFIG, deps });
 
   assert.equal(outcome.status, 'completed');
-  assert.equal(outcome.slot, 'blue');
+  // No previous release (makeJob default): first deploy takes green,
+  // matching the control-plane activation rule (DF-025).
+  assert.equal(outcome.slot, 'green');
   assert.equal(outcome.container_id, docker.startCalls[0].id);
   assert.equal(client.failCalls.length, 0, 'no failure reported on the happy path');
 
@@ -229,7 +231,7 @@ test('happy path completes: activate writes config, verifies, reports succeeded,
   assert.equal(client.completeCalls.length, 1);
   assert.deepEqual(client.completeCalls[0].payload, {
     lease_token: job.lease_token,
-    slot: 'blue',
+    slot: 'green',
     container_id: docker.startCalls[0].id,
     health: { status: 'succeeded', attempts: 1 },
   });
@@ -251,7 +253,7 @@ test('happy path completes: activate writes config, verifies, reports succeeded,
   assert.equal(docker.networkCalls[0].labels['deployflow.environment'], ENV_ID);
   assert.equal(docker.createCalls.length, 1);
   const createSpec = docker.createCalls[0].spec;
-  assert.equal(createSpec.name, `df-${ENV_SHORT}-blue`);
+  assert.equal(createSpec.name, `df-${ENV_SHORT}-green`);
   assert.equal(createSpec.network, NETWORK_NAME);
   assert.equal(createSpec.imageUri, `registry:5000/acme/api@${DIGEST}`);
   assert.equal(createSpec.memoryMb, 512);
@@ -264,7 +266,7 @@ test('happy path completes: activate writes config, verifies, reports succeeded,
     'deployflow.organization': job.organization_id,
     'deployflow.environment': ENV_ID,
     'deployflow.release': job.deployment_id,
-    'deployflow.slot': 'blue',
+    'deployflow.slot': 'green',
   });
   assert.equal(docker.startCalls.length, 1);
   assert.equal(docker.inspectCalls.length, 1);
@@ -310,6 +312,28 @@ test('slot flips to green when previous release occupies blue', async () => {
   assert.equal(outcome.slot, 'green');
   assert.equal(docker.createCalls[0].spec.name, `df-${ENV_SHORT}-green`);
   assert.equal(docker.createCalls[0].spec.labels['deployflow.slot'], 'green');
+});
+
+test('slot flips to blue when previous release occupies green', async () => {
+  const docker = new FakeDockerRuntime();
+  const { deps } = makeDeps({ docker });
+  const client = new FakeClient();
+  const job = makeJob({
+    strategy: {
+      type: 'blue_green',
+      slots: ['blue', 'green'],
+      previous_release: {
+        release_id: '0192f0c4-6666-4777-8888-9999aaaabbbb',
+        slot: 'green',
+        image_uri: `registry:5000/acme/api@${DIGEST}`,
+      },
+    },
+  });
+  const outcome = await runJob({ job, client, config: BASE_CONFIG, deps });
+  assert.equal(outcome.status, 'completed');
+  assert.equal(outcome.slot, 'blue');
+  assert.equal(docker.createCalls[0].spec.name, `df-${ENV_SHORT}-blue`);
+  assert.equal(docker.createCalls[0].spec.labels['deployflow.slot'], 'blue');
 });
 
 test('wrapped {data} config responses are unwrapped', async () => {
@@ -658,7 +682,7 @@ test('H1: network/env names use sha256 short id, never the UUIDv7 prefix', async
   assert.equal(docker.networkCalls[0].name, expectedName);
   assert.notEqual(docker.networkCalls[0].name, NETWORK_NAME);
   assert.ok(!docker.networkCalls[0].name.includes('0192f0c4'), 'timestamp prefix must not appear');
-  assert.equal(docker.createCalls[0].spec.name, `df-${environmentShortId(twinId)}-blue`);
+  assert.equal(docker.createCalls[0].spec.name, `df-${environmentShortId(twinId)}-green`);
 });
 
 test('H1: existing network with foreign labels hard-fails, creates nothing', async () => {
@@ -682,13 +706,13 @@ test('H2: own orphan is reconciled (stop+rm) and the job completes', async () =>
   const job = makeJob();
   docker.seedContainer({
     id: 'orphan-1',
-    name: `df-${ENV_SHORT}-blue`,
+    name: `df-${ENV_SHORT}-green`,
     imageUri: `registry:5000/acme/api@${DIGEST}`,
     labels: {
       'deployflow.managed': 'true',
       'deployflow.organization': job.organization_id,
       'deployflow.environment': ENV_ID,
-      'deployflow.slot': 'blue',
+      'deployflow.slot': 'green',
     },
   });
   const { deps } = makeDeps({ docker });
@@ -707,12 +731,12 @@ test('H2: foreign orphan (label mismatch) hard-fails and is never touched', asyn
   const docker = new FakeDockerRuntime();
   docker.seedContainer({
     id: 'foreign-1',
-    name: `df-${ENV_SHORT}-blue`,
+    name: `df-${ENV_SHORT}-green`,
     imageUri: `registry:5000/acme/api@${DIGEST}`,
     labels: {
       'deployflow.managed': 'true',
       'deployflow.environment': 'some-other-environment',
-      'deployflow.slot': 'blue',
+      'deployflow.slot': 'green',
     },
   });
   const { deps } = makeDeps({ docker });
@@ -732,12 +756,12 @@ test('H2: orphan with matching labels but different image digest hard-fails unto
   const job = makeJob();
   docker.seedContainer({
     id: 'orphan-2',
-    name: `df-${ENV_SHORT}-blue`,
+    name: `df-${ENV_SHORT}-green`,
     imageUri: `registry:5000/acme/api@sha256:${'b'.repeat(64)}`,
     labels: {
       'deployflow.managed': 'true',
       'deployflow.environment': ENV_ID,
-      'deployflow.slot': 'blue',
+      'deployflow.slot': 'green',
     },
   });
   const { deps } = makeDeps({ docker });
