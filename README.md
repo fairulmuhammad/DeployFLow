@@ -91,10 +91,11 @@ Use this when you want a real repository to build and deploy. In addition to the
 For the Docker-based installation:
 
 - Git
-- Docker Engine or Docker Desktop 27+ with BuildKit and Docker Compose v2
-- GNU Make
-  - On Windows, use Git Bash, WSL, or another environment that provides `make`.
-- Enough memory/disk for the local stack. The first build downloads several images and can take a while.
+- Docker Engine or Docker Desktop 27+ with BuildKit and Docker Compose v2 (`docker compose version` must work)
+- `curl` (used by the installer script to register workers; Windows 10+ ships one, Linux distros may need `apt install curl`)
+- GNU Make — **only for the manual Makefile workflow below**. The installer scripts do not need it. On Windows, use Git Bash, WSL, or another environment that provides `make` if you want the `make` targets.
+- Memory/disk: 4 GB RAM is the practical minimum for the full stack, 8 GB recommended (the first build pulls several images and can take a while). In WSL2, the default VM memory may be smaller than your host's — set it explicitly in `%USERPROFILE%\.wslconfig` (`[wsl2]` → `memory=8GB`) and run `wsl --shutdown`.
+- Free host ports: **8000** (dashboard), **80/443** (Traefik), **5000** (local registry, loopback only), **9000** (local S3 mock). IIS/XAMPP on Windows or nginx/Apache on Linux commonly hold 80/443 — override with `APP_PORT`, `TRAEFIK_HTTP_PORT`, `TRAEFIK_HTTPS_PORT`, `REGISTRY_PORT`, `S3_PORT` in `.env` or the environment.
 
 Host PHP, Composer, and Node are **not required** for the normal Docker installation. You need them only for:
 
@@ -110,7 +111,72 @@ For a real application deployment, also prepare:
 
 ---
 
+## Quick install (script, recommended for a first run)
+
+The installer automates Steps 1–2 below (and optionally demo seeding from Step 3 and worker registration from Steps 5–6). It checks prerequisites first, generates secrets into `.env`, creates a placeholder GitHub App key file, builds/starts the stack with the **base** Compose file, runs migrations, and waits for `/healthz`.
+
+**Linux / macOS / WSL2** (run inside your WSL distro, from a clone on the Linux filesystem — e.g. `~/DeployFlow`, not `/mnt/c`):
+
+```bash
+git clone https://github.com/fairulmuhammad/DeployFlow.git ~/DeployFlow
+cd ~/DeployFlow
+bash scripts/install.sh --with-workers --demo   # add flags as needed, see below
+```
+
+**Windows (PowerShell):**
+
+```powershell
+git clone https://github.com/fairulmuhammad/DeployFlow.git
+cd DeployFlow
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -WithWorkers -Demo
+# (or in PowerShell 7: pwsh -File scripts\install.ps1 -WithWorkers -Demo)
+```
+
+| Flag | Effect |
+|---|---|
+| `--with-workers` / `-WithWorkers` | Register `build-01` + `deploy-01` via the bootstrap-token API, store credentials in `.env`, and start BuildKit + build worker + deployment agent |
+| `--demo` / `-Demo` | Seed the local demo data (`demo@deployflow.test` / `DemoPassword123!`, Path A) |
+| `--public-clone` / `-PublicClone` | Set `GIT_PUBLIC_CLONE=true` (anonymous clone of **public** repos only — local rehearsal; see Step 4) |
+| `--add-hosts` / `-AddHosts` | Append `127.0.0.1` hosts entries for the deploy base domain (needs `sudo` / elevated PowerShell) |
+| `--dry-run` / `-DryRun` | Preflight + plan only; changes nothing |
+| `--force` / `-Force` | Continue despite environment warnings (e.g. a clone under `/mnt/*` in WSL2) |
+
+What the script deliberately does **not** do — these stay manual (Step 4 and below):
+
+- **Create/install the GitHub App** — that is a browser flow at github.com; afterwards put its private key at `.secrets/github-app.pem` and the `GITHUB_APP_*` values in `.env`.
+- **Production concerns** — real domain/DNS/TLS, registry choice (GHCR vs local), rotated production secrets, `METRICS_ENABLED` + `METRICS_TOKEN`, `PLATFORM_ADMIN_EMAILS`, `FORCE_HTTPS` (see [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)). The installer targets a local first run.
+- **Rotate passwords on re-runs** — re-running is idempotent and keeps existing `.env` values. One exception matters: `DB_PASSWORD` is baked into Postgres on first volume init, so the script only randomizes it when no `deployflow_postgres-data` volume exists yet (it warns loudly when keeping the example value against an existing volume).
+
+> The manual steps below remain the reference for what the script automates — and for the parts no script can do for you.
+
+---
+
+## Platform differences (Windows vs Linux vs WSL2/macOS)
+
+The same Compose stack runs everywhere, but the host filesystem and Docker plumbing differ in ways that have bitten real first runs:
+
+| Aspect | Linux (native Docker Engine) | macOS / Windows (Docker Desktop) | WSL2 |
+|---|---|---|---|
+| Filesystem for the clone | Native ext4 — best case | NTFS/APFS via the Docker Desktop VM file sharing | **Clone inside the distro** (`~/DeployFlow`). Under `/mnt/c` (NTFS via virtiofs) file watching and uid mapping misbehave — the installer refuses to run there without `--force` |
+| Traefik dynamic-config watching | `inotify` works immediately | File sharing may miss rename events | Same virtiofs caveat as Windows when the daemon is Docker Desktop's |
+| How activation copes | — | The deployment agent publishes the Traefik config **twice atomically** and re-publishes on every verification retry, so watcher-less mounts still converge (seconds slower, same result) | Same as Windows |
+| Docker socket for the deployment agent | `/var/run/docker.sock`; add your user to the `docker` group or use `sudo` | Docker Desktop provides `/var/run/docker.sock` inside containers via its VM — the Compose mount is unchanged | Either a WSL-native Engine socket **or** Docker Desktop's WSL integration — both present `/var/run/docker.sock`; don't mix contexts mid-setup (`docker context ls`) |
+| PEM file permissions | Containers run as uid 82 (`www-data`) / 1000 (`node`): a `600` key owned by you is unreadable in-container → local-dev `chmod 644 .secrets/github-app.pem` | Docker Desktop maps permissions leniently; `600` usually still reads | Follows whichever daemon serves the containers (see socket row) |
+| Paths in Compose volumes | Forward slashes: `./.secrets/github-app.pem` | Forward slashes (canonical for Compose on Windows too) | Forward slashes |
+| Shell/`make` | Native bash + make | No `make` by default → use `scripts/install.ps1`, or run the bash installer inside WSL2 | Bash installer inside the distro |
+
+More platform notes worth knowing:
+
+- **Dev override (all platforms):** plain `docker compose up` / `make up` auto-loads `docker-compose.override.yml`, which bind-mounts your working tree for hot reload. On a fresh clone there are no built frontend assets (`public/build` is gitignored) and a stale `public/hot` file points the browser at a dead Vite server — the classic blank page. The installer (and production) use **`docker compose -f docker-compose.yml`** only, which serves image-built assets and skips the host tree entirely. Use the override only when you intend to develop with a host Vite server (`npm run dev`).
+- **Hosts entries:** deployed apps get names like `<env>.<app>.<DEPLOY_BASE_DOMAIN>` (default base `apps.deployflow.test`). Hosts files have **no wildcards** — each hostname needs its own `127.0.0.1 <name>` line (`/etc/hosts` on Linux/macOS, `C:\Windows\System32\drivers\etc\hosts` on Windows), or real DNS. `--add-hosts`/`-AddHosts` adds the base-domain line (plus the demo staging line with `--demo`).
+- **Traefik re-attach:** when the Traefik container is recreated (`docker compose up -d` after config changes), its runtime attachment to per-environment networks is lost and deployed apps answer **504** until the next deployment (the agent re-attaches Traefik during the deploy step). If a route 504s right after a Traefik restart, trigger any deployment to restore it.
+- **Line endings:** the repo enforces LF (`.gitattributes`), so `scripts/install.sh` runs as-is on Linux/macOS/WSL2; download with Git on Windows and keep `core.autocrlf` from rewriting it if you ever run the `.sh` from Git Bash.
+
+---
+
 ## Step 1 — Clone and create `.env`
+
+> Automated by the installer scripts above (`--dry-run` shows the plan). The manual equivalent:
 
 ```bash
 git clone https://github.com/fairulmuhammad/DeployFlow.git
@@ -274,7 +340,9 @@ Important details:
 
 - `GITHUB_APP_SLUG` is required before DeployFlow can redirect you to GitHub's installation page.
 - The **control plane** reads its private key from `GITHUB_APP_PRIVATE_KEY_PATH` (default in config: `/run/secrets/github_app.pem`).
-- The **build worker** expects the same PEM at `/run/secrets/github-app.pem` in the Compose setup. It must be mounted read-only; setting an environment variable alone does not put the key inside the container. The shipped Compose worker service does not itself declare that PEM mount, so add a read-only mount for your key file when you customize the local stack.
+- The **build worker** expects the same PEM at `/run/secrets/github-app.pem`. Compose already mounts `./.secrets/github-app.pem` read-only into both the control plane (`/run/secrets/github_app.pem`) and the build worker (`/run/secrets/github-app.pem`) — setting an environment variable alone does not put the key inside a container. Two gotchas:
+  - **The file must exist** (even empty) before `docker compose up`: with no file at `./.secrets/github-app.pem`, Docker creates a *directory* there and the later real-key mount breaks. The installer creates an empty placeholder for you; replace its contents with your downloaded `.pem`.
+  - **Linux permissions:** on Linux the containers read the bind mount as uid 82 (`www-data`) / 1000 (`node`), so a `600` key owned by your user is unreadable inside. For local development, `chmod 644 .secrets/github-app.pem` (or use a shared group); on Windows/Docker Desktop the mapping is lenient. Never commit the key — `.secrets/` is gitignored.
 - The private key is a secret. Keep it outside Git, preferably in your secret manager or a restricted file mount. See [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) §5 and §11.
 
 After saving GitHub settings, restart the control-plane services so the new configuration is loaded:
