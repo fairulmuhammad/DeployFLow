@@ -51,7 +51,7 @@ it('shows the current milestone and recent progress', function () {
             ->where('tasks.7.id', 'DF-033')
             ->where('tasks.7.status', 'done')
             ->where('tasks.8.id', 'DF-034')
-            ->where('tasks.8.status', 'planned')
-            ->where('tasks.8.note', null)
+            ->where('tasks.8.status', 'in_progress')
+            ->where('tasks.8.note', 'v1.0.0 out; prod + acceptance pending')
             ->has('nextSteps'));
 });

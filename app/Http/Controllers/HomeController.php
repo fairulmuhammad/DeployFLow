@@ -92,7 +92,7 @@ final class HomeController extends Controller
             [
                 'id' => 'M8',
                 'name' => 'Release',
-                'detail' => 'Control-plane release, staging/prod deploy, smoke tests and release notes.',
+                'detail' => 'v1.0.0 released (GHCR + GitHub Release); staging rehearsal proven. Production deploy and second-person acceptance pending.',
                 'status' => 'in_progress',
             ],
         ];
@@ -132,31 +132,31 @@ final class HomeController extends Controller
                 'id' => 'DF-030',
                 'title' => 'End-to-end idempotency suite',
                 'status' => 'done',
-                'note' => 'Local stack',
+                'note' => 'Merged #36',
             ],
             [
                 'id' => 'DF-031',
                 'title' => 'Failure-injection suite (FT-01…20)',
                 'status' => 'done',
-                'note' => 'Local stack',
+                'note' => 'Merged #37',
             ],
             [
                 'id' => 'DF-032',
                 'title' => 'Observability (logs, metrics, alerts)',
                 'status' => 'done',
-                'note' => 'Local stack',
+                'note' => 'Merged #38',
             ],
             [
                 'id' => 'DF-033',
                 'title' => 'Security review (SEC-01…20)',
                 'status' => 'done',
-                'note' => 'Local stack',
+                'note' => 'Merged #39',
             ],
             [
                 'id' => 'DF-034',
                 'title' => 'Release',
-                'status' => 'planned',
-                'note' => null,
+                'status' => 'in_progress',
+                'note' => 'v1.0.0 out; prod + acceptance pending',
             ],
         ];
     }
@@ -167,8 +167,9 @@ final class HomeController extends Controller
     private static function nextSteps(): array
     {
         return [
-            'Push the stacked DF-030…DF-033 branches and open the M7 PR stack (connectivity pending).',
-            'DF-034: staging + production deploy, smoke tests, release notes.',
+            'DF-034 remaining: duplicate-webhook rehearsal (needs a public webhook URL).',
+            'Provide production inputs (host, domain, registry, rotated secrets) and run the production deploy.',
+            'Second-person PRD §10 acceptance on the production install.',
         ];
     }
 }

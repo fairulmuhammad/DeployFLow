@@ -96,24 +96,28 @@ flowchart LR
 
 ---
 
-## 3. Current position (2026-12-19)
+## 3. Current position (2026-12-24)
 
-M0–M3 complete, M4 in progress. DF-015, DF-016, DF-017 and DF-018 are implemented and pushed as stacked PRs #14,
-#15, #16 and #17 (`main ← 015 ← 016 ← 017 ← 018`). The handoff doc for each task holds the implementation detail.
+M0–M7 are complete and merged. M8 (DF-034) is in progress: **v1.0.0 is released** (GHCR images + GitHub
+Release, demo repo `fairulmuhammad/deployflow-demo`, release notes in `docs/releases/v1.0.0.md`), and the
+live staging rehearsal cycle is proven — good deploy → `BROKEN=1` variant rejected at the health gate with
+the previous release untouched → second deploy flips slots → rollback restores the earlier digest — including
+two activation fixes merged in #57 (Host-header transport in route verification; green-first slot).
+Remaining DF-034 exit items are owner-blocked: production inputs/deploy, the duplicate-webhook rehearsal
+(needs a public webhook URL), and second-person PRD §10 acceptance. Per-task detail lives in
+`docs/agents/DF-0NN-step-by-step.md`; the chronological record is `AGENTS.md` §11.
 
-| Task | Status | PR / commit | Handoff |
-|---|---|---|---|
-| DF-009 GitHub App | Merged | #5 | `docs/agents/DF-009-step-by-step.md` |
-| DF-010 Webhooks | Merged | #6 | `docs/agents/DF-010-step-by-step.md` |
-| DF-011 Repositories | Merged | #7 | `docs/agents/DF-011-step-by-step.md` |
-| DF-011 fix — fail closed when the App is unconfigured | Merged | #10 | `AGENTS.md` §11 |
-| DF-012 Applications | Merged | #8 | `docs/agents/DF-012-step-by-step.md` |
-| DF-013 Environments | Merged | #9 | `docs/agents/DF-013-step-by-step.md` |
-| Dev tooling — test database + demo seeder | Merged | #11 | `docs/TESTING.md` §1, `AGENTS.md` §6 |
-
-**DF-014 — encrypted environment variables merged (PR #13).** It was the last M3 task and unblocked M4. DF-015
-(worker contract + schemas) is open as PR #14, DF-016 (worker registration + heartbeat) as PR #15, and DF-017
-(job leasing + reaper) as PR #16 — stacked `main ← 015 ← 016 ← 017`. DF-018 is implemented on top of that stack.
+| Milestone | Status | Key merges |
+|---|---|---|
+| M0 Foundation | Complete | CI green since PR #5 |
+| M1 Identity & tenancy | Complete | DF-005…DF-008 |
+| M2 GitHub integration | Complete | DF-009…DF-011 (#5–#7), fail-closed fix #10 |
+| M3 Applications | Complete | DF-012 (#8), DF-013 (#9), DF-014 (#13) |
+| M4 Build pipeline | Complete | DF-015…DF-020 (#14, #20–#23) |
+| M5 Deployment engine | Complete | DF-021…DF-025 (#24–#28) |
+| M6 Visibility & recovery | Complete | DF-026…DF-029 (#30–#33) |
+| M7 Security & reliability | Complete | DF-030…DF-033 (#36–#39), sweep #40 |
+| M8 Release | In progress | v1.0.0 released (#44–#47, #55–#57); prod + acceptance pending |
 
 ### 3.1 Carry-over notes
 
@@ -530,7 +534,7 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 
 ### M7 — Hardening
 
-Status: **complete locally** (DF-030…DF-033 stacked branches; PRs pending connectivity).
+Status: **complete** (DF-030…DF-033 merged #36–#39; docs sweep #40).
 Exit proof: SEC-01…20 evidenced, FT-01…20 automated, alerts drill executed (DF-032 handoff).
 
 **DF-030 — Idempotency**
@@ -552,6 +556,8 @@ Exit proof: SEC-01…20 evidenced, FT-01…20 automated, alerts drill executed (
 **DF-034 — Release**
 - Staging + prod deploy of the control plane, worker images, smoke tests, docs, demo repo, release notes, screenshots.
 - Exit: PRD §10 acceptance script executed by someone other than the author.
+- Status: **in progress** — v1.0.0 released and the staging rehearsal cycle proven (#43–#57; see
+  `docs/agents/DF-034-step-by-step.md`); production deploy and second-person acceptance pending owner inputs.
 
 ---
 
