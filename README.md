@@ -4,7 +4,7 @@ DeployFlow is a self-hosted deployment control plane for applications you own. C
 
 In short: **push code → DeployFlow builds it in isolation → health-checks the new version → switches traffic only when it is healthy → keeps the old version for rollback.**
 
-> **Status:** v1.0.0 is released. The end-to-end pipeline (GitHub App + webhooks, organizations/RBAC, encrypted environment variables, isolated rootless builds, digest-verified registry pushes, leased workers, blue-green deployment, log viewer, rollback, notifications, observability, and the completed audit trail) is implemented and covered by automated tests. See [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/TASKS.md`](docs/TASKS.md), and [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md).
+> **Status:** v1.0.0 is released. The end-to-end pipeline (GitHub App + webhooks, organizations/RBAC, encrypted environment variables, isolated rootless builds, digest-verified registry pushes, leased workers, blue-green deployment, log viewer, rollback, notifications, observability, and the completed audit trail) is implemented and covered by automated tests. The live staging rehearsal (deploy → broken variant rejected with the previous release untouched → rollback) is proven end-to-end; a production deployment and second-person acceptance remain as the final DF-034 steps. See [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/TASKS.md`](docs/TASKS.md), [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md), and [`docs/agents/DF-034-step-by-step.md`](docs/agents/DF-034-step-by-step.md).
 
 ---
 

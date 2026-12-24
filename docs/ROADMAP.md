@@ -9,9 +9,10 @@ M3 is complete (DF-012 applications, DF-013 environments, DF-014 encrypted varia
 digest, DF-020 build logs — all merged: #14, #20, #21, #22, #23); M5 is complete (DF-021 state machine +
 events/outbox, DF-022 agent auth + config endpoint, DF-023 deployment agent, DF-024 health gate, DF-025
 blue-green activation — merged #24–#28); M6 is complete (DF-026 history, DF-027 log viewer, DF-028 rollback,
-DF-029 notifications — merged #30–#33); M7 is complete locally on stacked DF-030…DF-033 branches
-(idempotency, failure injection FT-01…20, observability, security review — PRs pending connectivity);
-M8 (release) is next. Task-level status,
+DF-029 notifications — merged #30–#33); M7 is complete (DF-030…DF-033 merged #36–#39, docs sweep #40);
+M8 is in progress: v1.0.0 is released (GHCR images + GitHub Release) and the DF-034 live rehearsal cycle
+(deploy → broken variant → rollback, including two activation fixes) is proven — merged #57. Production
+deploy and second-person PRD §10 acceptance remain, pending owner inputs. Task-level status,
 carry-over notes, and every known gap live in `docs/TASKS.md` §3.
 
 | M | Milestone | Est. | Status | Outcome |
@@ -23,8 +24,8 @@ carry-over notes, and every known gap live in `docs/TASKS.md` §3.
 | M4 | Build pipeline | 2-3 w | Complete (DF-015…DF-020 merged #14, #20–#23) | Isolated build → verified digest |
 | M5 | Deployment engine | 2–3 w | Complete (DF-021…DF-025 merged #24–#28) | Blue-green with a health gate |
 | M6 | Logs & rollback | 1–2 w | Complete (DF-026…DF-029 merged #30–#33) | Investigate failures, restore releases |
-| M7 | Security & reliability | 2 w | Complete locally (DF-030…DF-033 stacked, PRs pending) | Failure/security suites green |
-| M8 | Release | 1 w | Not started | Reproducible demo + docs |
+| M7 | Security & reliability | 2 w | Complete (DF-030…DF-033 merged #36–#39) | Failure/security suites green |
+| M8 | Release | 1 w | In progress (v1.0.0 released; prod + acceptance pending) | Reproducible demo + docs |
 
 ---
 

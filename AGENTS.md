@@ -412,6 +412,16 @@ From blueprint §14, plus local additions:
   Residuals: Actions SHA pinning (network-blocked), Trivy CI-only, revocation/export audits (no endpoints).
   Gate: full Pest **787 passed**, Pint/PHPStan clean, composer+npm audits clean. Handoff:
   `docs/agents/DF-033-step-by-step.md`.
+- M7 complete. DF-030…DF-033 merged bottom-up as PRs #36–#39 (superseding the stacked-local wording above);
+  docs sweep #40, ADR-023 accepted #41, Actions SHA pinning #42.
+- M8 in progress. DF-034: v1.0.0 released (GHCR images + GitHub Release; #43–#56), public demo repo
+  `fairulmuhammad/deployflow-demo`, README setup rewrite. Live staging rehearsal cycle proven in WSL2
+  (good deploy green → `BROKEN=1` rejected at health_check with previous release untouched → deploy blue →
+  rollback to green), including two activation fixes merged #57: `verifyRoute` now sends the Host header via
+  `node:http` (undici `fetch` silently drops it — every live activation had failed `ROUTE_VERIFY_FAILED`) and
+  the agent's first-deploy slot is green, matching `CompleteJob`. Remaining (owner-blocked): duplicate-webhook
+  rehearsal (needs a public webhook URL), production inputs/deploy, second-person PRD §10 acceptance.
+  Handoff: `docs/agents/DF-034-step-by-step.md`.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by
