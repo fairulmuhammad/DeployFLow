@@ -202,3 +202,21 @@ Forms: disable submit while pending, preserve input on validation error, announc
 - Dates: `<time dateTime>` with relative + absolute on hover/tooltip.
 - No client-side secret handling; no localStorage for anything except UI preferences.
 - Component tests only where logic is non-trivial; visual checks are manual per milestone.
+
+---
+
+## 10. Implementation status (2026-12-29)
+
+Implemented in the frontend polish pass on `chore/ui-polish`; deferred items are itemized with steps in
+`docs/agents/UI-POLISH-step-by-step.md`.
+
+- **Delivered:** semantic token palette and stacked-card tables; AppLayout drawer, flash alerts, and toast live region;
+  shared components (`Dialog`, `DangerDialog`, `Button`, `StatusBadge`, kind-aware `DeploymentStatusBadge`, `FormField`,
+  `Alert`, `EmptyState`, `Timeline`, `CodeBlock`, `CopyField`, `Skeleton`); all pages restyled; deploy/rollback dialogs
+  with SHA validation, idempotency key per open, 409 running-deployment link, error request IDs and role copy; log
+  viewer follow-state announcements, skeleton, and scoped errors; relative + absolute dates; accessible confirmations
+  replacing native dialogs.
+- **Open:** §3 `DataTable` sort/pagination/loading controls and log download; §5.5 active release and resolved branch head
+  in the deploy dialog (needs backend props/endpoint). Until then the deploy dialog accepts a validated commit SHA.
+- **Tests:** frontend helper unit tests are deferred until an approved test runner (e.g. Vitest) is added; verification
+  currently relies on `tsc --noEmit`, the Vite build, and manual browser QA.
