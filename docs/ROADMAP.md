@@ -15,8 +15,10 @@ M8 is in progress: v1.0.0 is released (GHCR images + GitHub Release) and the DF-
 deploy and second-person PRD §10 acceptance remain, pending owner inputs. A 2026-12-29 audit also found one
 open v1 requirement: PRD goal 3 / FR-009 (push webhook triggers a deployment for a matching branch) is not
 implemented. It is tracked in `docs/TASKS.md` §3.1 and `docs/POST-V1.md`. Task-level status, carry-over
-notes, and every known gap live in `docs/TASKS.md` §3. Post-v1 direction is drafted in `docs/POST-V1.md`
-(owner decision pending).
+notes, and every known gap live in `docs/TASKS.md` §3. Post-v1 direction is drafted in `docs/POST-V1.md`;
+the owner accepted its Phase 0 (v1 closeout) on 2026-12-29: DF-035…DF-039 plus the remaining DF-034
+acceptance, execution plan `docs/agents/V1-CLOSEOUT-plan.md`, implementation starts 2026-12-30. Phases 1-2
+remain draft.
 
 | M | Milestone | Est. | Status | Outcome |
 |---|---|---:|---|---|
@@ -28,7 +30,7 @@ notes, and every known gap live in `docs/TASKS.md` §3. Post-v1 direction is dra
 | M5 | Deployment engine | 2–3 w | Complete (DF-021…DF-025 merged #24–#28) | Blue-green with a health gate |
 | M6 | Logs & rollback | 1–2 w | Complete (DF-026…DF-029 merged #30–#33) | Investigate failures, restore releases |
 | M7 | Security & reliability | 2 w | Complete (DF-030…DF-033 merged #36–#39) | Failure/security suites green |
-| M8 | Release | 1 w | In progress (v1.0.0 released; prod + acceptance pending) | Reproducible demo + docs |
+| M8 | Release | 1 w | In progress (v1.0.0 released; DF-035…DF-039 closeout + acceptance pending) | Reproducible demo + docs |
 
 ---
 
@@ -175,11 +177,14 @@ release notes, screenshots, known limitations.
 ## After v1 — direction (draft)
 
 Post-v1 direction, the response to the external product review, and sequencing live in
-[`docs/POST-V1.md`](POST-V1.md) (draft for owner decision; not an implementation contract). Summary:
+[`docs/POST-V1.md`](POST-V1.md) (Phase 0 accepted and scheduled as DF-035…DF-039; Phases 1-2 are draft).
+Summary:
 
-- **Phase 0 — close v1 first:** FR-009 push webhook auto-deploy, the owner-blocked DF-034 acceptance items
-  (production deploy, duplicate-webhook rehearsal, second-person PRD §10 acceptance), the UI homework in
-  `docs/agents/UI-POLISH-step-by-step.md`, and a docs accuracy pass. No new scope before these.
+- **Phase 0 — close v1 first (accepted 2026-12-29; starts 2026-12-30):** tracked as DF-035 push webhook
+  auto-deploy (FR-009), DF-036 public homepage + product framing, DF-037 organization dashboard + post-login
+  home, DF-038 deploy dialog active release + branch-head resolution, DF-039 remaining UI homework, and the
+  owner-blocked DF-034 acceptance items (production deploy, duplicate-webhook rehearsal, second-person PRD §10
+  acceptance). Execution plan: `docs/agents/V1-CLOSEOUT-plan.md`. No new scope before these.
 - **Phase 1 — production hardening and release-safety basics:** worker lifecycle/revocation and audit,
   zero-downtime compatibility contract, deployment approvals, external notifications, independent security
   audit, conditional release/migration hooks, operations evidence, and an evaluation of prebuilt-digest/CI
@@ -204,3 +209,5 @@ No post-v1 item is authorized until it is accepted into `docs/TASKS.md`; items m
 5. Scope additions require an ADR and a `PRD.md` update first.
 6. Post-v1 candidates require owner acceptance, task IDs in `docs/TASKS.md`, and an ADR where `docs/POST-V1.md`
    marks one as required.
+7. v1 closeout tasks DF-035…DF-039 follow `docs/agents/V1-CLOSEOUT-plan.md`; no post-v1 feature starts until
+   DF-034 is closed and the owner accepts the next Phase 1 item.

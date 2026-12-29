@@ -446,6 +446,13 @@ From blueprint §14, plus local additions:
   implemented (`GitHubWebhookEventProcessor::processPush()` creates no deployment; `is_auto_deploy` has no consumer;
   `DeploymentTrigger::Webhook`/`source_event_id` have no producer); README claims corrected. Docs-only change, no
   code, no ADR or invariant changes. Phase 0 closeout starts with FR-009.
+- v1 closeout plan (2026-12-29). Owner accepted the Phase 0 sequence from `docs/POST-V1.md` as the next
+  development work (starts 2026-12-30): DF-035 push webhook auto-deploy (FR-009), DF-036 public homepage,
+  DF-037 organization dashboard + post-login home, DF-038 deploy dialog active release + resolved branch head,
+  DF-039 remaining UI homework; DF-034 acceptance closes last. Execution plan:
+  `docs/agents/V1-CLOSEOUT-plan.md`. Updated `docs/TASKS.md` (§1-§5), `docs/POST-V1.md`, `docs/ROADMAP.md`,
+  `docs/PRD.md`. Docs only; no code, ADR, or invariant changes. Corrected the stale `docs/TASKS.md` §3.1 note
+  claiming Actions were unpinned (all workflows pin by SHA since #42).
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by

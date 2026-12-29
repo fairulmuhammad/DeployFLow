@@ -1,8 +1,11 @@
 # Post-v1 strategy and roadmap
 
-**Status:** Draft for owner decision (2026-12-29). Planning artifact only: this document does not change the v1
-contract and authorizes no implementation. Any item marked *ADR required* needs a new or revised ADR (and a
-`docs/PRD.md` update) before code, per `AGENTS.md` §3.
+**Status (2026-12-29):** Phase 0 (close v1) is **accepted by the owner** and scheduled in `docs/TASKS.md` as
+DF-035…DF-039 plus the remaining DF-034 acceptance; execution plan
+[`docs/agents/V1-CLOSEOUT-plan.md`](agents/V1-CLOSEOUT-plan.md), implementation starts 2026-12-30. Phases 1-2
+remain **drafts** and authorize nothing until accepted. This planning document does not change the v1 contract;
+any item marked *ADR required* needs a new or revised ADR (and a `docs/PRD.md` update) before code, per
+`AGENTS.md` §3.
 
 **Inputs:** external product review of DeployFlow (user-provided, 2026-12-29, based on the repository documentation);
 audit of `main` at `f49dae9`; `docs/PRD.md`; `docs/ROADMAP.md`; `docs/TASKS.md`; `docs/SECURITY.md`; `docs/DEPLOYMENT.md`.
@@ -87,9 +90,10 @@ Order of ambition:
 | Release artifacts | `v1.0.0` images on GHCR, release notes, demo repository, one-command installers (#59). |
 | Live proof | Staging rehearsal cycle proven in WSL2 (#57): good deploy → broken deploy rejected at health check with previous release untouched → slot flip → rollback. |
 | UI | Frontend-only polish merged (#60) across shell, components, and 19 pages. |
-| **Open v1 gap** | **FR-009 push webhook auto-deploy is not implemented** (see §1); README claim corrected 2026-12-29. |
-| DF-034 exit | Owner-blocked: production inputs/deploy, duplicate-webhook rehearsal (needs a public webhook URL), second-person PRD §10 acceptance. |
-| UI homework | Deploy dialog active release + branch head, DataTable controls/loading, log download, frontend helper unit tests (Vitest approval needed). Handoff: `docs/agents/UI-POLISH-step-by-step.md`. |
+| **Open v1 gap** | **FR-009 push webhook auto-deploy is not implemented** (see §1); README claim corrected 2026-12-29; scheduled as DF-035. |
+| **Homepage / dashboard** | `/` is a development-status page (`HomeController` renders milestones/tasks) and there is no authenticated dashboard. Scheduled as DF-036 / DF-037. |
+| DF-034 exit | Owner-blocked: production inputs/deploy, duplicate-webhook rehearsal (needs DF-035 + a public webhook URL), second-person PRD §10 acceptance. |
+| UI homework | Deploy dialog active release + branch head (DF-038), DataTable controls/loading + log download + frontend helper unit tests (DF-039; Vitest approval needed). Handoff: `docs/agents/UI-POLISH-step-by-step.md`. |
 | Security residuals | Worker revocation endpoint/audit and admin export audit have no endpoints yet (`SECURITY.md` §14); accepted limits in `SECURITY.md` §8; no independent external audit. |
 | Operations | Runbooks, monitoring profile, retention and smoke script exist; backup/restore evidence, registry image retention/GC, and a documented upgrade path for DeployFlow itself should be verified and recorded. |
 | Per-app telemetry | Not present. Platform metrics exist (Prometheus scrape, Horizon); deployed-application latency/error metrics do not. |
@@ -98,19 +102,24 @@ Order of ambition:
 
 ## 4. Roadmap
 
-### Phase 0 — Close v1 (next; no new scope)
+### Phase 0 - Close v1 (accepted 2026-12-29; starts 2026-12-30)
 
-**Objective:** make every v1 claim true and finish DF-034. Nothing in Phase 1 or 2 should start before this is done
-unless it is explicitly independent (e.g. an owner-run external audit).
+**Objective:** make every v1 claim true and finish DF-034 — including a product-ready public homepage and an
+authenticated dashboard — before any post-v1 feature. Accepted by the owner on 2026-12-29; tracked in
+`docs/TASKS.md` as DF-035…DF-039; step-by-step execution plan: `docs/agents/V1-CLOSEOUT-plan.md`. Nothing in
+Phase 1 or 2 starts before Phase 0 is done.
 
-| # | Work | Size | Notes / exit |
-|---|---|---|---|
-| 0.1 | **Push webhook auto-deploy (FR-009)** | M | Verified `push` event → deploy matching environments. See scope below. No new ADR expected: PRD, `STATE-MACHINES.md` §1/§4, and `DATA-MODEL.md` already model `trigger_type=webhook` + `source_event_id`. Update `API.md`, tests, and README/docs to describe the shipped behavior. |
-| 0.2 | **DF-034 closeout** | owner | Duplicate-webhook rehearsal (after 0.1 so it proves exactly one deployment), production deploy with real inputs, second-person PRD §10 acceptance; record evidence in `DF-034-step-by-step.md` and release notes. |
-| 0.3 | **UI homework** (`docs/agents/UI-POLISH-step-by-step.md`) | S–M | Active release in `DeployDialog` + branch-head resolution (also improves manual deploy and feeds webhook UX), DataTable sort/pagination/loading, log viewer download, Vitest approval + helper unit tests. |
-| 0.4 | **Docs truth pass** | S | Fix README/release-facing claims; link this document; publish zero-downtime limits (can land with Phase 1.1). |
+| # | Task | Work | Size | Notes / exit |
+|---|---|---|---|---|
+| 0.1 | DF-035 | **Push webhook auto-deploy (FR-009)** | M | Verified `push` event → deploy matching environments. See scope below. No new ADR expected: PRD, `STATE-MACHINES.md` §1/§4, and `DATA-MODEL.md` already model `trigger_type=webhook` + `source_event_id`. Update `API.md`, tests, and README/docs to describe shipped behavior. **Start here.** |
+| 0.2 | DF-036 | **Public homepage + product framing** | M | Replace the development-status page at `/` with a product homepage: what DeployFlow is and for whom, pipeline, guarantees, honest v1 limits, how to start, sign-in/register CTAs. No milestone/task data in runtime; copy matches shipped behavior (auto-deploy copy only after 0.1). Can run in parallel with 0.1. |
+| 0.3 | DF-037 | **Organization dashboard + post-login home** | M | Org-scoped dashboard (tenant-safe; `/organizations/{slug}/dashboard`, `/dashboard` resolves to the only org or the organizations picker): active/recent deployments, environments needing attention, recent failures/notifications, onboarding empty state, quick actions; no charts; role + tenant tests; no N+1. Update `API.md` §8/`UI-SPEC.md` §5.1 in the same PR; redirect login/verification to it. After 0.2. |
+| 0.4 | DF-038 | **Deploy dialog: active release + resolved branch head** | M | UI-SPEC §5.5: backend props/endpoint + GitHub client fallback, render above the editable 40-char SHA; keep idempotency key/409 link/toast. Can run parallel with 0.2/0.3. |
+| 0.5 | DF-039 | **Remaining UI homework** | S | DataTable optional controls where server params exist; log download through the same-origin content proxy within render caps; frontend helper tests only if Vitest is approved. |
+| 0.6 | DF-034 | **Acceptance closeout** | owner | Duplicate-webhook rehearsal (after DF-035 so it proves exactly one deployment), production deploy with real inputs, second-person PRD §10 acceptance; record evidence in `DF-034-step-by-step.md` and release notes. Finishes last. |
+| 0.7 | - | **Docs truth pass** | S | Ongoing per PR (README/UI/API/UI-SPEC/TESTING/PRD in the same PR, I-14); README overclaim corrected 2026-12-29; zero-downtime limits can land with Phase 1.1. |
 
-**FR-009 scope sketch (for the eventual task):**
+**FR-009 scope sketch (task DF-035; details in `docs/agents/V1-CLOSEOUT-plan.md`):**
 
 - Trigger only from a verified, deduplicated `push` event for an active installation and registered repository.
 - Derive branch from `refs/heads/<branch>`; ignore tags, deleted branches/zero SHA, malformed or non-40-hex SHA, and
@@ -129,6 +138,16 @@ unless it is explicitly independent (e.g. an owner-run external audit).
   concurrent pushes to the same env, multiple matching envs, deleted/tag ref, malformed payload, replay after crash.
 - Update `docs/TESTING.md` (SEC-06 becomes a real end-to-end assertion), `docs/API.md` if payload shapes/limits
   change, and `README.md`.
+
+**Homepage and dashboard scope (0.2 / 0.3):**
+
+- `/` today is `HomeController` + `Home.tsx` showing milestone M0…M8 and tasks DF-026…DF-034; authenticated users
+  are also redirected there after login. It becomes a guest-facing product page; the development roadmap lives
+  only in `docs/`/GitHub.
+- The authenticated dashboard follows `UI-SPEC.md` §5.1 but is organization-scoped so tenant isolation stays
+  automatic and the header organization switcher keeps working; worker counts are platform-level (platform admins
+  only, or omitted in v1). No per-app metrics/charts in v1 — that is Phase 2.1.
+- Definition of v1 complete and per-task verification: `docs/agents/V1-CLOSEOUT-plan.md`.
 
 ### Phase 1 — Production hardening and release-safety basics (v1.x)
 
@@ -174,37 +193,41 @@ without an accepted ADR and PRD update.
 
 | Order | Item | Phase | Size | Gate |
 |---:|---|---|---|---|
-| 1 | FR-009 push webhook auto-deploy | Phase 0 | M | None — start here |
-| 2 | DF-034 closeout (prod, duplicate webhook, second-person acceptance) | Phase 0 | owner | 1 for the webhook rehearsal; owner inputs |
-| 3 | README/docs truth + zero-downtime compatibility contract | Phase 0–1 | S | None |
-| 4 | UI homework | Phase 0 | S–M | Vitest approval for tests |
-| 5 | Worker revocation/audit and credential lifecycle | Phase 1 | S–M | Existing contracts |
-| 6 | Deployment approvals | Phase 1 | M | ADR |
-| 7 | External notifications | Phase 1 | S–M | Outbound policy |
-| 8 | Independent security audit | Phase 1 | owner | Budget/timing |
-| 9 | Release hooks / migration jobs | Phase 1 | L | ADR; user demand |
-| 10 | Prebuilt-digest / CI integration | Phase 1 | M–L | ADR; strategic decision |
-| 11 | Per-application observability | Phase 2 | M–L | ADR |
-| 12 | Progressive delivery (canary + auto-rollback) | Phase 2 | XL | ADR; 11 + 6 |
-| 13 | PR preview environments | Phase 2 | L–XL | ADR; trusted repos only first |
-| 14 | Multi-host agents | Phase 2 | XL | ADR; demonstrated demand |
-| 15 | Custom domains/TLS, enterprise access | Phase 2 | M–L | ADR; demand |
+| 1 | DF-035 FR-009 push webhook auto-deploy | Phase 0 | M | None — **start here** |
+| 2 | DF-036 public homepage + product framing | Phase 0 | M | Can run parallel with DF-035; auto-deploy copy after DF-035 |
+| 3 | DF-037 organization dashboard + post-login home | Phase 0 | M | After DF-036; update API/UI-SPEC in same PR |
+| 4 | DF-038 deploy dialog active release + resolved branch head | Phase 0 | M | GitHub client fallback; can run parallel |
+| 5 | DF-039 remaining UI homework | Phase 0 | S | Vitest approval for helper tests |
+| 6 | DF-034 closeout (duplicate webhook, prod, second-person acceptance) | Phase 0 | owner | After DF-035 + closeout tasks; owner inputs |
+| 7 | README/docs truth + zero-downtime compatibility contract | Phase 0-1 | S | None |
+| 8 | Worker revocation/audit and credential lifecycle | Phase 1 | S-M | Existing contracts |
+| 9 | Deployment approvals | Phase 1 | M | ADR |
+| 10 | External notifications | Phase 1 | S-M | Outbound policy |
+| 11 | Independent security audit | Phase 1 | owner | Budget/timing |
+| 12 | Release hooks / migration jobs | Phase 1 | L | ADR; user demand |
+| 13 | Prebuilt-digest / CI integration | Phase 1 | M-L | ADR; strategic decision |
+| 14 | Per-application observability | Phase 2 | M-L | ADR |
+| 15 | Progressive delivery (canary + auto-rollback) | Phase 2 | XL | ADR; 11 + 9 |
+| 16 | PR preview environments | Phase 2 | L-XL | ADR; trusted repos only first |
+| 17 | Multi-host agents | Phase 2 | XL | ADR; demonstrated demand |
+| 18 | Custom domains/TLS, enterprise access | Phase 2 | M-L | ADR; demand |
 
-**Recommended next action:** accept Phase 0.1 (FR-009) as the next task and fold 0.2 acceptance into the same
-milestone (`v1.0.x` closeout). In parallel, finish the owner-side prerequisite for 0.2 (public webhook URL/host,
-production inputs, second person).
+**Next action (accepted):** the owner accepted Phase 0 on 2026-12-29; implementation starts 2026-12-30 per
+`docs/agents/V1-CLOSEOUT-plan.md` — DF-035 first, DF-036 in parallel, then DF-037…DF-039, with DF-034 closing
+last. Reserve the owner-side prerequisites for 0.6 (public webhook URL/host, production inputs, second person).
 
 ---
 
 ## 6. Decisions needed from the owner
 
-1. **Accept this direction as the post-v1 frame?** Which Phase 0/1 items should be promoted into `docs/TASKS.md`
-   with task IDs (DF-035+)?
+1. **Post-v1 frame:** Phase 0 (v1 closeout) accepted 2026-12-29 as DF-035…DF-039. Phase 1/2 direction and their
+   promotion into `docs/TASKS.md` are still open.
 2. **FR-009 semantics:** direct deployment on matching auto-deploy env vs an approval request when approvals land;
    skip vs fail on disabled/busy environments; whether basic webhook deployments should include a first-deploy
    guard. (Default recommendation: direct for non-protected envs; skip busy/disabled with explicit recorded outcome;
    when approvals ship, protected envs create an approval request.)
-3. **Vitest approval** for frontend helper tests (`AGENTS.md` §3 and UI homework #4).
+3. **Vitest approval** for frontend helper tests (`AGENTS.md` §3 and DF-039); without it, DF-039 ships the UI
+   pieces and records the helper-test deferral.
 4. **External security audit:** budget, timing, and scope; is it required before any paid/public production use?
 5. **CI coexistence:** is DeployFlow a build-own platform, or also a release-safety gate for images built by GitHub
    Actions (Phase 1.8)? This affects positioning and roadmap priority.

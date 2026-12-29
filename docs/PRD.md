@@ -104,8 +104,9 @@ A requirement is only "done" when its acceptance criteria in `docs/TASKS.md` and
 
 > **Implementation status (2026-12-29):** **FR-009 is not yet implemented.** `push` webhooks are signature-verified,
 > deduplicated, and recorded, but they do not create deployments and `environments.is_auto_deploy` has no consumer.
-> This is an open v1 gap tracked in `docs/TASKS.md` §3.1; evidence and the proposed closeout are in
-> `docs/POST-V1.md` §1 and §4 (Phase 0). Post-v1 candidates in this PRD (FR-020…FR-022) remain post-v1.
+> This is an open v1 gap tracked in `docs/TASKS.md` §3.1 and scheduled as DF-035 (starts 2026-12-30); evidence
+> and closeout are in `docs/POST-V1.md` §1/§4 and `docs/agents/V1-CLOSEOUT-plan.md`. Post-v1 candidates in this
+> PRD (FR-020…FR-022) remain post-v1.
 
 ---
 
