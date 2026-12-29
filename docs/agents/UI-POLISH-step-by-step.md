@@ -1,6 +1,6 @@
 # UI polish pass (branch `chore/ui-polish`)
 
-Status: **implementation complete, uncommitted handoff → PR** (2026-12-29).
+Status: **implementation complete, PR #60 open** (2026-12-29).
 Scope: frontend-only pass across the Inertia/React/TypeScript console. No backend, controller, route, migration, or
 test changes; no new npm dependencies. Contract followed: `docs/UI-SPEC.md`, `docs/GLOSSARY.md`, `docs/ERROR-CODES.md`,
 `AGENTS.md`.

@@ -422,7 +422,7 @@ From blueprint §14, plus local additions:
   the agent's first-deploy slot is green, matching `CompleteJob`. Remaining (owner-blocked): duplicate-webhook
   rehearsal (needs a public webhook URL), production inputs/deploy, second-person PRD §10 acceptance.
   Handoff: `docs/agents/DF-034-step-by-step.md`.
-- UI polish. Branch `chore/ui-polish` is a frontend-only pass across the AppLayout shell, shared components
+- UI polish. Branch `chore/ui-polish` (PR **#60**) is a frontend-only pass across the AppLayout shell, shared components
   (Dialog/DangerDialog, Button, StatusBadge, DeploymentStatusBadge kind-aware, FormField, Alert, EmptyState, Timeline,
   copy/code helpers, Skeleton) and all 19 Inertia pages with semantic tokens only, mobile stacked-card tables, accessible
   dialogs/toasts, SHA validation, request IDs + role copy on errors, follow-state log viewer announcements, and
