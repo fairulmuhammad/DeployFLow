@@ -1,9 +1,13 @@
 import type { FormEvent } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
+import Button from '../../Components/Button';
+import EmptyState from '../../Components/EmptyState';
 import FormField from '../../Components/FormField';
-import PrimaryButton from '../../Components/PrimaryButton';
+import Icon from '../../Components/Icon';
 import TextInput from '../../Components/TextInput';
 import AppLayout from '../../Layouts/AppLayout';
+import { humanizeIdentifier } from '../../lib/deployments';
+import { cardClass, cardPaddingClass } from '../../lib/ui';
 import type { OrganizationSummary } from '../../types';
 
 interface IndexProps {
@@ -20,7 +24,7 @@ export default function OrganizationsIndex({ organizations }: IndexProps) {
         event.preventDefault();
 
         createForm.post('/organizations', {
-            onFinish: () => createForm.reset('name', 'slug'),
+            onSuccess: () => createForm.reset('name', 'slug'),
         });
     };
 
@@ -31,35 +35,55 @@ export default function OrganizationsIndex({ organizations }: IndexProps) {
         >
             <Head title="Organizations" />
 
-            <div className="space-y-8">
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <h2 className="text-base font-semibold text-slate-900">Your organizations</h2>
+            <div className="space-y-6">
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="building" className="h-4 w-4 text-muted" />
+                            Your organizations
+                        </h2>
+                        {organizations.length > 0 && (
+                            <span className="rounded-full border border-default bg-surface-muted px-2.5 py-0.5 text-xs font-medium text-muted">
+                                {organizations.length}
+                            </span>
+                        )}
+                    </div>
 
                     {organizations.length === 0 ? (
-                        <p className="mt-4 text-sm text-slate-600">
-                            You have no organizations yet. Create one to get started.
-                        </p>
+                        <EmptyState
+                            className="mt-4"
+                            icon="building"
+                            title="No organizations yet"
+                            description="Create one to get started."
+                        />
                     ) : (
-                        <ul className="mt-4 divide-y divide-slate-100">
+                        <ul className="mt-4 divide-y divide-default">
                             {organizations.map((organization) => (
-                                <li key={organization.id} className="flex items-center justify-between py-3">
-                                    <div>
+                                <li
+                                    key={organization.id}
+                                    className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                                >
+                                    <div className="min-w-0">
                                         <Link
                                             href={`/organizations/${organization.slug}`}
-                                            className="text-sm font-medium text-slate-900 hover:underline"
+                                            className="text-sm font-semibold text-ink underline-offset-4 hover:text-accent hover:underline"
                                         >
                                             {organization.name}
                                         </Link>
-                                        <p className="mt-0.5 text-xs text-slate-500">
-                                            {organization.role ?? 'member'}
+                                        <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-subtle">
+                                            <span className="font-mono">{organization.slug}</span>
+                                            <span className="inline-flex rounded-full border border-default bg-surface-muted px-2 py-0.5 font-medium text-ink-soft">
+                                                {humanizeIdentifier(organization.role ?? 'member')}
+                                            </span>
                                         </p>
                                     </div>
 
                                     <Link
                                         href={`/organizations/${organization.slug}`}
-                                        className="text-sm font-medium text-slate-600 hover:text-slate-900"
+                                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm font-medium text-accent underline-offset-4 hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
                                     >
                                         Open
+                                        <Icon name="arrow-right" className="h-3.5 w-3.5" />
                                     </Link>
                                 </li>
                             ))}
@@ -67,15 +91,14 @@ export default function OrganizationsIndex({ organizations }: IndexProps) {
                     )}
                 </section>
 
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <h2 className="text-base font-semibold text-slate-900">Create an organization</h2>
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                        <Icon name="plus" className="h-4 w-4 text-muted" />
+                        Create an organization
+                    </h2>
 
-                    <form onSubmit={submit} className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <FormField
-                            label="Name"
-                            htmlFor="new-org-name"
-                            error={createForm.errors.name}
-                        >
+                    <form onSubmit={submit} className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <FormField label="Name" htmlFor="new-org-name" error={createForm.errors.name}>
                             <TextInput
                                 id="new-org-name"
                                 type="text"
@@ -103,10 +126,10 @@ export default function OrganizationsIndex({ organizations }: IndexProps) {
                             />
                         </FormField>
 
-                        <div className="sm:col-start-2">
-                            <PrimaryButton type="submit" disabled={createForm.processing}>
-                                Create organization
-                            </PrimaryButton>
+                        <div className="flex items-center justify-end sm:col-start-2">
+                            <Button type="submit" disabled={createForm.processing}>
+                                {createForm.processing ? 'Creating…' : 'Create organization'}
+                            </Button>
                         </div>
                     </form>
                 </section>

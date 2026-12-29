@@ -1,7 +1,7 @@
 import type { FormEvent } from 'react';
 import { Head, useForm } from '@inertiajs/react';
+import Button from '../../Components/Button';
 import FormField from '../../Components/FormField';
-import PrimaryButton from '../../Components/PrimaryButton';
 import TextInput from '../../Components/TextInput';
 import AuthLayout from '../../Layouts/AuthLayout';
 
@@ -27,7 +27,10 @@ export default function ResetPassword({ token, email }: ResetPasswordProps) {
     };
 
     return (
-        <AuthLayout title="Choose a new password" description="This link can be used once and expires after 60 minutes.">
+        <AuthLayout
+            title="Choose a new password"
+            description="This link can be used once and expires after 60 minutes."
+        >
             <Head title="Choose a new password" />
 
             <form onSubmit={submit} className="space-y-4">
@@ -41,8 +44,6 @@ export default function ResetPassword({ token, email }: ResetPasswordProps) {
                         value={data.email}
                         autoComplete="email"
                         required
-                        aria-invalid={Boolean(errors.email)}
-                        aria-describedby={errors.email ? 'email-error' : undefined}
                         onChange={(event) => setData('email', event.target.value)}
                     />
                 </FormField>
@@ -61,8 +62,6 @@ export default function ResetPassword({ token, email }: ResetPasswordProps) {
                         autoComplete="new-password"
                         autoFocus
                         required
-                        aria-invalid={Boolean(errors.password)}
-                        aria-describedby={errors.password ? 'password-error' : undefined}
                         onChange={(event) => setData('password', event.target.value)}
                     />
                 </FormField>
@@ -79,18 +78,14 @@ export default function ResetPassword({ token, email }: ResetPasswordProps) {
                         value={data.password_confirmation}
                         autoComplete="new-password"
                         required
-                        aria-invalid={Boolean(errors.password_confirmation)}
-                        aria-describedby={
-                            errors.password_confirmation ? 'password_confirmation-error' : undefined
-                        }
                         onChange={(event) => setData('password_confirmation', event.target.value)}
                     />
                 </FormField>
 
-                <div className="flex justify-end">
-                    <PrimaryButton type="submit" disabled={processing}>
-                        Reset password
-                    </PrimaryButton>
+                <div className="flex justify-end pt-1">
+                    <Button type="submit" disabled={processing}>
+                        {processing ? 'Resetting…' : 'Reset password'}
+                    </Button>
                 </div>
             </form>
         </AuthLayout>

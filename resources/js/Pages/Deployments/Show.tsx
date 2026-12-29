@@ -1,8 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
+import Alert from '../../Components/Alert';
+import Button from '../../Components/Button';
+import CopyButton from '../../Components/CopyButton';
+import DangerDialog from '../../Components/DangerDialog';
 import DeploymentLogViewer from '../../Components/DeploymentLogViewer';
 import DeploymentStatusBadge from '../../Components/DeploymentStatusBadge';
+import Icon from '../../Components/Icon';
 import RollbackDialog from '../../Components/RollbackDialog';
+import { statusMeta } from '../../Components/StatusBadge';
+import Timeline, { type TimelineItem } from '../../Components/Timeline';
+import AppLayout from '../../Layouts/AppLayout';
+import { formatAbsoluteDate, relativeTime } from '../../lib/dates';
+import { failureAction } from '../../lib/failureActions';
 import {
     deploymentStatusLabel,
     durationBetween,
@@ -11,11 +21,25 @@ import {
     isTerminalDeploymentStatus,
     shortDigest,
 } from '../../lib/deployments';
-import { apiErrorInfo, postJson } from '../../lib/jsonPost';
-import AppLayout from '../../Layouts/AppLayout';
-import type { DeploymentDetail, DeploymentEvent, DeploymentRelease, DeploymentStep } from '../../types';
+import { apiErrorInfo, errorWithRequestId, postJson } from '../../lib/jsonPost';
+import { cardClass, cardPaddingClass } from '../../lib/ui';
+import type {
+    DeploymentDetail,
+    DeploymentEvent,
+    DeploymentRelease,
+    DeploymentStep,
+    MemberRole,
+} from '../../types';
+
+interface OrganizationSummary {
+    id: string;
+    name: string;
+    slug: string;
+    role: MemberRole | null;
+}
 
 interface ShowProps {
+    organization: OrganizationSummary;
     deployment: DeploymentDetail;
     steps: DeploymentStep[];
     events: DeploymentEvent[];
@@ -28,34 +52,15 @@ interface ShowProps {
     };
 }
 
-const absoluteDateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-
-const relativeDateFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-
-const RELATIVE_UNITS: ReadonlyArray<readonly [Intl.RelativeTimeFormatUnit, number]> = [
-    ['year', 365 * 24 * 60 * 60],
-    ['month', 30 * 24 * 60 * 60],
-    ['week', 7 * 24 * 60 * 60],
-    ['day', 24 * 60 * 60],
-    ['hour', 60 * 60],
-    ['minute', 60],
-];
-
-function relativeTime(value: string): string {
-    const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);
-    const [unit, size] =
-        RELATIVE_UNITS.find(([, unitSeconds]) => Math.abs(seconds) >= unitSeconds) ?? (['second', 1] as const);
-
-    return relativeDateFormatter.format(Math.round(seconds / size), unit);
-}
+const POLL_PROPS = ['deployment', 'steps', 'events', 'release', 'releases', 'can'];
 
 function DateCell({ value }: { value: string | null }) {
     if (!value) {
-        return <span>—</span>;
+        return <span className="text-subtle">—</span>;
     }
 
     return (
-        <time dateTime={value} title={absoluteDateFormatter.format(new Date(value))}>
+        <time dateTime={value} title={formatAbsoluteDate(value)}>
             {relativeTime(value)}
         </time>
     );
@@ -90,12 +95,32 @@ function transitionText(event: DeploymentEvent): string | null {
     return null;
 }
 
-export default function DeploymentsShow({ deployment, steps, events, release, releases = [], can }: ShowProps) {
+function eventTone(event: DeploymentEvent): 'neutral' | 'info' | 'success' | 'danger' | 'muted' {
+    if (event.type !== 'status_changed' || event.metadata === null) {
+        return 'neutral';
+    }
+
+    const to = event.metadata['to'];
+
+    return typeof to === 'string' ? statusMeta(to).tone : 'neutral';
+}
+
+export default function DeploymentsShow({
+    organization,
+    deployment,
+    steps,
+    events,
+    release,
+    releases = [],
+    can,
+}: ShowProps) {
     const [cancelling, setCancelling] = useState(false);
     const [cancelError, setCancelError] = useState<string | null>(null);
+    const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
 
     const isTerminal = isTerminalDeploymentStatus(deployment.status);
     const logStepNames = [...new Set(steps.map((step) => step.name))];
+    const shortSha = deployment.commit_sha.slice(0, 7);
     const duration =
         deployment.duration_seconds !== null
             ? formatDurationSeconds(deployment.duration_seconds)
@@ -108,17 +133,13 @@ export default function DeploymentsShow({ deployment, steps, events, release, re
         }
 
         const interval = window.setInterval(() => {
-            router.reload({ only: ['deployment', 'steps', 'events', 'release', 'releases', 'can'] });
+            router.reload({ only: POLL_PROPS });
         }, 2000);
 
         return () => window.clearInterval(interval);
     }, [deployment.id, isTerminal]);
 
     const cancel = async () => {
-        if (!window.confirm('Cancel this deployment?')) {
-            return;
-        }
-
         setCancelError(null);
         setCancelling(true);
 
@@ -126,19 +147,20 @@ export default function DeploymentsShow({ deployment, steps, events, release, re
             const result = await postJson(`/deployments/${deployment.id}/cancel`, {});
 
             if (result.status >= 200 && result.status < 300) {
-                router.reload({ only: ['deployment', 'steps', 'events', 'release', 'releases', 'can'] });
+                setCancelDialogOpen(false);
+                router.reload({ only: POLL_PROPS });
                 return;
             }
 
             const info = apiErrorInfo(result.body);
+            const message =
+                info.code === 'CANNOT_CANCEL_AFTER_ACTIVATION'
+                    ? 'This deployment has already been activated and cannot be cancelled.'
+                    : result.status === 403
+                      ? 'Your role does not allow cancelling deployments. Ask an organization owner or admin for the developer role or higher.'
+                      : (info.message ?? 'This deployment could not be cancelled. Refresh the page and try again.');
 
-            if (info.code === 'CANNOT_CANCEL_AFTER_ACTIVATION') {
-                setCancelError('This deployment has already been activated and cannot be cancelled.');
-            } else {
-                setCancelError(
-                    info.message ?? 'This deployment could not be cancelled. Refresh the page and try again.',
-                );
-            }
+            setCancelError(errorWithRequestId(message, info.requestId));
         } catch {
             setCancelError('This deployment could not be cancelled. Check your connection and try again.');
         } finally {
@@ -146,188 +168,285 @@ export default function DeploymentsShow({ deployment, steps, events, release, re
         }
     };
 
+    const stepItems: TimelineItem[] = steps.map((step) => {
+        const meta = statusMeta(step.status);
+
+        return {
+            id: step.id,
+            title: humanizeIdentifier(step.name),
+            meta: (
+                <>
+                    <DeploymentStatusBadge status={step.status} kind="step" />
+                    <span className="inline-flex items-center rounded-full border border-default bg-surface-muted px-2 py-0.5 text-xs font-medium text-muted">
+                        Attempt {step.attempt}
+                    </span>
+                </>
+            ),
+            description: (
+                <span className="text-xs text-muted">
+                    <DateCell value={step.started_at} /> → <DateCell value={step.finished_at} />
+                    {(step.started_at || step.finished_at) && (
+                        <span> · {durationBetween(step.started_at, step.finished_at)}</span>
+                    )}
+                </span>
+            ),
+            detail:
+                step.status === 'failed' && step.error_code ? (
+                    <span role="alert">{step.error_code}</span>
+                ) : undefined,
+            tone: meta.tone,
+            icon: meta.icon,
+            spin: meta.spin,
+        };
+    });
+
+    const eventItems: TimelineItem[] = events.map((event) => {
+        const transition = transitionText(event);
+        const tone = eventTone(event);
+        const meta = statusMeta(
+            typeof event.metadata?.['to'] === 'string' ? (event.metadata['to'] as string) : 'event',
+        );
+
+        return {
+            id: event.sequence,
+            title: event.message ? (
+                <span className="text-sm font-medium text-ink">{event.message}</span>
+            ) : (
+                <span className="font-mono text-xs font-medium text-ink-soft">{event.type}</span>
+            ),
+            meta: (
+                <>
+                    <span className="font-mono text-xs text-subtle">#{event.sequence}</span>
+                    {event.message && <span className="font-mono text-xs text-subtle">{event.type}</span>}
+                </>
+            ),
+            description: transition ? <span className="text-xs text-muted">{transition}</span> : undefined,
+            timestamp: <DateCell value={event.created_at} />,
+            tone,
+            icon: event.type === 'status_changed' ? meta.icon : 'clock',
+            spin: false,
+        };
+    });
+
     return (
         <AppLayout
-            title={`Deployment ${deployment.commit_sha.slice(0, 7)}`}
+            title={`Deployment ${shortSha}`}
             description={`${deployment.application.name} · ${deployment.environment.name} · ${deploymentStatusLabel(deployment.status)}`}
+            breadcrumbs={[
+                { label: 'Applications', href: `/organizations/${organization.slug}/applications` },
+                { label: deployment.application.name, href: `/applications/${deployment.application.id}` },
+                {
+                    label: 'Deployments',
+                    href: `/applications/${deployment.application.id}/deployments`,
+                },
+                { label: `Deployment ${shortSha}` },
+            ]}
         >
-            <Head title={`Deployment ${deployment.commit_sha.slice(0, 7)}`} />
+            <Head title={`Deployment ${shortSha}`} />
 
-            <div className="space-y-8">
+            <div className="space-y-6">
                 {deployment.failure_code && (
-                    <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6">
-                        <h2 className="text-base font-semibold text-red-800">Deployment failed</h2>
-                        <p className="mt-1 font-mono text-sm text-red-700">{deployment.failure_code}</p>
+                    <Alert tone="error" title="Deployment failed">
+                        <p className="font-mono text-xs break-all">{deployment.failure_code}</p>
                         {deployment.failure_reason && (
-                            <p className="mt-2 text-sm text-red-700">{deployment.failure_reason}</p>
+                            <p className="mt-1.5 text-sm text-ink-soft">{deployment.failure_reason}</p>
                         )}
-                        <p className="mt-2 text-sm text-red-700">
-                            <span className="font-medium">What to do:</span> Check the build logs and configuration,
-                            then deploy again.
+                        <p className="mt-1.5 text-sm text-ink-soft">
+                            <span className="font-semibold">What to do:</span>{' '}
+                            {failureAction(deployment.failure_code)}
                         </p>
-                    </div>
+                    </Alert>
                 )}
 
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
+                <section className={`${cardClass} ${cardPaddingClass}`}>
                     <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div className="flex flex-wrap items-center gap-3">
-                            <DeploymentStatusBadge status={deployment.status} />
-                            {!isTerminal && <span className="text-sm text-slate-500">Updating live…</span>}
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <DeploymentStatusBadge status={deployment.status} kind="deployment" />
+                            {!isTerminal && (
+                                <span className="inline-flex items-center gap-1.5 text-sm text-muted" role="status">
+                                    <Icon name="refresh" className="h-3.5 w-3.5 animate-spin" />
+                                    Updating live…
+                                </span>
+                            )}
                             {release && (
-                                <span className="inline-flex items-center rounded-full border border-green-200 bg-green-50 px-2.5 py-0.5 text-xs font-medium text-green-800">
+                                <span className="inline-flex items-center gap-1.5 rounded-full border border-success-border bg-success-surface px-2.5 py-0.5 text-xs font-medium text-success">
+                                    <Icon name="check" className="h-3.5 w-3.5" strokeWidth={2} />
                                     Active release · {humanizeIdentifier(release.slot)} slot
                                 </span>
                             )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-4 text-sm">
+
+                        <div className="flex flex-wrap items-center gap-2">
                             <Link
                                 href={`/applications/${deployment.application.id}/deployments`}
-                                className="font-medium text-slate-700 hover:underline"
+                                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-ink-soft transition-colors hover:bg-neutral-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
                             >
+                                <Icon name="arrow-left" className="h-4 w-4" />
                                 Deployment history
                             </Link>
-                            {can.rollback && (
-                                <RollbackDialog deploymentId={deployment.id} releases={releases} />
-                            )}
+                            {can.rollback && <RollbackDialog deploymentId={deployment.id} releases={releases} />}
                             {can.cancel && (
-                                <button
+                                <Button
                                     type="button"
+                                    variant="danger"
+                                    size="sm"
                                     disabled={cancelling}
-                                    className="font-medium text-red-600 underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-                                    onClick={() => void cancel()}
+                                    onClick={() => {
+                                        setCancelError(null);
+                                        setCancelDialogOpen(true);
+                                    }}
                                 >
                                     Cancel deployment
-                                </button>
+                                </Button>
                             )}
                         </div>
                     </div>
 
                     {deployment.cancellation_requested_at && !isTerminal && (
-                        <p className="mt-3 text-sm text-slate-600">Cancellation requested — waiting for the worker.</p>
+                        <Alert tone="info" className="mt-4">
+                            Cancellation requested — waiting for the worker.
+                        </Alert>
                     )}
 
-                    {cancelError && (
-                        <p role="alert" className="mt-3 text-sm text-red-600">
+                    {cancelError && !cancelDialogOpen && (
+                        <Alert tone="error" className="mt-4">
                             {cancelError}
-                        </p>
+                        </Alert>
                     )}
 
-                    <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
-                        <div>
-                            <dt className="text-slate-600">Commit</dt>
-                            <dd className="mt-1 font-mono font-medium break-all text-slate-900">
-                                {deployment.commit_sha}
-                            </dd>
-                            <dd className="text-xs text-slate-500">Short: {deployment.commit_sha.slice(0, 7)}</dd>
-                        </div>
-                        <div>
-                            <dt className="text-slate-600">Branch</dt>
-                            <dd className="mt-1 font-medium text-slate-900">{deployment.branch ?? '—'}</dd>
-                        </div>
-                        <div>
-                            <dt className="text-slate-600">Trigger</dt>
-                            <dd className="mt-1 font-medium text-slate-900">
-                                {humanizeIdentifier(deployment.trigger_type)}
+                    <dl className="mt-5 grid grid-cols-1 gap-x-8 gap-y-4 border-t border-default pt-5 text-sm sm:grid-cols-3">
+                        <div className="sm:col-span-3">
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Commit</dt>
+                            <dd className="mt-1">
+                                <div className="flex flex-wrap items-start gap-2">
+                                    <code className="min-w-0 rounded-md bg-surface-muted px-2 py-1 font-mono text-xs leading-5 break-all text-ink">
+                                        {deployment.commit_sha}
+                                    </code>
+                                    <CopyButton value={deployment.commit_sha} label="commit SHA" />
+                                </div>
+                                <p className="mt-1 text-xs text-subtle">Short: {shortSha}</p>
                             </dd>
                         </div>
+
                         <div>
-                            <dt className="text-slate-600">Environment</dt>
-                            <dd className="mt-1 font-medium text-slate-900">
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Branch</dt>
+                            <dd className="mt-1 font-mono text-xs font-medium text-ink">{deployment.branch ?? '—'}</dd>
+                        </div>
+                        <div>
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Trigger</dt>
+                            <dd className="mt-1 font-medium text-ink">{humanizeIdentifier(deployment.trigger_type)}</dd>
+                        </div>
+                        <div>
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Actor</dt>
+                            <dd className="mt-1 font-medium text-ink">{deployment.actor ? deployment.actor.name : '—'}</dd>
+                        </div>
+
+                        <div>
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Environment</dt>
+                            <dd className="mt-1 font-medium text-ink">
                                 <Link
                                     href={`/environments/${deployment.environment.id}`}
-                                    className="hover:underline"
+                                    className="underline-offset-4 hover:text-accent hover:underline"
                                 >
                                     {deployment.environment.name}
                                 </Link>
                                 {deployment.environment.public_host && (
-                                    <span className="block text-xs text-slate-500">
+                                    <span className="mt-0.5 block font-mono text-xs font-normal text-subtle">
                                         {deployment.environment.public_host}
                                     </span>
                                 )}
                             </dd>
                         </div>
                         <div>
-                            <dt className="text-slate-600">Application</dt>
-                            <dd className="mt-1 font-medium text-slate-900">
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Application</dt>
+                            <dd className="mt-1 font-medium text-ink">
                                 <Link
                                     href={`/applications/${deployment.application.id}`}
-                                    className="hover:underline"
+                                    className="underline-offset-4 hover:text-accent hover:underline"
                                 >
                                     {deployment.application.name}
                                 </Link>
-                                <span className="block text-xs text-slate-500">{deployment.application.slug}</span>
+                                <span className="mt-0.5 block font-mono text-xs font-normal text-subtle">
+                                    {deployment.application.slug}
+                                </span>
                             </dd>
                         </div>
                         <div>
-                            <dt className="text-slate-600">Actor</dt>
-                            <dd className="mt-1 font-medium text-slate-900">
-                                {deployment.actor ? deployment.actor.name : '—'}
-                            </dd>
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Duration</dt>
+                            <dd className="mt-1 font-medium text-ink">{duration}</dd>
                         </div>
+
                         <div>
-                            <dt className="text-slate-600">Duration</dt>
-                            <dd className="mt-1 font-medium text-slate-900">{duration}</dd>
-                        </div>
-                        <div>
-                            <dt className="text-slate-600">Started</dt>
-                            <dd className="mt-1 font-medium whitespace-nowrap text-slate-900">
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Started</dt>
+                            <dd className="mt-1 font-medium whitespace-nowrap text-ink">
                                 <DateCell value={deployment.started_at} />
                             </dd>
                         </div>
                         <div>
-                            <dt className="text-slate-600">Finished</dt>
-                            <dd className="mt-1 font-medium whitespace-nowrap text-slate-900">
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Finished</dt>
+                            <dd className="mt-1 font-medium whitespace-nowrap text-ink">
                                 <DateCell value={deployment.finished_at} />
                             </dd>
                         </div>
-                        <div className="sm:col-span-3">
-                            <dt className="text-slate-600">Image digest</dt>
-                            <dd className="mt-1 font-mono break-all text-slate-900">
-                                {deployment.image_digest ?? '—'}
-                            </dd>
-                            {deployment.image_uri && (
-                                <dd className="mt-1 font-mono text-xs break-all text-slate-500">
-                                    {deployment.image_uri}
-                                </dd>
-                            )}
-                        </div>
                         <div>
-                            <dt className="text-slate-600">Created</dt>
-                            <dd className="mt-1 font-medium whitespace-nowrap text-slate-900">
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Created</dt>
+                            <dd className="mt-1 font-medium whitespace-nowrap text-ink">
                                 <DateCell value={deployment.created_at} />
+                            </dd>
+                        </div>
+
+                        <div className="sm:col-span-3">
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Image digest</dt>
+                            <dd className="mt-1">
+                                {deployment.image_digest ? (
+                                    <div className="flex flex-wrap items-start gap-2">
+                                        <code className="min-w-0 rounded-md bg-surface-muted px-2 py-1 font-mono text-xs leading-5 break-all text-ink">
+                                            {deployment.image_digest}
+                                        </code>
+                                        <CopyButton value={deployment.image_digest} label="image digest" />
+                                    </div>
+                                ) : (
+                                    <span className="text-muted">—</span>
+                                )}
+                                {deployment.image_uri && (
+                                    <p className="mt-1.5 font-mono text-xs break-all text-subtle">{deployment.image_uri}</p>
+                                )}
                             </dd>
                         </div>
                     </dl>
                 </section>
 
                 {release && (
-                    <section className="rounded-xl border border-slate-200 bg-white p-6">
-                        <h2 className="text-base font-semibold text-slate-900">Active release</h2>
+                    <section className={`${cardClass} ${cardPaddingClass}`}>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="shield" className="h-4 w-4 text-muted" />
+                            Active release
+                        </h2>
                         <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-4">
                             <div>
-                                <dt className="text-slate-600">Slot</dt>
-                                <dd className="mt-1 font-medium text-slate-900">
-                                    {humanizeIdentifier(release.slot)}
-                                </dd>
+                                <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Slot</dt>
+                                <dd className="mt-1 font-medium text-ink">{humanizeIdentifier(release.slot)}</dd>
                             </div>
                             <div>
-                                <dt className="text-slate-600">Status</dt>
+                                <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Status</dt>
                                 <dd className="mt-1">
-                                    <DeploymentStatusBadge status={release.status} />
+                                    <DeploymentStatusBadge status={release.status} kind="release" />
                                 </dd>
                             </div>
                             <div>
-                                <dt className="text-slate-600">Image digest</dt>
+                                <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">
+                                    Image digest
+                                </dt>
                                 <dd
-                                    className="mt-1 font-mono text-xs break-all text-slate-900"
+                                    className="mt-1 font-mono text-xs break-all text-ink"
                                     title={release.image_digest ?? undefined}
                                 >
                                     {shortDigest(release.image_digest)}
                                 </dd>
                             </div>
                             <div>
-                                <dt className="text-slate-600">Activated</dt>
-                                <dd className="mt-1 font-medium whitespace-nowrap text-slate-900">
+                                <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Activated</dt>
+                                <dd className="mt-1 font-medium whitespace-nowrap text-ink">
                                     <DateCell value={release.activated_at} />
                                 </dd>
                             </div>
@@ -335,68 +454,29 @@ export default function DeploymentsShow({ deployment, steps, events, release, re
                     </section>
                 )}
 
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <h2 className="text-base font-semibold text-slate-900">Steps</h2>
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                        <Icon name="layers" className="h-4 w-4 text-muted" />
+                        Steps
+                    </h2>
 
                     {steps.length === 0 ? (
-                        <p className="mt-4 text-sm text-slate-600">No steps yet. Steps appear once a worker starts.</p>
+                        <p className="mt-4 text-sm text-muted">No steps yet. Steps appear once a worker starts.</p>
                     ) : (
-                        <ol className="mt-4 divide-y divide-slate-100">
-                            {steps.map((step) => (
-                                <li key={step.id} className="py-3 first:pt-0 last:pb-0">
-                                    <div className="flex flex-wrap items-center gap-3">
-                                        <span className="text-sm font-medium text-slate-900">
-                                            {humanizeIdentifier(step.name)}
-                                        </span>
-                                        <DeploymentStatusBadge status={step.status} />
-                                        <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-600">
-                                            Attempt {step.attempt}
-                                        </span>
-                                    </div>
-                                    <p className="mt-1 text-sm text-slate-600">
-                                        <DateCell value={step.started_at} /> → <DateCell value={step.finished_at} />
-                                        {(step.started_at || step.finished_at) && (
-                                            <span> · {durationBetween(step.started_at, step.finished_at)}</span>
-                                        )}
-                                    </p>
-                                    {step.status === 'failed' && step.error_code && (
-                                        <p role="alert" className="mt-1 font-mono text-xs text-red-600">
-                                            {step.error_code}
-                                        </p>
-                                    )}
-                                </li>
-                            ))}
-                        </ol>
+                        <Timeline items={stepItems} ariaLabel="Deployment steps" className="mt-5" />
                     )}
                 </section>
 
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <h2 className="text-base font-semibold text-slate-900">Events</h2>
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                        <Icon name="clock" className="h-4 w-4 text-muted" />
+                        Events
+                    </h2>
 
                     {events.length === 0 ? (
-                        <p className="mt-4 text-sm text-slate-600">No events recorded yet.</p>
+                        <p className="mt-4 text-sm text-muted">No events recorded yet.</p>
                     ) : (
-                        <ol className="mt-4 divide-y divide-slate-100">
-                            {events.map((event) => {
-                                const transition = transitionText(event);
-
-                                return (
-                                    <li key={event.sequence} className="py-3 first:pt-0 last:pb-0">
-                                        <div className="flex flex-wrap items-center gap-3 text-sm">
-                                            <span className="text-xs text-slate-400">#{event.sequence}</span>
-                                            <span className="font-mono text-xs text-slate-700">{event.type}</span>
-                                            <span className="whitespace-nowrap text-slate-500">
-                                                <DateCell value={event.created_at} />
-                                            </span>
-                                        </div>
-                                        {event.message && (
-                                            <p className="mt-1 text-sm text-slate-700">{event.message}</p>
-                                        )}
-                                        {transition && <p className="mt-1 text-xs text-slate-500">{transition}</p>}
-                                    </li>
-                                );
-                            })}
-                        </ol>
+                        <Timeline items={eventItems} ariaLabel="Deployment events" className="mt-5" />
                     )}
                 </section>
 
@@ -406,6 +486,31 @@ export default function DeploymentsShow({ deployment, steps, events, release, re
                     steps={logStepNames}
                 />
             </div>
+
+            <DangerDialog
+                open={cancelDialogOpen}
+                onClose={() => {
+                    if (!cancelling) {
+                        setCancelDialogOpen(false);
+                        setCancelError(null);
+                    }
+                }}
+                onConfirm={() => void cancel()}
+                title="Cancel deployment"
+                description={
+                    <>
+                        Cancel deployment <span className="font-mono font-semibold text-ink">{shortSha}</span> for{' '}
+                        <span className="font-semibold text-ink">{deployment.environment.name}</span>? A deployment
+                        already past activation can no longer be cancelled.
+                    </>
+                }
+                confirmLabel="Cancel deployment"
+                cancelLabel="Keep deployment"
+                confirmPhrase={shortSha}
+                processing={cancelling}
+            >
+                {cancelError && <Alert tone="error">{cancelError}</Alert>}
+            </DangerDialog>
         </AppLayout>
     );
 }

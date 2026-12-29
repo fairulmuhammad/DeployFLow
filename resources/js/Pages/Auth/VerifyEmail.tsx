@@ -1,6 +1,6 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import Alert from '../../Components/Alert';
-import PrimaryButton from '../../Components/PrimaryButton';
+import Button from '../../Components/Button';
 import AuthLayout from '../../Layouts/AuthLayout';
 
 interface VerifyEmailProps {
@@ -23,20 +23,20 @@ export default function VerifyEmail({ status }: VerifyEmailProps) {
 
             {status && (
                 <div className="mb-4">
-                    <Alert>{status}</Alert>
+                    <Alert tone="success">{status}</Alert>
                 </div>
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-4">
-                <PrimaryButton type="button" onClick={resend} disabled={processing}>
-                    Resend verification link
-                </PrimaryButton>
+                <Button type="button" onClick={resend} disabled={processing}>
+                    {processing ? 'Sending…' : 'Resend verification link'}
+                </Button>
 
                 <Link
                     href="/logout"
                     method="post"
                     as="button"
-                    className="text-sm text-slate-600 underline-offset-4 hover:text-slate-900 hover:underline"
+                    className="text-sm font-medium text-muted underline-offset-4 hover:text-accent hover:underline"
                 >
                     Log out
                 </Link>

@@ -1,9 +1,14 @@
 import { useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
+import Button from '../../Components/Button';
 import DataTable from '../../Components/DataTable';
 import DeploymentStatusBadge from '../../Components/DeploymentStatusBadge';
+import EmptyState from '../../Components/EmptyState';
 import FormField from '../../Components/FormField';
+import Icon from '../../Components/Icon';
+import SelectInput from '../../Components/SelectInput';
 import AppLayout from '../../Layouts/AppLayout';
+import { formatAbsoluteDate, relativeTime } from '../../lib/dates';
 import {
     DEPLOYMENT_STATUSES,
     deploymentStatusLabel,
@@ -12,7 +17,15 @@ import {
     shortCommitSha,
     shortDigest,
 } from '../../lib/deployments';
-import type { DeploymentStatus, DeploymentSummary, Paginator } from '../../types';
+import { cardClass, cardPaddingClass, tableCellClass, tableRowClass } from '../../lib/ui';
+import type { DeploymentStatus, DeploymentSummary, MemberRole, Paginator } from '../../types';
+
+interface OrganizationSummary {
+    id: string;
+    name: string;
+    slug: string;
+    role: MemberRole | null;
+}
 
 interface ApplicationContext {
     id: string;
@@ -28,6 +41,7 @@ interface EnvironmentOption {
 }
 
 interface IndexProps {
+    organization: OrganizationSummary;
     application: ApplicationContext;
     environments: EnvironmentOption[];
     filters: {
@@ -37,40 +51,25 @@ interface IndexProps {
     deployments: Paginator<DeploymentSummary>;
 }
 
-const absoluteDateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-
-const relativeDateFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-
-const RELATIVE_UNITS: ReadonlyArray<readonly [Intl.RelativeTimeFormatUnit, number]> = [
-    ['year', 365 * 24 * 60 * 60],
-    ['month', 30 * 24 * 60 * 60],
-    ['week', 7 * 24 * 60 * 60],
-    ['day', 24 * 60 * 60],
-    ['hour', 60 * 60],
-    ['minute', 60],
-];
-
-function relativeTime(value: string): string {
-    const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);
-    const [unit, size] =
-        RELATIVE_UNITS.find(([, unitSeconds]) => Math.abs(seconds) >= unitSeconds) ?? (['second', 1] as const);
-
-    return relativeDateFormatter.format(Math.round(seconds / size), unit);
-}
-
 function DateCell({ value }: { value: string | null }) {
     if (!value) {
-        return <span>—</span>;
+        return <span className="text-subtle">—</span>;
     }
 
     return (
-        <time dateTime={value} title={absoluteDateFormatter.format(new Date(value))}>
+        <time dateTime={value} title={formatAbsoluteDate(value)}>
             {relativeTime(value)}
         </time>
     );
 }
 
-export default function DeploymentsIndex({ application, environments, filters, deployments }: IndexProps) {
+export default function DeploymentsIndex({
+    organization,
+    application,
+    environments,
+    filters,
+    deployments,
+}: IndexProps) {
     const [statusFilter, setStatusFilter] = useState(filters.status ?? '');
     const [environmentFilter, setEnvironmentFilter] = useState(filters.environment_id ?? '');
 
@@ -135,37 +134,45 @@ export default function DeploymentsIndex({ application, environments, filters, d
         <AppLayout
             title="Deployments"
             description={`${application.name} (${application.slug}) — deployment history for every environment.`}
+            breadcrumbs={[
+                { label: 'Applications', href: `/organizations/${organization.slug}/applications` },
+                { label: application.name, href: `/applications/${application.id}` },
+                { label: 'Deployments' },
+            ]}
+            actions={
+                <Link
+                    href={`/applications/${application.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-strong bg-surface px-3 py-2 text-sm font-semibold text-ink-soft shadow-xs transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
+                >
+                    <Icon name="arrow-left" className="h-4 w-4" />
+                    Back to application
+                </Link>
+            }
         >
             <Head title={`${application.name} deployments`} />
 
-            <div className="space-y-8">
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                            <h2 className="text-base font-semibold text-slate-900">Deployment history</h2>
-                            <p className="mt-1 text-sm text-slate-600">
-                                <Link
-                                    href={`/applications/${application.id}`}
-                                    className="font-medium text-slate-900 hover:underline"
-                                >
-                                    {application.name}
-                                </Link>{' '}
-                                · {application.slug}
-                            </p>
-                        </div>
-                        <Link
-                            href={`/applications/${application.id}`}
-                            className="text-sm font-medium text-slate-700 hover:underline"
-                        >
-                            Back to application
-                        </Link>
+            <div className="space-y-6">
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <div>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="terminal" className="h-4 w-4 text-muted" />
+                            Deployment history
+                        </h2>
+                        <p className="mt-1 text-sm text-muted">
+                            <Link
+                                href={`/applications/${application.id}`}
+                                className="font-medium text-ink underline-offset-4 hover:text-accent hover:underline"
+                            >
+                                {application.name}
+                            </Link>{' '}
+                            · <span className="font-mono text-xs">{application.slug}</span>
+                        </p>
                     </div>
 
                     <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <FormField label="Status" htmlFor="deployment-status-filter">
-                            <select
+                            <SelectInput
                                 id="deployment-status-filter"
-                                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                                 value={statusFilter}
                                 onChange={(event) => applyFilters(event.target.value, environmentFilter)}
                             >
@@ -175,13 +182,12 @@ export default function DeploymentsIndex({ application, environments, filters, d
                                         {deploymentStatusLabel(status)}
                                     </option>
                                 ))}
-                            </select>
+                            </SelectInput>
                         </FormField>
 
                         <FormField label="Environment" htmlFor="deployment-environment-filter">
-                            <select
+                            <SelectInput
                                 id="deployment-environment-filter"
-                                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                                 value={environmentFilter}
                                 onChange={(event) => applyFilters(statusFilter, event.target.value)}
                             >
@@ -191,16 +197,16 @@ export default function DeploymentsIndex({ application, environments, filters, d
                                         {environment.name}
                                     </option>
                                 ))}
-                            </select>
+                            </SelectInput>
                         </FormField>
                     </div>
 
                     {hasActiveFilters && (
-                        <p className="mt-3 text-sm text-slate-600">
-                            Showing filtered deployments.{' '}
+                        <p className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted">
+                            Showing filtered deployments.
                             <button
                                 type="button"
-                                className="font-medium text-slate-700 underline-offset-4 hover:underline"
+                                className="font-medium text-accent underline-offset-4 hover:underline"
                                 onClick={clearFilters}
                             >
                                 Clear filters
@@ -209,44 +215,45 @@ export default function DeploymentsIndex({ application, environments, filters, d
                     )}
                 </section>
 
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <h2 className="text-base font-semibold text-slate-900">Deployments</h2>
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <h2 className="text-base font-semibold text-ink">Deployments</h2>
 
                     {deployments.data.length === 0 ? (
                         hasActiveFilters ? (
-                            <p className="mt-4 text-sm text-slate-600">
-                                No deployments match these filters. Try a different status or environment, or{' '}
-                                <button
-                                    type="button"
-                                    className="font-medium text-slate-700 underline-offset-4 hover:underline"
-                                    onClick={clearFilters}
-                                >
-                                    clear the filters
-                                </button>
-                                .
-                            </p>
+                            <EmptyState
+                                className="mt-4"
+                                icon="search"
+                                title="No deployments match these filters"
+                                description="Try a different status or environment, or clear the filters."
+                                action={
+                                    <Button type="button" variant="secondary" onClick={clearFilters}>
+                                        Clear filters
+                                    </Button>
+                                }
+                            />
                         ) : (
-                            <div className="mt-4 space-y-2">
-                                <p className="text-sm text-slate-600">
-                                    No deployments yet. Deploy an environment to build and release your first image.
-                                </p>
-                                <p className="text-sm text-slate-600">
-                                    <Link
-                                        href={`/applications/${application.id}/environments`}
-                                        className="font-medium text-slate-700 hover:underline"
-                                    >
-                                        Go to environments
-                                    </Link>{' '}
-                                    to start a deployment, or go{' '}
-                                    <Link
-                                        href={`/applications/${application.id}`}
-                                        className="font-medium text-slate-700 hover:underline"
-                                    >
-                                        back to {application.name}
-                                    </Link>
-                                    .
-                                </p>
-                            </div>
+                            <EmptyState
+                                className="mt-4"
+                                icon="rocket"
+                                title="No deployments yet"
+                                description="Deploy an environment to build and release your first image."
+                                action={
+                                    <>
+                                        <Link
+                                            href={`/applications/${application.id}/environments`}
+                                            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast shadow-xs transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
+                                        >
+                                            Go to environments
+                                        </Link>
+                                        <Link
+                                            href={`/applications/${application.id}`}
+                                            className="inline-flex items-center gap-1.5 rounded-lg border border-strong bg-surface px-3 py-2 text-sm font-semibold text-ink-soft transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
+                                        >
+                                            Back to {application.name}
+                                        </Link>
+                                    </>
+                                }
+                            />
                         )
                     ) : (
                         <>
@@ -255,46 +262,53 @@ export default function DeploymentsIndex({ application, environments, filters, d
                                     {deployments.data.map((deployment) => (
                                         <tr
                                             key={deployment.id}
-                                            className="cursor-pointer border-b border-slate-100 last:border-none hover:bg-slate-50"
+                                            className={`${tableRowClass} cursor-pointer hover:bg-surface-muted`}
                                             onClick={() => router.visit(`/deployments/${deployment.id}`)}
                                         >
-                                            <td className="py-2 pr-4">
-                                                <DeploymentStatusBadge status={deployment.status} />
+                                            <td className={tableCellClass} data-label="Status">
+                                                <DeploymentStatusBadge status={deployment.status} kind="deployment" />
                                             </td>
-                                            <td className="py-2 pr-4">
+                                            <td className={tableCellClass} data-label="Commit">
                                                 <Link
                                                     href={`/deployments/${deployment.id}`}
-                                                    className="font-mono font-medium text-slate-900 hover:underline"
+                                                    className="font-mono font-medium text-ink underline-offset-4 hover:text-accent hover:underline"
                                                     title={deployment.commit_sha}
                                                     onClick={(event) => event.stopPropagation()}
                                                 >
                                                     {shortCommitSha(deployment.commit_sha)}
                                                 </Link>
                                             </td>
-                                            <td className="py-2 pr-4 text-slate-600">{deployment.branch ?? '—'}</td>
-                                            <td className="py-2 pr-4 text-slate-600">
+                                            <td className={`${tableCellClass} text-muted`} data-label="Branch">
+                                                {deployment.branch ?? '—'}
+                                            </td>
+                                            <td className={`${tableCellClass} text-muted`} data-label="Trigger">
                                                 {humanizeIdentifier(deployment.trigger_type)}
                                             </td>
-                                            <td className="py-2 pr-4 text-slate-600">{deployment.environment.name}</td>
-                                            <td className="py-2 pr-4 text-slate-600">
+                                            <td className={`${tableCellClass} text-muted`} data-label="Environment">
+                                                {deployment.environment.name}
+                                            </td>
+                                            <td className={`${tableCellClass} text-muted`} data-label="Actor">
                                                 {deployment.actor ? deployment.actor.name : '—'}
                                             </td>
                                             <td
-                                                className="py-2 pr-4 font-mono text-xs text-slate-600"
+                                                className={`${tableCellClass} font-mono text-xs text-muted`}
                                                 title={deployment.image_digest ?? undefined}
+                                                data-label="Image digest"
                                             >
                                                 {shortDigest(deployment.image_digest)}
                                             </td>
-                                            <td className="py-2 pr-4 whitespace-nowrap text-slate-600">
+                                            <td className={`${tableCellClass} whitespace-nowrap text-muted`} data-label="Created">
                                                 <DateCell value={deployment.created_at} />
                                             </td>
-                                            <td className="py-2 pr-4 whitespace-nowrap text-slate-600">
+                                            <td className={`${tableCellClass} whitespace-nowrap text-muted`} data-label="Duration">
                                                 {durationBetween(deployment.started_at, deployment.finished_at)}
                                             </td>
-                                            <td className="py-2 font-mono text-xs text-red-600">
-                                                {deployment.status === 'failed' && deployment.failure_code
-                                                    ? deployment.failure_code
-                                                    : '—'}
+                                            <td className={`${tableCellClass} font-mono text-xs`} data-label="Failure">
+                                                {deployment.status === 'failed' && deployment.failure_code ? (
+                                                    <span className="text-danger">{deployment.failure_code}</span>
+                                                ) : (
+                                                    <span className="text-subtle">—</span>
+                                                )}
                                             </td>
                                         </tr>
                                     ))}
@@ -303,29 +317,33 @@ export default function DeploymentsIndex({ application, environments, filters, d
 
                             <nav
                                 aria-label="Deployment history pages"
-                                className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600"
+                                className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted"
                             >
                                 <p>
                                     Page {page} of {lastPage} · {deployments.total}{' '}
                                     {deployments.total === 1 ? 'deployment' : 'deployments'}
                                 </p>
-                                <div className="flex gap-3">
-                                    <button
+                                <div className="flex items-center gap-2">
+                                    <Button
                                         type="button"
+                                        variant="secondary"
+                                        size="sm"
                                         disabled={page <= 1}
-                                        className="font-medium text-slate-700 underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:text-slate-300 disabled:no-underline"
                                         onClick={() => goToPage(page - 1)}
                                     >
+                                        <Icon name="chevron-left" className="h-3.5 w-3.5" />
                                         Previous
-                                    </button>
-                                    <button
+                                    </Button>
+                                    <Button
                                         type="button"
+                                        variant="secondary"
+                                        size="sm"
                                         disabled={page >= lastPage}
-                                        className="font-medium text-slate-700 underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:text-slate-300 disabled:no-underline"
                                         onClick={() => goToPage(page + 1)}
                                     >
                                         Next
-                                    </button>
+                                        <Icon name="chevron-right" className="h-3.5 w-3.5" />
+                                    </Button>
                                 </div>
                             </nav>
                         </>

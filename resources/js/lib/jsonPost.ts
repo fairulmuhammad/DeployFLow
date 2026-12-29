@@ -18,27 +18,32 @@ export interface ApiErrorInfo {
     message: string | null;
     fieldErrors: Record<string, string>;
     deploymentId: string | null;
+    requestId: string | null;
 }
 
-function csrfToken(): string | null {
-    if (typeof document !== 'undefined') {
-        const meta = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]');
-
-        if (meta && meta.content !== '') {
-            return meta.content;
-        }
-
-        const cookie = document.cookie
-            .split(';')
-            .map((part) => part.trim())
-            .find((part) => part.startsWith('XSRF-TOKEN='));
-
-        if (cookie) {
-            return decodeURIComponent(cookie.slice('XSRF-TOKEN='.length));
-        }
+function csrfHeaders(): Record<string, string> {
+    if (typeof document === 'undefined') {
+        return {};
     }
 
-    return null;
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]');
+
+    if (meta && meta.content !== '') {
+        return { 'X-CSRF-TOKEN': meta.content };
+    }
+
+    const cookie = document.cookie
+        .split(';')
+        .map((part) => part.trim())
+        .find((part) => part.startsWith('XSRF-TOKEN='));
+
+    // Laravel's VerifyCsrfToken expects the encrypted cookie value verbatim
+    // in X-XSRF-TOKEN; decoding it would break the HMAC check.
+    if (cookie) {
+        return { 'X-XSRF-TOKEN': cookie.slice('XSRF-TOKEN='.length) };
+    }
+
+    return {};
 }
 
 export async function postJson(
@@ -50,14 +55,9 @@ export async function postJson(
         'Content-Type': 'application/json',
         Accept: 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
+        ...csrfHeaders(),
         ...extraHeaders,
     };
-
-    const token = csrfToken();
-
-    if (token !== null) {
-        headers['X-CSRF-TOKEN'] = token;
-    }
 
     const response = await fetch(url, {
         method: 'POST',
@@ -102,6 +102,7 @@ export function apiErrorInfo(body: unknown): ApiErrorInfo {
     const nested = root ? asRecord(root['error']) : null;
     const data = root ? asRecord(root['data']) : null;
     const deployment = root ? asRecord(root['deployment']) : null;
+    const meta = root ? asRecord(root['meta']) : null;
 
     const code = asString(nested?.['code']) ?? asString(root?.['code']);
     const message = asString(nested?.['message']) ?? asString(root?.['message']) ?? asString(root?.['error']);
@@ -132,7 +133,14 @@ export function apiErrorInfo(body: unknown): ApiErrorInfo {
         asString(root?.['deployment_id']) ??
         asString(data?.['deployment_id']);
 
-    return { code, message, fieldErrors, deploymentId };
+    const requestId = asString(meta?.['request_id']) ?? asString(root?.['request_id']);
+
+    return { code, message, fieldErrors, deploymentId, requestId };
+}
+
+/** Append the server request id (UI-SPEC §6) to a user-facing error message. */
+export function errorWithRequestId(message: string, requestId: string | null): string {
+    return requestId === null ? message : `${message} (Request ID: ${requestId})`;
 }
 
 export function createdId(body: unknown): string | null {

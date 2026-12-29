@@ -1,11 +1,18 @@
 import type { FormEvent } from 'react';
 import { useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
+import Alert from '../../Components/Alert';
+import Button from '../../Components/Button';
+import DangerDialog from '../../Components/DangerDialog';
 import DataTable from '../../Components/DataTable';
+import EmptyState from '../../Components/EmptyState';
 import FormField from '../../Components/FormField';
-import PrimaryButton from '../../Components/PrimaryButton';
+import Icon from '../../Components/Icon';
+import SelectInput from '../../Components/SelectInput';
+import StatusBadge from '../../Components/StatusBadge';
 import TextInput from '../../Components/TextInput';
 import AppLayout from '../../Layouts/AppLayout';
+import { cardClass, cardPaddingClass, tableCellClass, tableRowClass } from '../../lib/ui';
 import type { ApplicationSummary, MemberRole, RepositorySummary } from '../../types';
 
 interface OrganizationSummary {
@@ -39,8 +46,19 @@ function repositoryName(application: ApplicationSummary): string {
     return 'Unknown repository';
 }
 
+function repositoryAvailable(application: ApplicationSummary): boolean {
+    const repository = application.repository;
+
+    return 'available' in repository && repository.available === true;
+}
+
 export default function ApplicationsIndex({ organization, applications, repositories, can_create }: IndexProps) {
     const [slugTouched, setSlugTouched] = useState(false);
+    const [archiveTarget, setArchiveTarget] = useState<ApplicationSummary | null>(null);
+    const [archiving, setArchiving] = useState(false);
+    const [restoringId, setRestoringId] = useState<string | null>(null);
+    const [restoreError, setRestoreError] = useState<string | null>(null);
+    const canManage = organization.role === 'owner' || organization.role === 'admin';
 
     const form = useForm({
         repository_id: '',
@@ -73,14 +91,42 @@ export default function ApplicationsIndex({ organization, applications, reposito
         });
     };
 
-    const archive = (application: ApplicationSummary) => {
-        if (window.confirm(`Archive ${application.name}?`)) {
-            router.delete(`/applications/${application.id}`, { preserveScroll: true });
+    const confirmArchive = () => {
+        if (archiveTarget === null) {
+            return;
         }
+
+        setArchiving(true);
+
+        router.delete(`/applications/${archiveTarget.id}`, {
+            preserveScroll: true,
+            onFinish: () => {
+                setArchiving(false);
+                setArchiveTarget(null);
+            },
+            onError: () => {
+                setArchiveTarget(null);
+            },
+        });
     };
 
     const restore = (application: ApplicationSummary) => {
-        router.post(`/applications/${application.id}/restore`, {}, { preserveScroll: true });
+        setRestoreError(null);
+        setRestoringId(application.id);
+
+        router.post(`/applications/${application.id}/restore`, {}, {
+            preserveScroll: true,
+            onError: (errors) => {
+                const message =
+                    Object.values(errors)[0] ??
+                    'This application could not be restored. Check the repository status and try again.';
+
+                setRestoreError(message);
+            },
+            onFinish: () => {
+                setRestoringId(null);
+            },
+        });
     };
 
     return (
@@ -90,42 +136,86 @@ export default function ApplicationsIndex({ organization, applications, reposito
         >
             <Head title="Applications" />
 
-            <div className="space-y-8">
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <h2 className="text-base font-semibold text-slate-900">Active applications</h2>
+            <div className="space-y-6">
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="layers" className="h-4 w-4 text-muted" />
+                            Active applications
+                        </h2>
+
+                        {activeApplications.length > 0 && (
+                            <span className="rounded-full border border-default bg-surface-muted px-2.5 py-0.5 text-xs font-medium text-muted">
+                                {activeApplications.length}
+                            </span>
+                        )}
+                    </div>
 
                     {activeApplications.length === 0 ? (
-                        <p className="mt-4 text-sm text-slate-600">
-                            No active applications. Connect an available repository to create your first application.
-                        </p>
+                        <EmptyState
+                            className="mt-4"
+                            icon="layers"
+                            title="No active applications"
+                            description={
+                                <>
+                                    Applications deploy from a GitHub repository connected to this organization. Sync
+                                    repositories in{' '}
+                                    <Link
+                                        href={`/organizations/${organization.slug}/repositories`}
+                                        className="font-medium text-accent underline-offset-4 hover:underline"
+                                    >
+                                        Repositories
+                                    </Link>{' '}
+                                    to create your first application.
+                                </>
+                            }
+                        />
                     ) : (
                         <div className="mt-4">
-                            <DataTable caption="Active applications" headings={['Name', 'Repository', 'Environments', 'Status', 'Actions']}>
+                            <DataTable
+                                caption="Active applications"
+                                headings={
+                                    canManage
+                                        ? ['Name', 'Repository', 'Environments', 'Status', 'Actions']
+                                        : ['Name', 'Repository', 'Environments', 'Status']
+                                }
+                            >
                                 {activeApplications.map((application) => (
-                                    <tr key={application.id} className="border-b border-slate-100 last:border-none">
-                                        <td className="py-2 pr-4">
+                                    <tr key={application.id} className={tableRowClass}>
+                                        <td className={tableCellClass} data-label="Name">
                                             <Link
                                                 href={`/applications/${application.id}`}
-                                                className="font-medium text-slate-900 hover:underline"
+                                                className="font-medium text-ink underline-offset-4 hover:text-accent hover:underline"
                                             >
                                                 {application.name}
                                             </Link>
-                                            <span className="ml-2 text-xs text-slate-500">{application.slug}</span>
+                                            <span className="mt-0.5 block font-mono text-xs text-subtle">
+                                                {application.slug}
+                                            </span>
                                         </td>
-                                        <td className="py-2 pr-4 text-slate-600">{repositoryName(application)}</td>
-                                        <td className="py-2 pr-4 text-slate-600">{application.environments_count}</td>
-                                        <td className="py-2 pr-4 text-slate-600">{application.status}</td>
-                                        <td className="py-2">
-                                            {form.processing ? null : (
-                                                <button
+                                        <td className={`${tableCellClass} text-muted`} data-label="Repository">
+                                            {repositoryName(application)}
+                                        </td>
+                                        <td className={`${tableCellClass} text-muted`} data-label="Environments">
+                                            {application.environments_count}
+                                        </td>
+                                        <td className={tableCellClass} data-label="Status">
+                                            <StatusBadge status={application.status} />
+                                        </td>
+                                        {canManage && (
+                                            <td className={`${tableCellClass} text-right`} data-label="Actions">
+                                                <Button
                                                     type="button"
-                                                    className="text-sm font-medium text-red-600 underline-offset-4 hover:underline"
-                                                    onClick={() => archive(application)}
+                                                    variant="danger-ghost"
+                                                    size="sm"
+                                                    disabled={archiving}
+                                                    onClick={() => setArchiveTarget(application)}
+                                                    aria-label={`Archive ${application.name}`}
                                                 >
                                                     Archive
-                                                </button>
-                                            )}
-                                        </td>
+                                                </Button>
+                                            </td>
+                                        )}
                                     </tr>
                                 ))}
                             </DataTable>
@@ -134,24 +224,59 @@ export default function ApplicationsIndex({ organization, applications, reposito
                 </section>
 
                 {archivedApplications.length > 0 && (
-                    <section className="rounded-xl border border-slate-200 bg-white p-6">
-                        <h2 className="text-base font-semibold text-slate-900">Archived applications</h2>
+                    <section className={`${cardClass} ${cardPaddingClass}`}>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="archive" className="h-4 w-4 text-muted" />
+                            Archived applications
+                        </h2>
+
+                        {restoreError && (
+                            <Alert tone="error" className="mt-4">
+                                {restoreError}
+                            </Alert>
+                        )}
+
                         <div className="mt-4">
-                            <DataTable caption="Archived applications" headings={['Name', 'Repository', 'Environments', 'Actions']}>
+                            <DataTable
+                                caption="Archived applications"
+                                headings={
+                                    canManage
+                                        ? ['Name', 'Repository', 'Environments', 'Actions']
+                                        : ['Name', 'Repository', 'Environments']
+                                }
+                            >
                                 {archivedApplications.map((application) => (
-                                    <tr key={application.id} className="border-b border-slate-100 last:border-none">
-                                        <td className="py-2 pr-4 font-medium text-slate-900">{application.name}</td>
-                                        <td className="py-2 pr-4 text-slate-600">{repositoryName(application)}</td>
-                                        <td className="py-2 pr-4 text-slate-600">{application.environments_count}</td>
-                                        <td className="py-2">
-                                            <button
-                                                type="button"
-                                                className="text-sm font-medium text-slate-700 underline-offset-4 hover:underline"
-                                                onClick={() => restore(application)}
-                                            >
-                                                Restore
-                                            </button>
+                                    <tr key={application.id} className={tableRowClass}>
+                                        <td className={tableCellClass} data-label="Name">
+                                            <span className="font-medium text-ink">{application.name}</span>
+                                            <span className="mt-0.5 block font-mono text-xs text-subtle">
+                                                {application.slug}
+                                            </span>
                                         </td>
+                                        <td className={`${tableCellClass} text-muted`} data-label="Repository">
+                                            {repositoryName(application)}
+                                        </td>
+                                        <td className={`${tableCellClass} text-muted`} data-label="Environments">
+                                            {application.environments_count}
+                                        </td>
+                                        {canManage && (
+                                            <td className={`${tableCellClass} text-right`} data-label="Actions">
+                                                {repositoryAvailable(application) ? (
+                                                    <Button
+                                                        type="button"
+                                                        variant="secondary"
+                                                        size="sm"
+                                                        disabled={restoringId !== null}
+                                                        onClick={() => restore(application)}
+                                                        aria-label={`Restore ${application.name}`}
+                                                    >
+                                                        {restoringId === application.id ? 'Restoring…' : 'Restore'}
+                                                    </Button>
+                                                ) : (
+                                                    <span className="text-xs text-subtle">Restore unavailable</span>
+                                                )}
+                                            </td>
+                                        )}
                                     </tr>
                                 ))}
                             </DataTable>
@@ -160,14 +285,29 @@ export default function ApplicationsIndex({ organization, applications, reposito
                 )}
 
                 {can_create && (
-                    <section className="rounded-xl border border-slate-200 bg-white p-6">
-                        <h2 className="text-base font-semibold text-slate-900">New application</h2>
+                    <section className={`${cardClass} ${cardPaddingClass}`}>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="plus" className="h-4 w-4 text-muted" />
+                            New application
+                        </h2>
+
+                        {availableRepositories.length === 0 && (
+                            <Alert tone="warning" className="mt-4">
+                                REPOSITORY_UNAVAILABLE — sync GitHub repositories or restore repository access in{' '}
+                                <Link
+                                    href={`/organizations/${organization.slug}/repositories`}
+                                    className="font-semibold underline underline-offset-4"
+                                >
+                                    Repositories
+                                </Link>
+                                .
+                            </Alert>
+                        )}
 
                         <form onSubmit={submit} className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                             <FormField label="Repository" htmlFor="application-repository" error={form.errors.repository_id}>
-                                <select
+                                <SelectInput
                                     id="application-repository"
-                                    className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                                     value={form.data.repository_id}
                                     onChange={(event) => form.setData('repository_id', event.target.value)}
                                     required
@@ -178,7 +318,7 @@ export default function ApplicationsIndex({ organization, applications, reposito
                                             {repository.full_name}
                                         </option>
                                     ))}
-                                </select>
+                                </SelectInput>
                             </FormField>
 
                             <FormField label="Name" htmlFor="application-name" error={form.errors.name}>
@@ -227,7 +367,11 @@ export default function ApplicationsIndex({ organization, applications, reposito
                             </FormField>
 
                             <div className="sm:col-span-2">
-                                <FormField label="Description" htmlFor="application-description" error={form.errors.description}>
+                                <FormField
+                                    label="Description"
+                                    htmlFor="application-description"
+                                    error={form.errors.description}
+                                >
                                     <TextInput
                                         id="application-description"
                                         value={form.data.description}
@@ -307,21 +451,39 @@ export default function ApplicationsIndex({ organization, applications, reposito
                                 />
                             </FormField>
 
-                            <div className="sm:col-start-2">
-                                <PrimaryButton type="submit" disabled={form.processing || availableRepositories.length === 0}>
-                                    Create application
-                                </PrimaryButton>
+                            <div className="flex items-center justify-end sm:col-span-2">
+                                <Button
+                                    type="submit"
+                                    disabled={form.processing || availableRepositories.length === 0}
+                                >
+                                    {form.processing ? 'Creating…' : 'Create application'}
+                                </Button>
                             </div>
                         </form>
-
-                        {availableRepositories.length === 0 && (
-                            <p className="mt-4 text-sm text-slate-600">
-                                REPOSITORY_UNAVAILABLE — sync GitHub repositories or restore repository access.
-                            </p>
-                        )}
                     </section>
                 )}
             </div>
+
+            <DangerDialog
+                open={archiveTarget !== null}
+                onClose={() => {
+                    if (!archiving) {
+                        setArchiveTarget(null);
+                    }
+                }}
+                onConfirm={confirmArchive}
+                title="Archive application"
+                description={
+                    <>
+                        Archive <span className="font-semibold text-ink">{archiveTarget?.name}</span>? New deployments
+                        to its environments are blocked until it is restored.
+                    </>
+                }
+                confirmLabel="Archive application"
+                confirmPhrase={archiveTarget?.name}
+                processing={archiving}
+                hint="You can restore an archived application at any time."
+            />
         </AppLayout>
     );
 }
