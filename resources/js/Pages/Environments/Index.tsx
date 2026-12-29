@@ -1,10 +1,15 @@
 import type { FormEvent } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
+import Button from '../../Components/Button';
 import DataTable from '../../Components/DataTable';
+import EmptyState from '../../Components/EmptyState';
 import FormField from '../../Components/FormField';
-import PrimaryButton from '../../Components/PrimaryButton';
+import Icon from '../../Components/Icon';
+import StatusBadge from '../../Components/StatusBadge';
 import TextInput from '../../Components/TextInput';
 import AppLayout from '../../Layouts/AppLayout';
+import { humanizeIdentifier } from '../../lib/deployments';
+import { cardClass, cardPaddingClass, tableCellClass, tableRowClass } from '../../lib/ui';
 import type { ApplicationSummary, EnvironmentSummary, MemberRole } from '../../types';
 
 interface OrganizationSummary {
@@ -44,28 +49,42 @@ export default function EnvironmentsIndex({ organization, application, environme
         <AppLayout
             title="Environments"
             description={`${application.name} — one branch, one public host per environment.`}
+            breadcrumbs={[
+                { label: 'Applications', href: `/organizations/${organization.slug}/applications` },
+                { label: application.name, href: `/applications/${application.id}` },
+                { label: 'Environments' },
+            ]}
+            actions={
+                <Link
+                    href={`/applications/${application.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-strong bg-surface px-3 py-2 text-sm font-semibold text-ink-soft shadow-xs transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
+                >
+                    <Icon name="arrow-left" className="h-4 w-4" />
+                    Back to application
+                </Link>
+            }
         >
             <Head title={`${application.name} environments`} />
 
-            <div className="space-y-8">
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                            <h2 className="text-base font-semibold text-slate-900">Environments</h2>
-                            <p className="mt-1 text-sm text-slate-600">{application.name}</p>
-                        </div>
-                        <Link
-                            href={`/applications/${application.id}`}
-                            className="text-sm font-medium text-slate-700 hover:underline"
-                        >
-                            Back to application
-                        </Link>
+            <div className="space-y-6">
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="layers" className="h-4 w-4 text-muted" />
+                            Environments
+                        </h2>
+                        <span className="rounded-full border border-default bg-surface-muted px-2.5 py-0.5 text-xs font-medium text-muted">
+                            {application.name}
+                        </span>
                     </div>
 
                     {environments.length === 0 ? (
-                        <p className="mt-4 text-sm text-slate-600">
-                            No environments yet. Create one to configure a branch and public host.
-                        </p>
+                        <EmptyState
+                            className="mt-4"
+                            icon="layers"
+                            title="No environments yet"
+                            description="Create one to configure a branch and public host."
+                        />
                     ) : (
                         <div className="mt-4">
                             <DataTable
@@ -73,22 +92,30 @@ export default function EnvironmentsIndex({ organization, application, environme
                                 headings={['Name', 'Branch', 'Auto-deploy', 'Strategy', 'Status', 'Public host']}
                             >
                                 {environments.map((environment) => (
-                                    <tr key={environment.id} className="border-b border-slate-100 last:border-none">
-                                        <td className="py-2 pr-4">
+                                    <tr key={environment.id} className={tableRowClass}>
+                                        <td className={tableCellClass} data-label="Name">
                                             <Link
                                                 href={`/environments/${environment.id}`}
-                                                className="font-medium text-slate-900 hover:underline"
+                                                className="font-medium text-ink underline-offset-4 hover:text-accent hover:underline"
                                             >
                                                 {environment.name}
                                             </Link>
                                         </td>
-                                        <td className="py-2 pr-4 text-slate-600">{environment.branch}</td>
-                                        <td className="py-2 pr-4 text-slate-600">
+                                        <td className={`${tableCellClass} font-mono text-xs text-muted`} data-label="Branch">
+                                            {environment.branch}
+                                        </td>
+                                        <td className={`${tableCellClass} text-muted`} data-label="Auto-deploy">
                                             {environment.is_auto_deploy ? 'On' : 'Off'}
                                         </td>
-                                        <td className="py-2 pr-4 text-slate-600">{environment.deployment_strategy}</td>
-                                        <td className="py-2 pr-4 text-slate-600">{environment.status}</td>
-                                        <td className="py-2 text-slate-600">{environment.public_host ?? '—'}</td>
+                                        <td className={`${tableCellClass} text-muted`} data-label="Strategy">
+                                            {humanizeIdentifier(environment.deployment_strategy)}
+                                        </td>
+                                        <td className={tableCellClass} data-label="Status">
+                                            <StatusBadge status={environment.status} />
+                                        </td>
+                                        <td className={`${tableCellClass} text-muted`} data-label="Public host">
+                                            {environment.public_host ?? '—'}
+                                        </td>
                                     </tr>
                                 ))}
                             </DataTable>
@@ -97,8 +124,11 @@ export default function EnvironmentsIndex({ organization, application, environme
                 </section>
 
                 {can_manage ? (
-                    <section className="rounded-xl border border-slate-200 bg-white p-6">
-                        <h2 className="text-base font-semibold text-slate-900">New environment</h2>
+                    <section className={`${cardClass} ${cardPaddingClass}`}>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="plus" className="h-4 w-4 text-muted" />
+                            New environment
+                        </h2>
 
                         <form onSubmit={submit} className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                             <FormField
@@ -151,7 +181,10 @@ export default function EnvironmentsIndex({ organization, application, environme
                                     id="environment-health-check-path"
                                     value={form.data.health_check_path ?? ''}
                                     onChange={(event) =>
-                                        form.setData('health_check_path', event.target.value === '' ? null : event.target.value)
+                                        form.setData(
+                                            'health_check_path',
+                                            event.target.value === '' ? null : event.target.value,
+                                        )
                                     }
                                     maxLength={255}
                                 />
@@ -178,35 +211,39 @@ export default function EnvironmentsIndex({ organization, application, environme
                                 />
                             </FormField>
 
-                            <label className="flex items-center gap-2 text-sm text-slate-700">
-                                <input
-                                    type="checkbox"
-                                    checked={form.data.is_auto_deploy}
-                                    onChange={(event) => form.setData('is_auto_deploy', event.target.checked)}
-                                />
-                                Deploy automatically when the branch moves
-                            </label>
+                            <div className="flex items-end sm:col-span-2">
+                                <label className="flex items-center gap-2 text-sm font-medium text-ink-soft">
+                                    <input
+                                        type="checkbox"
+                                        className="h-4 w-4 rounded border-strong accent-accent"
+                                        checked={form.data.is_auto_deploy}
+                                        onChange={(event) => form.setData('is_auto_deploy', event.target.checked)}
+                                    />
+                                    Deploy automatically when the branch moves
+                                </label>
+                            </div>
 
-                            <div className="sm:col-start-2">
-                                <PrimaryButton type="submit" disabled={form.processing}>
-                                    Create environment
-                                </PrimaryButton>
+                            <div className="flex items-center justify-end sm:col-span-2">
+                                <Button type="submit" disabled={form.processing}>
+                                    {form.processing ? 'Creating…' : 'Create environment'}
+                                </Button>
                             </div>
                         </form>
                     </section>
                 ) : (
-                    <section className="rounded-xl border border-slate-200 bg-white p-6">
-                        <p className="text-sm text-slate-600">
-                            {application.status === 'archived'
-                                ? 'Restore this application before adding environments.'
-                                : 'A developer or admin can create environments.'}
-                        </p>
+                    <section className={`${cardClass} ${cardPaddingClass}`}>
+                        <div className="flex items-start gap-3">
+                            <Icon name="lock" className="mt-0.5 h-4 w-4 shrink-0 text-muted" />
+                            <p className="text-sm text-muted">
+                                {application.status === 'archived'
+                                    ? 'Restore this application before adding environments.'
+                                    : 'A developer or admin can create environments.'}
+                            </p>
+                        </div>
                     </section>
                 )}
 
-                <p className="text-sm text-slate-500">
-                    Organization: {organization.name}
-                </p>
+                <p className="text-sm text-subtle">Organization: {organization.name}</p>
             </div>
         </AppLayout>
     );

@@ -1,7 +1,7 @@
 import type { FormEvent } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
+import Button from '../../Components/Button';
 import FormField from '../../Components/FormField';
-import PrimaryButton from '../../Components/PrimaryButton';
 import TextInput from '../../Components/TextInput';
 import AuthLayout from '../../Layouts/AuthLayout';
 
@@ -22,7 +22,10 @@ export default function Register() {
     };
 
     return (
-        <AuthLayout title="Create an account" description="DeployFlow is self-hosted. Your account is scoped to this instance.">
+        <AuthLayout
+            title="Create an account"
+            description="DeployFlow is self-hosted. Your account is scoped to this instance."
+        >
             <Head title="Create an account" />
 
             <form onSubmit={submit} className="space-y-4">
@@ -35,8 +38,6 @@ export default function Register() {
                         autoComplete="name"
                         autoFocus
                         required
-                        aria-invalid={Boolean(errors.name)}
-                        aria-describedby={errors.name ? 'name-error' : undefined}
                         onChange={(event) => setData('name', event.target.value)}
                     />
                 </FormField>
@@ -49,8 +50,6 @@ export default function Register() {
                         value={data.email}
                         autoComplete="email"
                         required
-                        aria-invalid={Boolean(errors.email)}
-                        aria-describedby={errors.email ? 'email-error' : undefined}
                         onChange={(event) => setData('email', event.target.value)}
                     />
                 </FormField>
@@ -68,8 +67,6 @@ export default function Register() {
                         value={data.password}
                         autoComplete="new-password"
                         required
-                        aria-invalid={Boolean(errors.password)}
-                        aria-describedby={errors.password ? 'password-error' : undefined}
                         onChange={(event) => setData('password', event.target.value)}
                     />
                 </FormField>
@@ -86,24 +83,20 @@ export default function Register() {
                         value={data.password_confirmation}
                         autoComplete="new-password"
                         required
-                        aria-invalid={Boolean(errors.password_confirmation)}
-                        aria-describedby={
-                            errors.password_confirmation ? 'password_confirmation-error' : undefined
-                        }
                         onChange={(event) => setData('password_confirmation', event.target.value)}
                     />
                 </FormField>
 
-                <div className="flex justify-end">
-                    <PrimaryButton type="submit" disabled={processing}>
-                        Create account
-                    </PrimaryButton>
+                <div className="flex justify-end pt-1">
+                    <Button type="submit" disabled={processing}>
+                        {processing ? 'Creating account…' : 'Create account'}
+                    </Button>
                 </div>
             </form>
 
-            <p className="mt-6 text-sm text-slate-600">
+            <p className="mt-6 border-t border-default pt-5 text-sm text-muted">
                 Already registered?{' '}
-                <Link href="/login" className="font-medium text-slate-900 underline-offset-4 hover:underline">
+                <Link href="/login" className="font-medium text-accent underline-offset-4 hover:underline">
                     Sign in
                 </Link>
                 .

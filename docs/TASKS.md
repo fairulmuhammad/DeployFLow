@@ -349,6 +349,17 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   Exit: SEC-01…20 evidenced (SEC-20 live smoke; SEC-15 straddle accepted limitation). See
   `docs/agents/DF-033-step-by-step.md`.
 
+**UI polish (frontend-only follow-ups, `docs/agents/UI-POLISH-step-by-step.md`)**
+- Deploy dialog does not show the active release or resolved branch head yet (UI-SPEC §5.5); `Environments/Show` lacks
+  those props and branch-head resolution. Commit SHA entry is client-validated instead.
+- `DataTable` sort/pagination controls and loading skeleton (UI-SPEC §3) need backend list params/props before wiring;
+  current lists remain server-rendered Inertia props.
+- Log viewer download (UI-SPEC §3) is deferred until it can stream through the same-origin content proxy within the
+  render caps.
+- Pure frontend helpers (`logViewer.ts`, `jsonPost.ts`, `dates.ts`, `deployments.ts`, `failureActions.ts`) have no unit
+  tests because the repo has no frontend test runner; adding Vitest needs owner approval under `AGENTS.md` §3.
+- Toast channel is single-slot (new toast replaces the current one); manual visual QA only for shared components.
+
 **Cross-cutting**
 - DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.
 - `DatabaseSeeder` still uses Faker (a dev-only dependency), so plain `php artisan db:seed` cannot run inside the

@@ -1,5 +1,9 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import Alert from '../Components/Alert';
+import { buttonClassName } from '../Components/Button';
+import Icon, { type IconName } from '../Components/Icon';
+import { InlineCode } from '../Components/CodeBlock';
+import { cardClass, cardPaddingClass } from '../lib/ui';
 import type { SharedProps } from '../types';
 
 type Status = 'done' | 'in_progress' | 'planned';
@@ -40,16 +44,29 @@ const statusLabels: Record<Status, string> = {
 };
 
 const statusChipClasses: Record<Status, string> = {
-    done: 'border-green-200 bg-green-50 text-green-800',
-    in_progress: 'border-blue-200 bg-blue-50 text-blue-800',
-    planned: 'border-slate-200 bg-slate-100 text-slate-600',
+    done: 'border-success-border bg-success-surface text-success',
+    in_progress: 'border-info-border bg-info-surface text-info',
+    planned: 'border-default bg-surface-muted text-muted',
+};
+
+const statusIcons: Record<Status, { name: IconName; spin?: boolean }> = {
+    done: { name: 'check' },
+    in_progress: { name: 'spinner', spin: true },
+    planned: { name: 'clock' },
 };
 
 function StatusChip({ status }: { status: Status }) {
+    const icon = statusIcons[status];
+
     return (
         <span
-            className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${statusChipClasses[status]}`}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${statusChipClasses[status]}`}
         >
+            <Icon
+                name={icon.name}
+                strokeWidth={2}
+                className={`h-3.5 w-3.5 shrink-0 ${icon.spin ? 'animate-spin' : ''}`}
+            />
             {statusLabels[status]}
         </span>
     );
@@ -62,16 +79,24 @@ export default function Home({ laravelVersion, phpVersion, milestone, milestones
         <>
             <Head title="Overview" />
 
-            <header className="border-b border-slate-200 bg-white">
-                <div className="mx-auto flex max-w-4xl items-center justify-between px-6 py-3">
-                    <span className="text-sm font-semibold tracking-tight text-slate-900">DeployFlow</span>
+            <header className="sticky top-0 z-30 border-b border-default bg-surface/90 backdrop-blur">
+                <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+                    <Link
+                        href="/"
+                        className="flex items-center gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
+                    >
+                        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-accent-contrast shadow-xs">
+                            <Icon name="rocket" className="h-4 w-4" />
+                        </span>
+                        <span className="text-sm font-semibold tracking-tight text-ink">DeployFlow</span>
+                    </Link>
 
                     <nav aria-label="Account" className="flex items-center gap-4 text-sm">
                         {auth.user ? (
                             <>
                                 <Link
                                     href="/settings/profile"
-                                    className="text-slate-600 hover:text-slate-900"
+                                    className="font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
                                 >
                                     Profile
                                 </Link>
@@ -79,20 +104,20 @@ export default function Home({ laravelVersion, phpVersion, milestone, milestones
                                     href="/logout"
                                     method="post"
                                     as="button"
-                                    className="font-medium text-slate-600 hover:text-slate-900"
+                                    className="font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
                                 >
                                     Log out
                                 </Link>
                             </>
                         ) : (
                             <>
-                                <Link href="/login" className="text-slate-600 hover:text-slate-900">
+                                <Link
+                                    href="/login"
+                                    className="font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
+                                >
                                     Sign in
                                 </Link>
-                                <Link
-                                    href="/register"
-                                    className="rounded-md bg-slate-900 px-3 py-1.5 font-medium text-white hover:bg-slate-800"
-                                >
+                                <Link href="/register" className={buttonClassName('primary', 'sm')}>
                                     Create account
                                 </Link>
                             </>
@@ -101,36 +126,36 @@ export default function Home({ laravelVersion, phpVersion, milestone, milestones
                 </div>
             </header>
 
-            <main className="mx-auto max-w-4xl px-6 py-12">
-                <p className="text-sm font-medium tracking-wide text-slate-500 uppercase">
+            <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-12">
+                <p className="text-xs font-semibold tracking-wide text-subtle uppercase">
                     Deployment control plane
                 </p>
 
-                <h1 className="mt-3 text-4xl font-semibold tracking-tight text-slate-900">DeployFlow</h1>
+                <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">DeployFlow</h1>
 
-                <p className="mt-4 max-w-2xl text-lg text-slate-600">
+                <p className="mt-3 max-w-2xl text-base text-muted sm:text-lg">
                     Build a commit into an immutable image, deploy it blue-green, verify health, and keep
                     the previous release available for rollback.
                 </p>
 
                 {status && (
                     <div className="mt-6 max-w-2xl">
-                        <Alert>{status}</Alert>
+                        <Alert tone="success">{status}</Alert>
                     </div>
                 )}
 
                 <section
                     aria-labelledby="current-milestone-heading"
-                    className="mt-10 rounded-xl border border-slate-200 bg-white p-6"
+                    className={`mt-10 ${cardClass} ${cardPaddingClass}`}
                 >
                     <div className="flex flex-wrap items-start justify-between gap-4">
                         <div>
-                            <p className="text-xs font-medium tracking-wide text-slate-500 uppercase">
+                            <p className="text-xs font-semibold tracking-wide text-subtle uppercase">
                                 Current milestone
                             </p>
                             <h2
                                 id="current-milestone-heading"
-                                className="mt-1 text-lg font-semibold text-slate-900"
+                                className="mt-1 text-lg font-semibold text-ink"
                             >
                                 {milestone.id} — {milestone.name}
                             </h2>
@@ -141,28 +166,20 @@ export default function Home({ laravelVersion, phpVersion, milestone, milestones
                 </section>
 
                 <dl className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-                    <div className="rounded-lg border border-slate-200 bg-white p-4">
-                        <dt className="text-xs font-medium tracking-wide text-slate-500 uppercase">
-                            Framework
-                        </dt>
-                        <dd className="mt-1 text-lg font-medium text-slate-900">
-                            Laravel {laravelVersion}
-                        </dd>
+                    <div className={`${cardClass} p-4`}>
+                        <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Framework</dt>
+                        <dd className="mt-1 text-lg font-medium text-ink">Laravel {laravelVersion}</dd>
                     </div>
 
-                    <div className="rounded-lg border border-slate-200 bg-white p-4">
-                        <dt className="text-xs font-medium tracking-wide text-slate-500 uppercase">
-                            Runtime
-                        </dt>
-                        <dd className="mt-1 text-lg font-medium text-slate-900">PHP {phpVersion}</dd>
+                    <div className={`${cardClass} p-4`}>
+                        <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Runtime</dt>
+                        <dd className="mt-1 text-lg font-medium text-ink">PHP {phpVersion}</dd>
                     </div>
 
-                    <div className="rounded-lg border border-slate-200 bg-white p-4">
-                        <dt className="text-xs font-medium tracking-wide text-slate-500 uppercase">
-                            Status
-                        </dt>
+                    <div className={`${cardClass} p-4`}>
+                        <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Status</dt>
                         <dd className="mt-1 flex flex-wrap items-center gap-2">
-                            <span className="text-lg font-medium text-slate-900">
+                            <span className="text-lg font-medium text-ink">
                                 {milestone.id} — {milestone.name}
                             </span>
                             <StatusChip status={milestone.status} />
@@ -172,23 +189,23 @@ export default function Home({ laravelVersion, phpVersion, milestone, milestones
 
                 <section
                     aria-labelledby="milestones-heading"
-                    className="mt-10 rounded-xl border border-slate-200 bg-white p-6"
+                    className={`mt-10 ${cardClass} ${cardPaddingClass}`}
                 >
-                    <h2 id="milestones-heading" className="text-base font-semibold text-slate-900">
+                    <h2 id="milestones-heading" className="text-base font-semibold text-ink">
                         Milestones
                     </h2>
 
-                    <ol className="mt-4 divide-y divide-slate-100">
+                    <ol className="mt-4 divide-y divide-default">
                         {milestones.map((item) => (
                             <li
                                 key={item.id}
                                 className="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
                             >
                                 <div className="min-w-0">
-                                    <p className="text-sm font-medium text-slate-900">
+                                    <p className="text-sm font-medium text-ink">
                                         {item.id} — {item.name}
                                     </p>
-                                    <p className="mt-1 text-sm text-slate-600">{item.detail}</p>
+                                    <p className="mt-1 text-sm text-muted">{item.detail}</p>
                                 </div>
                                 <StatusChip status={item.status} />
                             </li>
@@ -196,25 +213,23 @@ export default function Home({ laravelVersion, phpVersion, milestone, milestones
                     </ol>
                 </section>
 
-                <section
-                    aria-labelledby="tasks-heading"
-                    className="mt-6 rounded-xl border border-slate-200 bg-white p-6"
-                >
-                    <h2 id="tasks-heading" className="text-base font-semibold text-slate-900">
+                <section aria-labelledby="tasks-heading" className={`mt-6 ${cardClass} ${cardPaddingClass}`}>
+                    <h2 id="tasks-heading" className="text-base font-semibold text-ink">
                         {milestone.id} — {milestone.name} tasks
                     </h2>
 
-                    <ul className="mt-4 divide-y divide-slate-100">
+                    <ul className="mt-4 divide-y divide-default">
                         {tasks.map((task) => (
                             <li
                                 key={task.id}
                                 className="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
                             >
                                 <div className="min-w-0">
-                                    <p className="text-sm font-medium text-slate-900">
-                                        <span className="text-slate-500">{task.id}</span> {task.title}
+                                    <p className="text-sm font-medium text-ink">
+                                        <span className="font-mono text-xs text-subtle">{task.id}</span>{' '}
+                                        {task.title}
                                     </p>
-                                    {task.note && <p className="mt-1 text-sm text-slate-600">{task.note}</p>}
+                                    {task.note && <p className="mt-1 text-sm text-muted">{task.note}</p>}
                                 </div>
                                 <StatusChip status={task.status} />
                             </li>
@@ -222,25 +237,21 @@ export default function Home({ laravelVersion, phpVersion, milestone, milestones
                     </ul>
                 </section>
 
-                <section
-                    aria-labelledby="next-steps-heading"
-                    className="mt-6 rounded-xl border border-slate-200 bg-white p-6"
-                >
-                    <h2 id="next-steps-heading" className="text-base font-semibold text-slate-900">
+                <section aria-labelledby="next-steps-heading" className={`mt-6 ${cardClass} ${cardPaddingClass}`}>
+                    <h2 id="next-steps-heading" className="text-base font-semibold text-ink">
                         Next steps
                     </h2>
 
-                    <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-slate-600">
+                    <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-muted marker:text-subtle">
                         {nextSteps.map((step) => (
                             <li key={step}>{step}</li>
                         ))}
                     </ul>
                 </section>
 
-                <p className="mt-10 text-sm text-slate-500">
-                    Read <code className="rounded bg-slate-200 px-1.5 py-0.5">docs/ROADMAP.md</code> for the full
-                    plan and <code className="rounded bg-slate-200 px-1.5 py-0.5">docs/TASKS.md</code> for
-                    task-level status.
+                <p className="mt-10 text-sm text-subtle">
+                    Read <InlineCode>docs/ROADMAP.md</InlineCode> for the full plan and{' '}
+                    <InlineCode>docs/TASKS.md</InlineCode> for task-level status.
                 </p>
             </main>
         </>

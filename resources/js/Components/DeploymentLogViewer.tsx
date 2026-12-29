@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { humanizeIdentifier, isTerminalDeploymentStatus } from '../lib/deployments';
-import { apiErrorInfo } from '../lib/jsonPost';
+import { apiErrorInfo, errorWithRequestId } from '../lib/jsonPost';
 import {
     MAX_RENDERED_CHUNKS,
     applyRenderCap,
@@ -12,8 +12,12 @@ import {
     type LogPageData,
 } from '../lib/logViewer';
 import type { DeploymentLogChunk, DeploymentLogChunkSummary } from '../types';
+import Alert from './Alert';
+import Button from './Button';
 import FormField from './FormField';
-import PrimaryButton from './PrimaryButton';
+import Icon from './Icon';
+import SelectInput from './SelectInput';
+import { SkeletonText } from './Skeleton';
 
 interface DeploymentLogViewerProps {
     deploymentId: string;
@@ -193,10 +197,27 @@ export default function DeploymentLogViewer({
             return { kind: 'not-found' };
         }
 
-        if (!response.ok) {
+        if (response.status === 403) {
+            const info = apiErrorInfo(body);
+
             return {
                 kind: 'error',
-                message: apiErrorInfo(body).message ?? 'Logs could not be loaded. Please try again.',
+                message: errorWithRequestId(
+                    'Your role does not allow viewing logs for this deployment. Ask an organization owner or admin for the viewer role or higher.',
+                    info.requestId,
+                ),
+            };
+        }
+
+        if (!response.ok) {
+            const info = apiErrorInfo(body);
+
+            return {
+                kind: 'error',
+                message: errorWithRequestId(
+                    info.message ?? 'Logs could not be loaded. Please try again.',
+                    info.requestId,
+                ),
             };
         }
 
@@ -562,6 +583,17 @@ export default function DeploymentLogViewer({
     }, [follow, pollAllowed, deploymentId]);
 
     const busy = loading || loadingMore;
+    const followStatus = loading
+        ? 'Loading logs…'
+        : !pollAllowed
+          ? follow
+              ? 'Live updates stopped because this deployment is no longer active.'
+              : 'Live updates paused.'
+          : capped
+            ? 'Live updates paused because the log view reached its display limit.'
+            : follow
+              ? 'Following new logs…'
+              : 'Live updates paused.';
 
     const retry = (): void => {
         if (busy) {
@@ -578,15 +610,30 @@ export default function DeploymentLogViewer({
     };
 
     return (
-        <section className="rounded-xl border border-slate-200 bg-white p-6">
-            <h2 className="text-base font-semibold text-slate-900">Logs</h2>
+        <section className="rounded-xl border border-default bg-surface p-5 shadow-xs sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-default bg-surface-muted text-muted">
+                        <Icon name="terminal" className="h-4 w-4" />
+                    </span>
+                    <h2 className="text-base font-semibold text-ink">Logs</h2>
+                </div>
+
+                <p
+                    id="deployment-log-follow-status"
+                    role="status"
+                    aria-live="polite"
+                    className="text-xs text-subtle"
+                >
+                    {followStatus}
+                </p>
+            </div>
 
             <div className="mt-4 flex flex-wrap items-end gap-4">
                 <div className="w-48">
                     <FormField label="Step" htmlFor="deployment-log-step-filter">
-                        <select
+                        <SelectInput
                             id="deployment-log-step-filter"
-                            className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                             value={stepFilter}
                             disabled={loading}
                             onChange={(event) => void loadInitial(event.target.value)}
@@ -597,51 +644,53 @@ export default function DeploymentLogViewer({
                                     {humanizeIdentifier(step)}
                                 </option>
                             ))}
-                        </select>
+                        </SelectInput>
                     </FormField>
                 </div>
 
-                <label className="flex items-center gap-2 pb-2 text-sm text-slate-700">
+                <label
+                    className={`flex items-center gap-2 pb-2 text-sm font-medium ${
+                        pollAllowed ? 'text-ink-soft' : 'text-subtle'
+                    }`}
+                >
                     <input
                         type="checkbox"
-                        className="h-4 w-4 rounded border-slate-300"
-                        checked={follow}
+                        className="h-4 w-4 rounded border-strong accent-accent disabled:cursor-not-allowed"
+                        checked={follow && pollAllowed}
+                        disabled={!pollAllowed}
+                        aria-describedby="deployment-log-follow-status"
                         onChange={(event) => setFollow(event.target.checked)}
                     />
                     Follow
                 </label>
-
-                {loading && <p className="pb-2 text-sm text-slate-500">Loading logs…</p>}
-                {!loading && follow && pollAllowed && !capped && (
-                    <p className="pb-2 text-sm text-slate-500">Following new logs…</p>
-                )}
             </div>
 
             {error && (
-                <div role="alert" className="mt-4 flex flex-wrap items-center gap-3">
-                    <p className="text-sm text-red-600">{error}</p>
-                    <button
-                        type="button"
-                        disabled={busy}
-                        className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                        onClick={retry}
-                    >
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <Alert tone="error" className="min-w-0 flex-1">
+                        {error}
+                    </Alert>
+                    <Button type="button" variant="secondary" disabled={busy} onClick={retry}>
                         Retry
-                    </button>
+                    </Button>
                 </div>
             )}
 
-            {chunks.length > 0 ? (
+            {loading && chunks.length === 0 ? (
+                <div className="mt-4 rounded-xl border border-ink/20 bg-ink p-4 shadow-inner">
+                    <SkeletonText lines={6} />
+                </div>
+            ) : chunks.length > 0 ? (
                 <div
                     ref={scrollRef}
                     tabIndex={0}
                     role="log"
                     aria-label="Deployment logs"
-                    className="mt-4 max-h-96 overflow-y-auto rounded-lg bg-slate-900 p-4"
+                    className="mt-4 max-h-96 overflow-y-auto rounded-xl border border-ink/20 bg-ink p-4 shadow-inner focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
                 >
                     {chunks.map((chunk) => (
                         <div key={chunk.sequence} data-sequence={chunk.sequence}>
-                            <pre className="font-mono text-sm whitespace-pre-wrap break-words text-slate-100">
+                            <pre className="font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-canvas sm:text-sm">
                                 {chunk.error ? '[chunk unavailable]' : (chunk.content ?? '')}
                             </pre>
                         </div>
@@ -651,18 +700,20 @@ export default function DeploymentLogViewer({
                 !loading &&
                 !error &&
                 !partialError && (
-                    <p className="mt-4 text-sm text-slate-600">No logs captured for this deployment yet.</p>
+                    <p className="mt-4 rounded-lg border border-dashed border-strong bg-surface-muted/60 px-4 py-6 text-center text-sm text-muted">
+                        No logs captured for this deployment yet.
+                    </p>
                 )
             )}
 
             {partialError && !error && !capped && (
-                <p role="alert" className="mt-4 text-sm text-red-600">
+                <p role="alert" className="mt-4 text-sm text-danger">
                     Some chunks failed to load — retry
                 </p>
             )}
 
             {capped && (
-                <p className="mt-4 text-sm text-slate-600">
+                <p className="mt-4 text-sm text-muted">
                     {chunks.length >= MAX_RENDERED_CHUNKS
                         ? 'Showing first 1000 chunks — narrow by step filter.'
                         : 'Showing first ~2M characters of logs — narrow by step filter.'}
@@ -671,9 +722,9 @@ export default function DeploymentLogViewer({
 
             {!done && !capped && cursor !== null && (chunks.length > 0 || partialError) && (
                 <div className="mt-4">
-                    <PrimaryButton type="button" disabled={busy} onClick={() => void loadMore()}>
+                    <Button type="button" variant="secondary" disabled={busy} onClick={() => void loadMore()}>
                         {loadingMore ? 'Loading logs…' : 'Load more logs'}
-                    </PrimaryButton>
+                    </Button>
                 </div>
             )}
         </section>

@@ -1,5 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
-import PrimaryButton from '../../Components/PrimaryButton';
+import { buttonClassName } from '../../Components/Button';
+import Icon from '../../Components/Icon';
 import AuthLayout from '../../Layouts/AuthLayout';
 
 interface InvitationProps {
@@ -38,18 +39,17 @@ export default function Invitation({ reason, organizationSlug }: InvitationProps
 
             {reason === null && organizationSlug !== null && (
                 <div className="space-y-4">
-                    <p className="text-sm text-slate-600">
-                        Sign in with the invited email address to accept.
-                    </p>
+                    <p className="text-sm text-muted">Sign in with the invited email address to accept.</p>
 
                     <div className="flex flex-wrap items-center gap-3">
-                        <Link href="/login" as="button">
-                            <PrimaryButton type="button">Sign in</PrimaryButton>
+                        <Link href="/login" className={buttonClassName('primary', 'md')}>
+                            Sign in
+                            <Icon name="arrow-right" className="h-4 w-4" />
                         </Link>
 
                         <Link
                             href="/register"
-                            className="text-sm font-medium text-slate-600 underline-offset-4 hover:underline"
+                            className="text-sm font-medium text-accent underline-offset-4 hover:underline"
                         >
                             Create an account
                         </Link>
@@ -58,11 +58,12 @@ export default function Invitation({ reason, organizationSlug }: InvitationProps
             )}
 
             {reason !== null && organizationSlug !== null && (
-                <div className="mt-6">
+                <div className="mt-6 border-t border-default pt-4">
                     <Link
                         href={`/organizations/${organizationSlug}`}
-                        className="text-sm font-medium text-slate-600 underline-offset-4 hover:underline"
+                        className="inline-flex items-center gap-1.5 text-sm font-medium text-accent underline-offset-4 hover:underline"
                     >
+                        <Icon name="arrow-right" className="h-3.5 w-3.5" />
                         Go to {organizationSlug}
                     </Link>
                 </div>

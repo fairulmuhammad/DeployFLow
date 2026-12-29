@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link, router } from '@inertiajs/react';
+import Alert from './Alert';
+import Button from './Button';
+import Dialog from './Dialog';
 import FormField from './FormField';
-import PrimaryButton from './PrimaryButton';
+import Icon from './Icon';
 import TextInput from './TextInput';
-import { apiErrorInfo, createdId, postJson } from '../lib/jsonPost';
+import { apiErrorInfo, createdId, errorWithRequestId, postJson } from '../lib/jsonPost';
+import { showToast } from '../lib/toast';
 
 interface DeployDialogProps {
     applicationId: string;
@@ -45,67 +49,7 @@ export default function DeployDialog({
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
     const [runningDeploymentId, setRunningDeploymentId] = useState<string | null>(null);
     const branchInputRef = useRef<HTMLInputElement>(null);
-    const dialogRef = useRef<HTMLDivElement>(null);
-
-    // Autofocus the first input when the dialog opens.
-    useEffect(() => {
-        if (!open) {
-            return;
-        }
-
-        const target =
-            branchInputRef.current ?? dialogRef.current?.querySelector<HTMLInputElement>('#deploy-branch');
-        target?.focus();
-    }, [open]);
-
-    useEffect(() => {
-        if (!open) {
-            return;
-        }
-
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                if (!submitting) {
-                    setOpen(false);
-                }
-
-                return;
-            }
-
-            if (event.key !== 'Tab' || dialogRef.current === null) {
-                return;
-            }
-
-            // Simple focus trap: cycle Tab within the dialog's focusable elements.
-            const focusable = Array.from(
-                dialogRef.current.querySelectorAll<HTMLElement>(
-                    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-                ),
-            ).filter((element) => element.offsetParent !== null || element === document.activeElement);
-
-            if (focusable.length === 0) {
-                return;
-            }
-
-            const first = focusable[0] as HTMLElement;
-            const last = focusable[focusable.length - 1] as HTMLElement;
-            const active = document.activeElement;
-
-            if (event.shiftKey) {
-                if (active === first || !focusable.includes(active as HTMLElement)) {
-                    event.preventDefault();
-                    last.focus();
-                }
-            } else if (active === last || !focusable.includes(active as HTMLElement)) {
-                event.preventDefault();
-                first.focus();
-            }
-        };
-
-        document.addEventListener('keydown', onKeyDown);
-
-        return () => document.removeEventListener('keydown', onKeyDown);
-    }, [open, submitting]);
+    const commitInputRef = useRef<HTMLInputElement>(null);
 
     const openDialog = () => {
         setBranch(defaultBranch);
@@ -117,8 +61,34 @@ export default function DeployDialog({
         setOpen(true);
     };
 
+    const clearFieldError = (field: string) => {
+        setFieldErrors((current) => {
+            if (current[field] === undefined) {
+                return current;
+            }
+
+            const next = { ...current };
+            delete next[field];
+            return next;
+        });
+    };
+
     const submit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
+
+        const normalizedSha = commitSha.trim().toLowerCase();
+
+        // The form uses noValidate so inline errors stay consistent across
+        // browsers; validate the documented SHA shape before sending.
+        if (!/^[0-9a-f]{40}$/.test(normalizedSha)) {
+            setError(null);
+            setRunningDeploymentId(null);
+            setFieldErrors({
+                commit_sha: 'Enter the full 40-character commit SHA using letters a-f and numbers 0-9.',
+            });
+            commitInputRef.current?.focus();
+            return;
+        }
 
         const payload: Record<string, string> = {};
 
@@ -128,7 +98,7 @@ export default function DeployDialog({
 
         // commit_sha is required by the API (40-char lowercase hex);
         // there is no branch-head resolution endpoint yet.
-        payload.commit_sha = commitSha.trim().toLowerCase();
+        payload.commit_sha = normalizedSha;
 
         setSubmitting(true);
         setError(null);
@@ -144,6 +114,7 @@ export default function DeployDialog({
                 const deploymentId = createdId(result.body) ?? apiErrorInfo(result.body).deploymentId;
 
                 setOpen(false);
+                showToast('Deployment queued');
 
                 if (deploymentId !== null) {
                     router.visit(`/deployments/${deploymentId}`);
@@ -159,16 +130,24 @@ export default function DeployDialog({
 
             if (info.code === 'DEPLOYMENT_ALREADY_RUNNING') {
                 setError(
-                    info.message ??
-                        'Another deployment is already running for this environment. Wait for it to finish, then deploy again.',
+                    errorWithRequestId(
+                        info.message ??
+                            'Another deployment is already running for this environment. Wait for it to finish, then deploy again.',
+                        info.requestId,
+                    ),
                 );
                 setRunningDeploymentId(info.deploymentId);
             } else if (result.status === 403) {
-                setError(info.message ?? 'You do not have permission to deploy this environment.');
+                setError(
+                    errorWithRequestId(
+                        'Your role does not allow deploying this environment. Ask an organization owner or admin for the developer role or higher.',
+                        info.requestId,
+                    ),
+                );
             } else if (result.status === 422) {
-                setError(info.message ?? 'Check the branch and commit, then try again.');
+                setError(errorWithRequestId(info.message ?? 'Check the branch and commit, then try again.', info.requestId));
             } else {
-                setError(info.message ?? FALLBACK_ERROR);
+                setError(errorWithRequestId(info.message ?? FALLBACK_ERROR, info.requestId));
             }
         } catch {
             setError(FALLBACK_ERROR);
@@ -178,126 +157,118 @@ export default function DeployDialog({
     };
 
     return (
-        <section className="rounded-xl border border-slate-200 bg-white p-6">
+        <section className="rounded-xl border border-default bg-surface p-5 shadow-xs sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                    <h2 className="text-base font-semibold text-slate-900">Deploy</h2>
-                    <p className="mt-1 text-sm text-slate-600">
-                        Build and release a commit from this environment&apos;s branch as a new deployment.
-                    </p>
+                <div className="flex items-start gap-3">
+                    <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-info-border bg-info-surface text-info sm:flex">
+                        <Icon name="rocket" className="h-4 w-4" />
+                    </span>
+                    <div>
+                        <h2 className="text-base font-semibold text-ink">Deploy</h2>
+                        <p className="mt-1 max-w-xl text-sm text-muted">
+                            Build and release a commit from this environment&apos;s branch as a new deployment.
+                        </p>
+                    </div>
                 </div>
                 <Link
                     href={`/applications/${applicationId}/deployments`}
-                    className="text-sm font-medium text-slate-700 hover:underline"
+                    className="inline-flex items-center gap-1 text-sm font-medium text-accent underline-offset-4 hover:underline"
                 >
                     Deployment history
+                    <Icon name="arrow-right" className="h-3.5 w-3.5" />
                 </Link>
             </div>
 
             {disabled && disabledReason && (
-                <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                <Alert tone="warning" className="mt-4">
                     {disabledReason}
-                </p>
+                </Alert>
             )}
 
             <div className="mt-4">
-                <PrimaryButton type="button" onClick={openDialog} disabled={disabled}>
+                <Button type="button" onClick={openDialog} disabled={disabled}>
+                    <Icon name="rocket" className="h-4 w-4" />
                     Deploy {environmentName}
-                </PrimaryButton>
+                </Button>
             </div>
 
-            {open && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 px-4"
-                    onClick={(event) => {
-                        if (event.target === event.currentTarget && !submitting) {
-                            setOpen(false);
-                        }
-                    }}
-                >
-                    <div
-                        ref={dialogRef}
-                        role="dialog"
-                        aria-modal="true"
-                        aria-labelledby="deploy-dialog-title"
-                        className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl"
+            <Dialog
+                open={open}
+                onClose={() => setOpen(false)}
+                title={`Deploy ${environmentName}`}
+                description="Paste the full commit SHA to deploy from this environment's branch."
+                dismissible={!submitting}
+                initialFocus={() => branchInputRef.current}
+            >
+                <form onSubmit={(event) => void submit(event)} className="space-y-4" noValidate>
+                    <FormField
+                        label="Branch"
+                        htmlFor="deploy-branch"
+                        error={fieldErrors['branch']}
+                        help="Defaults to this environment's branch."
                     >
-                        <h3 id="deploy-dialog-title" className="text-base font-semibold text-slate-900">
-                            Deploy {environmentName}
-                        </h3>
-                        <p className="mt-1 text-sm text-slate-600">
-                            Paste the full commit SHA to deploy from this environment&apos;s branch.
-                        </p>
+                        <TextInput
+                            ref={branchInputRef}
+                            id="deploy-branch"
+                            value={branch}
+                            onChange={(event) => {
+                                setBranch(event.target.value);
+                                clearFieldError('branch');
+                            }}
+                            maxLength={255}
+                            spellCheck={false}
+                            aria-invalid={fieldErrors['branch'] !== undefined}
+                        />
+                    </FormField>
 
-                        <form onSubmit={(event) => void submit(event)} className="mt-4 space-y-4">
-                            <FormField
-                                label="Branch"
-                                htmlFor="deploy-branch"
-                                error={fieldErrors['branch']}
-                                help="Defaults to this environment's branch."
-                            >
-                                <TextInput
-                                    ref={branchInputRef}
-                                    id="deploy-branch"
-                                    value={branch}
-                                    onChange={(event) => setBranch(event.target.value)}
-                                    maxLength={255}
-                                    spellCheck={false}
-                                    aria-invalid={fieldErrors['branch'] !== undefined}
-                                />
-                            </FormField>
+                    <FormField
+                        label="Commit SHA"
+                        htmlFor="deploy-commit-sha"
+                        error={fieldErrors['commit_sha']}
+                        help="A full 40-character commit SHA on this branch."
+                    >
+                        <TextInput
+                            ref={commitInputRef}
+                            id="deploy-commit-sha"
+                            value={commitSha}
+                            onChange={(event) => {
+                                setCommitSha(event.target.value);
+                                clearFieldError('commit_sha');
+                            }}
+                            maxLength={40}
+                            pattern="[0-9a-fA-F]{40}"
+                            placeholder="40-character commit SHA"
+                            autoComplete="off"
+                            spellCheck={false}
+                            required
+                            aria-invalid={fieldErrors['commit_sha'] !== undefined}
+                        />
+                    </FormField>
 
-                            <FormField
-                                label="Commit SHA"
-                                htmlFor="deploy-commit-sha"
-                                error={fieldErrors['commit_sha']}
-                                help="A full 40-character commit SHA on this branch."
-                            >
-                                <TextInput
-                                    id="deploy-commit-sha"
-                                    value={commitSha}
-                                    onChange={(event) => setCommitSha(event.target.value)}
-                                    maxLength={40}
-                                    pattern="[0-9a-fA-F]{40}"
-                                    placeholder="40-character commit SHA"
-                                    autoComplete="off"
-                                    spellCheck={false}
-                                    required
-                                    aria-invalid={fieldErrors['commit_sha'] !== undefined}
-                                />
-                            </FormField>
-
-                            {error && (
-                                <p role="alert" className="text-sm text-red-600">
-                                    {error}{' '}
-                                    {runningDeploymentId !== null && (
-                                        <Link
-                                            href={`/deployments/${runningDeploymentId}`}
-                                            className="font-medium underline-offset-4 hover:underline"
-                                        >
-                                            View the running deployment
-                                        </Link>
-                                    )}
-                                </p>
-                            )}
-
-                            <div className="flex flex-wrap items-center gap-4">
-                                <PrimaryButton type="submit" disabled={submitting}>
-                                    {submitting ? 'Queuing…' : 'Deploy'}
-                                </PrimaryButton>
-                                <button
-                                    type="button"
-                                    disabled={submitting}
-                                    className="text-sm font-medium text-slate-600 underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-                                    onClick={() => setOpen(false)}
+                    {error && (
+                        <Alert tone="error">
+                            {error}{' '}
+                            {runningDeploymentId !== null && (
+                                <Link
+                                    href={`/deployments/${runningDeploymentId}`}
+                                    className="font-semibold underline underline-offset-4"
                                 >
-                                    Cancel
-                                </button>
-                            </div>
-                        </form>
+                                    View the running deployment
+                                </Link>
+                            )}
+                        </Alert>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+                        <Button type="button" variant="secondary" disabled={submitting} onClick={() => setOpen(false)}>
+                            Cancel
+                        </Button>
+                        <Button type="submit" disabled={submitting}>
+                            {submitting ? 'Queuing…' : 'Deploy'}
+                        </Button>
                     </div>
-                </div>
-            )}
+                </form>
+            </Dialog>
         </section>
     );
 }

@@ -1,10 +1,17 @@
 import type { FormEvent } from 'react';
+import { useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
+import Alert from '../../Components/Alert';
+import Button from '../../Components/Button';
+import DangerDialog from '../../Components/DangerDialog';
 import DataTable from '../../Components/DataTable';
+import EmptyState from '../../Components/EmptyState';
 import FormField from '../../Components/FormField';
-import PrimaryButton from '../../Components/PrimaryButton';
+import Icon from '../../Components/Icon';
+import StatusBadge from '../../Components/StatusBadge';
 import TextInput from '../../Components/TextInput';
 import AppLayout from '../../Layouts/AppLayout';
+import { cardClass, cardPaddingClass, tableActionLinkClass, tableCellClass, tableRowClass } from '../../lib/ui';
 import type { ApplicationSummary, EnvironmentSummary, MemberRole } from '../../types';
 
 interface OrganizationSummary {
@@ -32,6 +39,12 @@ function repositoryName(application: ApplicationSummary): string {
     return 'Unknown repository';
 }
 
+function repositoryAvailable(application: ApplicationSummary): boolean {
+    const repository = application.repository;
+
+    return 'available' in repository && repository.available === true;
+}
+
 export default function ApplicationsShow({
     organization,
     application,
@@ -41,6 +54,11 @@ export default function ApplicationsShow({
     can_restore,
     can_manage_environments,
 }: ShowProps) {
+    const [archiveOpen, setArchiveOpen] = useState(false);
+    const [archiving, setArchiving] = useState(false);
+    const [restoring, setRestoring] = useState(false);
+    const [restoreError, setRestoreError] = useState<string | null>(null);
+
     const form = useForm({
         name: application.name,
         slug: application.slug,
@@ -61,69 +79,129 @@ export default function ApplicationsShow({
         form.patch(`/applications/${application.id}`, { preserveScroll: true });
     };
 
-    const archive = () => {
-        if (window.confirm(`Archive ${application.name}?`)) {
-            router.delete(`/applications/${application.id}`);
-        }
+    const confirmArchive = () => {
+        setArchiving(true);
+
+        router.delete(`/applications/${application.id}`, {
+            preserveScroll: true,
+            onFinish: () => {
+                setArchiving(false);
+                setArchiveOpen(false);
+            },
+        });
     };
 
     const restore = () => {
-        router.post(`/applications/${application.id}/restore`);
+        setRestoreError(null);
+        setRestoring(true);
+
+        router.post(`/applications/${application.id}/restore`, {}, {
+            preserveScroll: true,
+            onError: (errors) => {
+                const message =
+                    Object.values(errors)[0] ??
+                    'This application could not be restored. Check the repository status and try again.';
+
+                setRestoreError(message);
+            },
+            onFinish: () => {
+                setRestoring(false);
+            },
+        });
     };
 
     const isArchived = application.status === 'archived';
+    const canRestoreNow = can_restore && isArchived && repositoryAvailable(application);
 
     return (
-        <AppLayout title={application.name} description={`${repositoryName(application)} · ${application.slug}`}>
+        <AppLayout
+            title={application.name}
+            description={`${repositoryName(application)} · ${application.slug}`}
+            breadcrumbs={[
+                { label: 'Applications', href: `/organizations/${organization.slug}/applications` },
+                { label: application.name },
+            ]}
+            actions={
+                <>
+                    {can_archive && !isArchived && (
+                        <Button type="button" variant="danger" size="sm" onClick={() => setArchiveOpen(true)}>
+                            <Icon name="archive" className="h-4 w-4" />
+                            Archive application
+                        </Button>
+                    )}
+
+                    {canRestoreNow && (
+                        <Button type="button" variant="secondary" size="sm" disabled={restoring} onClick={restore}>
+                            <Icon name="refresh" className="h-4 w-4" />
+                            {restoring ? 'Restoring…' : 'Restore application'}
+                        </Button>
+                    )}
+                </>
+            }
+        >
             <Head title={application.name} />
 
-            <div className="space-y-8">
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-6">
+                {restoreError && <Alert tone="error">{restoreError}</Alert>}
+
+                {can_restore && isArchived && !repositoryAvailable(application) && (
+                    <Alert tone="warning">
+                        REPOSITORY_UNAVAILABLE — Restore requires an available repository. Reconnect GitHub or restore
+                        access in{' '}
+                        <Link
+                            href={`/organizations/${organization.slug}/repositories`}
+                            className="font-semibold underline underline-offset-4"
+                        >
+                            Repositories
+                        </Link>
+                        , then try again.
+                    </Alert>
+                )}
+
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <dl className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-3">
+                        <div className="sm:col-span-2">
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Repository</dt>
+                            <dd className="mt-1 flex items-center gap-2 font-medium text-ink">
+                                <Icon name="git-branch" className="h-4 w-4 shrink-0 text-muted" />
+                                <span className="break-all">{repositoryName(application)}</span>
+                            </dd>
+                        </div>
+
                         <div>
-                            <p className="text-sm text-slate-600">Repository</p>
-                            <p className="mt-1 font-medium text-slate-900">{repositoryName(application)}</p>
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Status</dt>
+                            <dd className="mt-1">
+                                <StatusBadge status={application.status} />
+                            </dd>
                         </div>
-                        <div className="text-right text-sm text-slate-600">
-                            <p>{application.status}</p>
-                            <Link
-                                href={`/organizations/${organization.slug}/applications`}
-                                className="mt-1 inline-block text-slate-700 hover:underline"
-                            >
-                                All applications
-                            </Link>
-                        </div>
-                    </div>
+                    </dl>
 
-                    <div className="mt-4 flex flex-wrap gap-3">
-                        {can_archive && !isArchived && (
-                            <button type="button" className="text-sm font-medium text-red-600 hover:underline" onClick={archive}>
-                                Archive application
-                            </button>
-                        )}
-
-                        {can_restore && isArchived && (
-                            <button type="button" className="text-sm font-medium text-slate-700 hover:underline" onClick={restore}>
-                                Restore application
-                            </button>
-                        )}
+                    <div className="mt-5 border-t border-default pt-4">
+                        <Link
+                            href={`/organizations/${organization.slug}/applications`}
+                            className="inline-flex items-center gap-1.5 text-sm font-medium text-accent underline-offset-4 hover:underline"
+                        >
+                            <Icon name="arrow-left" className="h-3.5 w-3.5" />
+                            All applications
+                        </Link>
                     </div>
                 </section>
 
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                        <h2 className="text-base font-semibold text-slate-900">Environments</h2>
-                        <div className="flex flex-wrap gap-3">
-                            <Link
-                                href={`/applications/${application.id}/deployments`}
-                                className="text-sm font-medium text-slate-700 hover:underline"
-                            >
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="layers" className="h-4 w-4 text-muted" />
+                            Environments
+                        </h2>
+
+                        <div className="flex flex-wrap items-center gap-4">
+                            <Link href={`/applications/${application.id}/deployments`} className={`text-sm ${tableActionLinkClass}`}>
                                 Deployments
                             </Link>
                             {can_manage_environments && (
                                 <Link
                                     href={`/applications/${application.id}/environments`}
-                                    className="text-sm font-medium text-slate-700 hover:underline"
+                                    className={`text-sm ${tableActionLinkClass}`}
                                 >
                                     Manage environments
                                 </Link>
@@ -132,12 +210,16 @@ export default function ApplicationsShow({
                     </div>
 
                     {environments.length === 0 ? (
-                        <p className="mt-4 text-sm text-slate-600">
-                            No environments yet.{' '}
-                            {can_manage_environments
-                                ? 'Create one to configure a branch and public host.'
-                                : 'A developer or admin can create one.'}
-                        </p>
+                        <EmptyState
+                            className="mt-4"
+                            icon="layers"
+                            title="No environments yet"
+                            description={
+                                can_manage_environments
+                                    ? 'Create one to configure a branch and public host.'
+                                    : 'A developer or admin can create one.'
+                            }
+                        />
                     ) : (
                         <div className="mt-4">
                             <DataTable
@@ -145,19 +227,27 @@ export default function ApplicationsShow({
                                 headings={['Name', 'Branch', 'Auto-deploy', 'Status', 'Public host']}
                             >
                                 {environments.map((environment) => (
-                                    <tr key={environment.id} className="border-b border-slate-100 last:border-none">
-                                        <td className="py-2 pr-4">
+                                    <tr key={environment.id} className={tableRowClass}>
+                                        <td className={tableCellClass} data-label="Name">
                                             <Link
                                                 href={`/environments/${environment.id}`}
-                                                className="font-medium text-slate-900 hover:underline"
+                                                className="font-medium text-ink underline-offset-4 hover:text-accent hover:underline"
                                             >
                                                 {environment.name}
                                             </Link>
                                         </td>
-                                        <td className="py-2 pr-4 text-slate-600">{environment.branch}</td>
-                                        <td className="py-2 pr-4 text-slate-600">{environment.is_auto_deploy ? 'On' : 'Off'}</td>
-                                        <td className="py-2 pr-4 text-slate-600">{environment.status}</td>
-                                        <td className="py-2 text-slate-600">{environment.public_host ?? '—'}</td>
+                                        <td className={`${tableCellClass} font-mono text-xs text-muted`} data-label="Branch">
+                                            {environment.branch}
+                                        </td>
+                                        <td className={`${tableCellClass} text-muted`} data-label="Auto-deploy">
+                                            {environment.is_auto_deploy ? 'On' : 'Off'}
+                                        </td>
+                                        <td className={tableCellClass} data-label="Status">
+                                            <StatusBadge status={environment.status} />
+                                        </td>
+                                        <td className={`${tableCellClass} text-muted`} data-label="Public host">
+                                            {environment.public_host ?? '—'}
+                                        </td>
                                     </tr>
                                 ))}
                             </DataTable>
@@ -166,8 +256,11 @@ export default function ApplicationsShow({
                 </section>
 
                 {can_update && !isArchived ? (
-                    <section className="rounded-xl border border-slate-200 bg-white p-6">
-                        <h2 className="text-base font-semibold text-slate-900">Settings</h2>
+                    <section className={`${cardClass} ${cardPaddingClass}`}>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="settings" className="h-4 w-4 text-muted" />
+                            Settings
+                        </h2>
 
                         <form onSubmit={submit} className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                             <FormField label="Name" htmlFor="app-name" error={form.errors.name}>
@@ -266,7 +359,11 @@ export default function ApplicationsShow({
                                 />
                             </FormField>
 
-                            <FormField label="Health check path" htmlFor="app-health-check-path" error={form.errors.health_check_path}>
+                            <FormField
+                                label="Health check path"
+                                htmlFor="app-health-check-path"
+                                error={form.errors.health_check_path}
+                            >
                                 <TextInput
                                     id="app-health-check-path"
                                     value={form.data.health_check_path}
@@ -296,17 +393,20 @@ export default function ApplicationsShow({
                                 />
                             </FormField>
 
-                            <div className="sm:col-start-2">
-                                <PrimaryButton type="submit" disabled={form.processing}>
-                                    Save changes
-                                </PrimaryButton>
+                            <div className="flex items-center justify-end sm:col-span-2">
+                                <Button type="submit" disabled={form.processing}>
+                                    {form.processing ? 'Saving…' : 'Save changes'}
+                                </Button>
                             </div>
                         </form>
                     </section>
                 ) : (
-                    <section className="rounded-xl border border-slate-200 bg-white p-6">
-                        <h2 className="text-base font-semibold text-slate-900">Settings</h2>
-                        <p className="mt-4 text-sm text-slate-600">
+                    <section className={`${cardClass} ${cardPaddingClass}`}>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="settings" className="h-4 w-4 text-muted" />
+                            Settings
+                        </h2>
+                        <p className="mt-4 text-sm text-muted">
                             {isArchived
                                 ? 'Restore this application before editing it.'
                                 : 'You have read-only access to this application.'}
@@ -314,6 +414,27 @@ export default function ApplicationsShow({
                     </section>
                 )}
             </div>
+
+            <DangerDialog
+                open={archiveOpen}
+                onClose={() => {
+                    if (!archiving) {
+                        setArchiveOpen(false);
+                    }
+                }}
+                onConfirm={confirmArchive}
+                title="Archive application"
+                description={
+                    <>
+                        Archive <span className="font-semibold text-ink">{application.name}</span>? New deployments to
+                        its environments are blocked until it is restored.
+                    </>
+                }
+                confirmLabel="Archive application"
+                confirmPhrase={application.name}
+                processing={archiving}
+                hint="You can restore an archived application at any time."
+            />
         </AppLayout>
     );
 }

@@ -1,8 +1,8 @@
 import type { FormEvent } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
 import Alert from '../../Components/Alert';
+import Button from '../../Components/Button';
 import FormField from '../../Components/FormField';
-import PrimaryButton from '../../Components/PrimaryButton';
 import TextInput from '../../Components/TextInput';
 import AuthLayout from '../../Layouts/AuthLayout';
 
@@ -30,7 +30,7 @@ export default function ForgotPassword({ status }: ForgotPasswordProps) {
 
             {status && (
                 <div className="mb-4">
-                    <Alert>{status}</Alert>
+                    <Alert tone="success">{status}</Alert>
                 </div>
             )}
 
@@ -44,23 +44,21 @@ export default function ForgotPassword({ status }: ForgotPasswordProps) {
                         autoComplete="email"
                         autoFocus
                         required
-                        aria-invalid={Boolean(errors.email)}
-                        aria-describedby={errors.email ? 'email-error' : undefined}
                         onChange={(event) => setData('email', event.target.value)}
                     />
                 </FormField>
 
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <Link
                         href="/login"
-                        className="text-sm text-slate-600 underline-offset-4 hover:text-slate-900 hover:underline"
+                        className="text-sm font-medium text-muted underline-offset-4 hover:text-accent hover:underline"
                     >
                         Back to sign in
                     </Link>
 
-                    <PrimaryButton type="submit" disabled={processing}>
-                        Send reset link
-                    </PrimaryButton>
+                    <Button type="submit" disabled={processing}>
+                        {processing ? 'Sending…' : 'Send reset link'}
+                    </Button>
                 </div>
             </form>
         </AuthLayout>

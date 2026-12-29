@@ -1,9 +1,12 @@
 import type { FormEvent } from 'react';
 import { Head, useForm, usePage } from '@inertiajs/react';
+import Alert from '../../Components/Alert';
+import Button from '../../Components/Button';
 import FormField from '../../Components/FormField';
-import PrimaryButton from '../../Components/PrimaryButton';
+import Icon from '../../Components/Icon';
 import TextInput from '../../Components/TextInput';
 import AppLayout from '../../Layouts/AppLayout';
+import { cardClass, cardPaddingClass } from '../../lib/ui';
 import type { SharedProps } from '../../types';
 
 interface ProfileProps {
@@ -47,32 +50,43 @@ export default function Profile({ mustVerifyEmail }: ProfileProps) {
         <AppLayout title="Profile" description="Update your account details and password.">
             <Head title="Profile" />
 
-            <div className="space-y-8">
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <h2 className="text-base font-semibold text-slate-900">Account</h2>
+            <div className="space-y-6">
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                        <Icon name="user" className="h-4 w-4 text-muted" />
+                        Account
+                    </h2>
 
                     {mustVerifyEmail && (
-                        <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                        <div className="mt-4">
                             {user?.email_verified_at ? (
-                                <span>Your email address is verified.</span>
+                                <Alert tone="success">
+                                    <span className="flex items-center gap-1.5">
+                                        <Icon name="check" className="h-4 w-4" strokeWidth={2} />
+                                        Your email address is verified.
+                                    </span>
+                                </Alert>
                             ) : (
-                                <div className="flex flex-wrap items-center justify-between gap-3">
-                                    <span>Your email address is not verified.</span>
+                                <Alert tone="warning">
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                        <span>Your email address is not verified.</span>
 
-                                    <button
-                                        type="button"
-                                        onClick={() => resendForm.post('/email/verification-notification')}
-                                        disabled={resendForm.processing}
-                                        className="font-medium underline underline-offset-4 disabled:opacity-50"
-                                    >
-                                        Resend verification link
-                                    </button>
-                                </div>
+                                        <Button
+                                            type="button"
+                                            variant="secondary"
+                                            size="sm"
+                                            onClick={() => resendForm.post('/email/verification-notification')}
+                                            disabled={resendForm.processing}
+                                        >
+                                            {resendForm.processing ? 'Sending…' : 'Resend verification link'}
+                                        </Button>
+                                    </div>
+                                </Alert>
                             )}
                         </div>
                     )}
 
-                    <form onSubmit={submitProfile} className="mt-6 space-y-4">
+                    <form onSubmit={submitProfile} className="mt-5 max-w-xl space-y-4">
                         <FormField label="Name" htmlFor="name" error={profileForm.errors.name}>
                             <TextInput
                                 id="name"
@@ -81,8 +95,6 @@ export default function Profile({ mustVerifyEmail }: ProfileProps) {
                                 value={profileForm.data.name}
                                 autoComplete="name"
                                 required
-                                aria-invalid={Boolean(profileForm.errors.name)}
-                                aria-describedby={profileForm.errors.name ? 'name-error' : undefined}
                                 onChange={(event) => profileForm.setData('name', event.target.value)}
                             />
                         </FormField>
@@ -100,27 +112,28 @@ export default function Profile({ mustVerifyEmail }: ProfileProps) {
                                 value={profileForm.data.email}
                                 autoComplete="email"
                                 required
-                                aria-invalid={Boolean(profileForm.errors.email)}
-                                aria-describedby={profileForm.errors.email ? 'email-error' : undefined}
                                 onChange={(event) => profileForm.setData('email', event.target.value)}
                             />
                         </FormField>
 
                         <div className="flex justify-end">
-                            <PrimaryButton type="submit" disabled={profileForm.processing}>
-                                Save account
-                            </PrimaryButton>
+                            <Button type="submit" disabled={profileForm.processing}>
+                                {profileForm.processing ? 'Saving…' : 'Save account'}
+                            </Button>
                         </div>
                     </form>
                 </section>
 
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <h2 className="text-base font-semibold text-slate-900">Password</h2>
-                    <p className="mt-1 text-sm text-slate-600">
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                        <Icon name="lock" className="h-4 w-4 text-muted" />
+                        Password
+                    </h2>
+                    <p className="mt-1.5 text-sm text-muted">
                         Use at least 12 characters. You will stay signed in on this device.
                     </p>
 
-                    <form onSubmit={submitPassword} className="mt-6 space-y-4">
+                    <form onSubmit={submitPassword} className="mt-5 max-w-xl space-y-4">
                         <FormField
                             label="Current password"
                             htmlFor="current_password"
@@ -132,27 +145,17 @@ export default function Profile({ mustVerifyEmail }: ProfileProps) {
                                 name="current_password"
                                 value={passwordForm.data.current_password}
                                 autoComplete="current-password"
-                                aria-invalid={Boolean(passwordForm.errors.current_password)}
-                                aria-describedby={
-                                    passwordForm.errors.current_password ? 'current_password-error' : undefined
-                                }
                                 onChange={(event) => passwordForm.setData('current_password', event.target.value)}
                             />
                         </FormField>
 
-                        <FormField
-                            label="New password"
-                            htmlFor="password"
-                            error={passwordForm.errors.password}
-                        >
+                        <FormField label="New password" htmlFor="password" error={passwordForm.errors.password}>
                             <TextInput
                                 id="password"
                                 type="password"
                                 name="password"
                                 value={passwordForm.data.password}
                                 autoComplete="new-password"
-                                aria-invalid={Boolean(passwordForm.errors.password)}
-                                aria-describedby={passwordForm.errors.password ? 'password-error' : undefined}
                                 onChange={(event) => passwordForm.setData('password', event.target.value)}
                             />
                         </FormField>
@@ -168,12 +171,6 @@ export default function Profile({ mustVerifyEmail }: ProfileProps) {
                                 name="password_confirmation"
                                 value={passwordForm.data.password_confirmation}
                                 autoComplete="new-password"
-                                aria-invalid={Boolean(passwordForm.errors.password_confirmation)}
-                                aria-describedby={
-                                    passwordForm.errors.password_confirmation
-                                        ? 'password_confirmation-error'
-                                        : undefined
-                                }
                                 onChange={(event) =>
                                     passwordForm.setData('password_confirmation', event.target.value)
                                 }
@@ -181,9 +178,9 @@ export default function Profile({ mustVerifyEmail }: ProfileProps) {
                         </FormField>
 
                         <div className="flex justify-end">
-                            <PrimaryButton type="submit" disabled={passwordForm.processing}>
-                                Update password
-                            </PrimaryButton>
+                            <Button type="submit" disabled={passwordForm.processing}>
+                                {passwordForm.processing ? 'Updating…' : 'Update password'}
+                            </Button>
                         </div>
                     </form>
                 </section>

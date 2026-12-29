@@ -284,5 +284,10 @@ export interface SharedProps {
     organizations: OrganizationSummary[];
     /** Unread notification count for the layout bell (DF-029); absent/0 when unauthenticated. */
     notificationUnreadCount?: number;
+    /** Tenant context on organization-scoped pages; used by the shell for nav and context. */
+    organization?: {
+        slug?: string;
+        name?: string;
+    } | null;
     [key: string]: unknown;
 }

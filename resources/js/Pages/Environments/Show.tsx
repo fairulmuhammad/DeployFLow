@@ -1,11 +1,19 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
+import Alert from '../../Components/Alert';
+import Button from '../../Components/Button';
+import CopyField from '../../Components/CopyField';
+import DangerDialog from '../../Components/DangerDialog';
 import DataTable from '../../Components/DataTable';
 import DeployDialog from '../../Components/DeployDialog';
 import FormField from '../../Components/FormField';
-import PrimaryButton from '../../Components/PrimaryButton';
+import Icon from '../../Components/Icon';
+import SelectInput from '../../Components/SelectInput';
+import StatusBadge from '../../Components/StatusBadge';
 import TextInput from '../../Components/TextInput';
 import AppLayout from '../../Layouts/AppLayout';
+import { formatAbsoluteDate, relativeTime } from '../../lib/dates';
+import { cardClass, cardPaddingClass, tableCellClass, tableRowClass } from '../../lib/ui';
 import type { ApplicationSummary, EnvironmentSummary, EnvironmentVariableSummary, MemberRole } from '../../types';
 
 interface OrganizationSummary {
@@ -26,27 +34,6 @@ interface ShowProps {
 }
 
 type VariableFormName = 'add' | 'replace';
-
-const absoluteDateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-
-const relativeDateFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-
-const RELATIVE_UNITS: ReadonlyArray<readonly [Intl.RelativeTimeFormatUnit, number]> = [
-    ['year', 365 * 24 * 60 * 60],
-    ['month', 30 * 24 * 60 * 60],
-    ['week', 7 * 24 * 60 * 60],
-    ['day', 24 * 60 * 60],
-    ['hour', 60 * 60],
-    ['minute', 60],
-];
-
-function relativeTime(value: string): string {
-    const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);
-    const [unit, size] =
-        RELATIVE_UNITS.find(([, unitSeconds]) => Math.abs(seconds) >= unitSeconds) ?? (['second', 1] as const);
-
-    return relativeDateFormatter.format(Math.round(seconds / size), unit);
-}
 
 /**
  * Upsert payloads are indexed arrays, so the server validates `variables.0.<field>`.
@@ -95,6 +82,8 @@ export default function EnvironmentsShow({
     const [editingKey, setEditingKey] = useState<string | null>(null);
     const [activeVariableForm, setActiveVariableForm] = useState<VariableFormName | null>(null);
     const [deleteError, setDeleteError] = useState<string | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<EnvironmentVariableSummary | null>(null);
+    const [deleting, setDeleting] = useState(false);
 
     const editingVariable =
         editingKey === null ? null : (variables.find((variable) => variable.key === editingKey) ?? null);
@@ -170,11 +159,14 @@ export default function EnvironmentsShow({
         });
     };
 
-    const deleteVariable = (variable: EnvironmentVariableSummary) => {
-        if (!window.confirm(`Delete ${variable.key}? Running containers keep the old value until replaced.`)) {
+    const confirmDeleteVariable = () => {
+        if (deleteTarget === null) {
             return;
         }
 
+        const variable = deleteTarget;
+
+        setDeleting(true);
         setDeleteError(null);
 
         router.delete(`/environments/${environment.id}/variables/${encodeURIComponent(variable.key)}`, {
@@ -193,6 +185,10 @@ export default function EnvironmentsShow({
                 // Suppress Inertia's raw error dialog; the message above is actionable.
                 return false;
             },
+            onFinish: () => {
+                setDeleting(false);
+                setDeleteTarget(null);
+            },
         });
     };
 
@@ -206,48 +202,69 @@ export default function EnvironmentsShow({
         <AppLayout
             title={environment.name}
             description={`${application.name} · ${environment.branch} · ${environment.deployment_strategy}`}
+            breadcrumbs={[
+                { label: 'Applications', href: `/organizations/${organization.slug}/applications` },
+                { label: application.name, href: `/applications/${application.id}` },
+                { label: 'Environments', href: `/applications/${application.id}/environments` },
+                { label: environment.name },
+            ]}
         >
             <Head title={`${environment.name} environment`} />
 
-            <div className="space-y-8">
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                            <p className="text-sm text-slate-600">Public host</p>
-                            <p className="mt-1 font-medium text-slate-900">{environment.public_host ?? '—'}</p>
+            <div className="space-y-6">
+                <section className={`${cardClass} ${cardPaddingClass}`}>
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="min-w-0">
+                            <p className="text-xs font-semibold tracking-wide text-subtle uppercase">Public host</p>
+                            <div className="mt-1.5 max-w-md">
+                                {environment.public_host ? (
+                                    <CopyField value={environment.public_host} copyLabel="public host" />
+                                ) : (
+                                    <p className="text-sm font-medium text-ink">—</p>
+                                )}
+                            </div>
                         </div>
-                        <div className="text-right text-sm text-slate-600">
-                            <p>{environment.status}</p>
+
+                        <div className="flex flex-col items-start gap-2 sm:items-end">
+                            <StatusBadge status={environment.status} />
                             <Link
                                 href={`/applications/${application.id}/environments`}
-                                className="mt-1 inline-block text-slate-700 hover:underline"
+                                className="inline-flex items-center gap-1.5 text-sm font-medium text-accent underline-offset-4 hover:underline"
                             >
+                                <Icon name="arrow-left" className="h-3.5 w-3.5" />
                                 All environments
                             </Link>
                         </div>
                     </div>
 
-                    <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
+                    <dl className="mt-5 grid grid-cols-1 gap-4 border-t border-default pt-5 text-sm sm:grid-cols-3">
                         <div>
-                            <dt className="text-slate-600">Application</dt>
-                            <dd className="mt-1 font-medium text-slate-900">{application.name}</dd>
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Application</dt>
+                            <dd className="mt-1 font-medium text-ink">
+                                <Link
+                                    href={`/applications/${application.id}`}
+                                    className="underline-offset-4 hover:text-accent hover:underline"
+                                >
+                                    {application.name}
+                                </Link>
+                            </dd>
                         </div>
                         <div>
-                            <dt className="text-slate-600">Branch</dt>
-                            <dd className="mt-1 font-medium text-slate-900">{environment.branch}</dd>
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Branch</dt>
+                            <dd className="mt-1 font-mono text-xs font-medium text-ink">{environment.branch}</dd>
                         </div>
                         <div>
-                            <dt className="text-slate-600">Auto-deploy</dt>
-                            <dd className="mt-1 font-medium text-slate-900">
+                            <dt className="text-xs font-semibold tracking-wide text-subtle uppercase">Auto-deploy</dt>
+                            <dd className="mt-1 font-medium text-ink">
                                 {environment.is_auto_deploy ? 'On' : 'Off'}
                             </dd>
                         </div>
                     </dl>
 
                     {environment.is_disabled && (
-                        <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                        <Alert tone="warning" className="mt-4">
                             This environment is disabled. Deployments are blocked until it is active again.
-                        </p>
+                        </Alert>
                     )}
                 </section>
 
@@ -265,17 +282,21 @@ export default function EnvironmentsShow({
                         }
                     />
                 ) : (
-                    <section className="rounded-xl border border-slate-200 bg-white p-6">
-                        <h2 className="text-base font-semibold text-slate-900">Deploy</h2>
-                        <p className="mt-4 text-sm text-slate-600">
-                            A developer or admin can deploy this environment.
-                        </p>
+                    <section className={`${cardClass} ${cardPaddingClass}`}>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="rocket" className="h-4 w-4 text-muted" />
+                            Deploy
+                        </h2>
+                        <p className="mt-3 text-sm text-muted">A developer or admin can deploy this environment.</p>
                     </section>
                 )}
 
                 {can_update ? (
-                    <section className="rounded-xl border border-slate-200 bg-white p-6">
-                        <h2 className="text-base font-semibold text-slate-900">Settings</h2>
+                    <section className={`${cardClass} ${cardPaddingClass}`}>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="settings" className="h-4 w-4 text-muted" />
+                            Settings
+                        </h2>
 
                         <form onSubmit={submit} className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                             <FormField label="Name" htmlFor="environment-name" error={form.errors.name}>
@@ -314,17 +335,16 @@ export default function EnvironmentsShow({
                             </FormField>
 
                             <FormField label="Status" htmlFor="environment-status" error={form.errors.status}>
-                                <select
+                                <SelectInput
                                     id="environment-status"
-                                    className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                                     value={form.data.status}
                                     onChange={(event) =>
                                         form.setData('status', event.target.value as EnvironmentSummary['status'])
                                     }
                                 >
-                                    <option value="active">active</option>
-                                    <option value="disabled">disabled</option>
-                                </select>
+                                    <option value="active">Active</option>
+                                    <option value="disabled">Disabled</option>
+                                </SelectInput>
                             </FormField>
 
                             <FormField
@@ -362,41 +382,48 @@ export default function EnvironmentsShow({
                                 />
                             </FormField>
 
-                            <label className="flex items-center gap-2 text-sm text-slate-700">
-                                <input
-                                    type="checkbox"
-                                    checked={form.data.is_auto_deploy}
-                                    onChange={(event) => form.setData('is_auto_deploy', event.target.checked)}
-                                />
-                                Deploy automatically when the branch moves
-                            </label>
+                            <div className="flex items-center sm:col-span-2">
+                                <label className="flex items-center gap-2 text-sm font-medium text-ink-soft">
+                                    <input
+                                        type="checkbox"
+                                        className="h-4 w-4 rounded border-strong accent-accent"
+                                        checked={form.data.is_auto_deploy}
+                                        onChange={(event) => form.setData('is_auto_deploy', event.target.checked)}
+                                    />
+                                    Deploy automatically when the branch moves
+                                </label>
+                            </div>
 
-                            <div className="sm:col-start-2">
-                                <PrimaryButton type="submit" disabled={form.processing}>
-                                    Save changes
-                                </PrimaryButton>
+                            <div className="flex items-center justify-end sm:col-span-2">
+                                <Button type="submit" disabled={form.processing}>
+                                    {form.processing ? 'Saving…' : 'Save changes'}
+                                </Button>
                             </div>
                         </form>
                     </section>
                 ) : (
-                    <section className="rounded-xl border border-slate-200 bg-white p-6">
-                        <h2 className="text-base font-semibold text-slate-900">Settings</h2>
-                        <p className="mt-4 text-sm text-slate-600">
-                            You have read-only access to this environment.
-                        </p>
+                    <section className={`${cardClass} ${cardPaddingClass}`}>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <Icon name="settings" className="h-4 w-4 text-muted" />
+                            Settings
+                        </h2>
+                        <p className="mt-3 text-sm text-muted">You have read-only access to this environment.</p>
                     </section>
                 )}
 
-                <section className="rounded-xl border border-slate-200 bg-white p-6">
+                <section className={`${cardClass} ${cardPaddingClass}`}>
                     <div className="flex flex-wrap items-start justify-between gap-4">
-                        <div>
-                            <h2 className="text-base font-semibold text-slate-900">Variables</h2>
-                            <p className="mt-1 text-sm text-slate-600">
+                        <div className="max-w-2xl">
+                            <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+                                <Icon name="key" className="h-4 w-4 text-muted" />
+                                Variables
+                            </h2>
+                            <p className="mt-1.5 text-sm text-muted">
                                 Runtime environment variables for this environment. Values are write-only and are never
                                 returned or displayed.
                             </p>
                         </div>
-                        <p className="max-w-xs text-sm text-slate-500">
+                        <p className="max-w-xs text-xs leading-relaxed text-subtle">
                             Value changes are recorded in the audit trail without the value.
                         </p>
                     </div>
@@ -405,22 +432,32 @@ export default function EnvironmentsShow({
                         <DataTable caption={`Environment variables for ${environment.name}`} headings={headings}>
                             {variables.length === 0 ? (
                                 <tr>
-                                    <td colSpan={headings.length} className="py-4 text-slate-500">
+                                    <td colSpan={headings.length} className="px-4 py-6 text-center text-sm text-muted">
                                         No variables yet.
                                     </td>
                                 </tr>
                             ) : (
                                 variables.map((variable) => (
-                                    <tr key={variable.key} className="border-b border-slate-100 align-top last:border-none">
-                                        <td className="py-2 pr-4 font-mono text-slate-900">{variable.key}</td>
-                                        <td className="py-2 pr-4 text-slate-700">
-                                            {variable.is_secret ? 'Secret' : 'Plain'}
+                                    <tr key={variable.key} className={`${tableRowClass} align-top`}>
+                                        <td
+                                            className={`${tableCellClass} font-mono text-xs font-medium text-ink`}
+                                            data-label="Key"
+                                        >
+                                            {variable.key}
                                         </td>
-                                        <td className="py-2 pr-4 text-slate-600">
+                                        <td className={`${tableCellClass} text-muted`} data-label="Secret">
+                                            <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                                                {variable.is_secret && (
+                                                    <Icon name="lock" className="h-3.5 w-3.5 text-subtle" />
+                                                )}
+                                                {variable.is_secret ? 'Secret' : 'Plain'}
+                                            </span>
+                                        </td>
+                                        <td className={`${tableCellClass} text-xs text-muted`} data-label="Updated">
                                             {variable.updated_at ? (
                                                 <time
                                                     dateTime={variable.updated_at}
-                                                    title={absoluteDateFormatter.format(new Date(variable.updated_at))}
+                                                    title={formatAbsoluteDate(variable.updated_at)}
                                                 >
                                                     {relativeTime(variable.updated_at)}
                                                 </time>
@@ -429,22 +466,26 @@ export default function EnvironmentsShow({
                                             )}
                                         </td>
                                         {can_manage_variables && (
-                                            <td className="py-2">
-                                                <div className="flex flex-wrap gap-3">
-                                                    <button
+                                            <td className={tableCellClass} data-label="Actions">
+                                                <div className="flex flex-wrap items-center gap-1">
+                                                    <Button
                                                         type="button"
-                                                        className="text-sm font-medium text-slate-700 underline-offset-4 hover:underline"
+                                                        variant="ghost"
+                                                        size="sm"
                                                         onClick={() => startReplace(variable)}
+                                                        aria-label={`Replace value for ${variable.key}`}
                                                     >
                                                         Replace value
-                                                    </button>
-                                                    <button
+                                                    </Button>
+                                                    <Button
                                                         type="button"
-                                                        className="text-sm font-medium text-red-600 underline-offset-4 hover:underline"
-                                                        onClick={() => deleteVariable(variable)}
+                                                        variant="danger-ghost"
+                                                        size="sm"
+                                                        onClick={() => setDeleteTarget(variable)}
+                                                        aria-label={`Delete ${variable.key}`}
                                                     >
                                                         Delete
-                                                    </button>
+                                                    </Button>
                                                 </div>
                                             </td>
                                         )}
@@ -455,23 +496,21 @@ export default function EnvironmentsShow({
                     </div>
 
                     {deleteError && (
-                        <p role="alert" className="mt-3 text-sm text-red-600">
+                        <Alert tone="error" className="mt-3">
                             {deleteError}
-                        </p>
+                        </Alert>
                     )}
 
                     {!can_manage_variables && (
-                        <p className="mt-4 text-sm text-slate-600">
-                            A developer or admin can add, replace, or delete variables.
-                        </p>
+                        <p className="mt-4 text-sm text-muted">A developer or admin can add, replace, or delete variables.</p>
                     )}
 
                     {can_manage_variables && editingVariable !== null && (
                         <form
                             onSubmit={replaceVariable}
-                            className="mt-6 rounded-lg border border-slate-200 bg-slate-50 p-4"
+                            className="mt-6 rounded-xl border border-default bg-surface-muted p-4 sm:p-5"
                         >
-                            <h3 className="text-sm font-semibold text-slate-900">
+                            <h3 className="text-sm font-semibold text-ink">
                                 Replace value for <span className="font-mono">{editingVariable.key}</span>
                             </h3>
 
@@ -489,21 +528,16 @@ export default function EnvironmentsShow({
                                         autoFocus
                                         placeholder="New value"
                                         spellCheck={false}
-                                        aria-invalid={replaceVariableError('value') !== undefined}
-                                        aria-describedby={
-                                            replaceVariableError('value') !== undefined
-                                                ? 'replace-variable-value-error'
-                                                : undefined
-                                        }
                                         value={replaceVariableForm.data.value}
                                         onChange={(event) => replaceVariableForm.setData('value', event.target.value)}
                                         required
                                     />
                                 </FormField>
 
-                                <label className="flex items-center gap-2 self-end text-sm text-slate-700">
+                                <label className="flex items-center gap-2 self-end pb-2 text-sm font-medium text-ink-soft">
                                     <input
                                         type="checkbox"
+                                        className="h-4 w-4 rounded border-strong accent-accent"
                                         checked={replaceVariableForm.data.is_secret}
                                         onChange={(event) =>
                                             replaceVariableForm.setData('is_secret', event.target.checked)
@@ -513,24 +547,20 @@ export default function EnvironmentsShow({
                                 </label>
                             </div>
 
-                            <div className="mt-4 flex flex-wrap items-center gap-4">
-                                <PrimaryButton type="submit" disabled={replaceVariableForm.processing}>
-                                    Save value
-                                </PrimaryButton>
-                                <button
-                                    type="button"
-                                    className="text-sm font-medium text-slate-600 underline-offset-4 hover:underline"
-                                    onClick={clearReplaceState}
-                                >
+                            <div className="mt-4 flex flex-wrap items-center gap-3">
+                                <Button type="submit" disabled={replaceVariableForm.processing}>
+                                    {replaceVariableForm.processing ? 'Saving…' : 'Save value'}
+                                </Button>
+                                <Button type="button" variant="ghost" onClick={clearReplaceState}>
                                     Cancel
-                                </button>
+                                </Button>
                             </div>
                         </form>
                     )}
 
                     {can_manage_variables && (
-                        <form onSubmit={addVariable} className="mt-6 border-t border-slate-200 pt-4">
-                            <h3 className="text-sm font-semibold text-slate-900">Add or update a variable</h3>
+                        <form onSubmit={addVariable} className="mt-6 border-t border-default pt-5">
+                            <h3 className="text-sm font-semibold text-ink">Add or update a variable</h3>
 
                             <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
                                 <FormField
@@ -549,10 +579,7 @@ export default function EnvironmentsShow({
                                         maxLength={255}
                                         autoComplete="off"
                                         spellCheck={false}
-                                        aria-invalid={addVariableError('key') !== undefined}
-                                        aria-describedby={
-                                            addVariableError('key') !== undefined ? 'variable-key-error' : undefined
-                                        }
+                                        className="font-mono"
                                     />
                                 </FormField>
 
@@ -568,10 +595,6 @@ export default function EnvironmentsShow({
                                         autoComplete="new-password"
                                         placeholder="Write-only value"
                                         spellCheck={false}
-                                        aria-invalid={addVariableError('value') !== undefined}
-                                        aria-describedby={
-                                            addVariableError('value') !== undefined ? 'variable-value-error' : undefined
-                                        }
                                         value={addVariableForm.data.value}
                                         onChange={(event) => addVariableForm.setData('value', event.target.value)}
                                         required
@@ -579,26 +602,47 @@ export default function EnvironmentsShow({
                                 </FormField>
 
                                 <div className="flex flex-col justify-end gap-3">
-                                    <label className="flex items-center gap-2 text-sm text-slate-700">
+                                    <label className="flex items-center gap-2 text-sm font-medium text-ink-soft">
                                         <input
                                             type="checkbox"
+                                            className="h-4 w-4 rounded border-strong accent-accent"
                                             checked={addVariableForm.data.is_secret}
                                             onChange={(event) => addVariableForm.setData('is_secret', event.target.checked)}
                                         />
                                         Mark as secret
                                     </label>
 
-                                    <PrimaryButton type="submit" disabled={addVariableForm.processing}>
-                                        Save variable
-                                    </PrimaryButton>
+                                    <Button type="submit" disabled={addVariableForm.processing}>
+                                        {addVariableForm.processing ? 'Saving…' : 'Save variable'}
+                                    </Button>
                                 </div>
                             </div>
                         </form>
                     )}
                 </section>
 
-                <p className="text-sm text-slate-500">Organization: {organization.name}</p>
+                <p className="text-sm text-subtle">Organization: {organization.name}</p>
             </div>
+
+            <DangerDialog
+                open={deleteTarget !== null}
+                onClose={() => {
+                    if (!deleting) {
+                        setDeleteTarget(null);
+                    }
+                }}
+                onConfirm={confirmDeleteVariable}
+                title="Delete variable"
+                description={
+                    <>
+                        Delete <span className="font-mono font-semibold text-ink">{deleteTarget?.key}</span>? Running
+                        containers keep the old value until replaced.
+                    </>
+                }
+                confirmLabel="Delete variable"
+                confirmPhrase={deleteTarget?.key}
+                processing={deleting}
+            />
         </AppLayout>
     );
 }

@@ -1,8 +1,8 @@
 import type { FormEvent } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
 import Alert from '../../Components/Alert';
+import Button from '../../Components/Button';
 import FormField from '../../Components/FormField';
-import PrimaryButton from '../../Components/PrimaryButton';
 import TextInput from '../../Components/TextInput';
 import AuthLayout from '../../Layouts/AuthLayout';
 
@@ -30,7 +30,7 @@ export default function Login({ status }: LoginProps) {
 
             {status && (
                 <div className="mb-4">
-                    <Alert>{status}</Alert>
+                    <Alert tone="success">{status}</Alert>
                 </div>
             )}
 
@@ -44,8 +44,6 @@ export default function Login({ status }: LoginProps) {
                         autoComplete="email"
                         autoFocus
                         required
-                        aria-invalid={Boolean(errors.email)}
-                        aria-describedby={errors.email ? 'email-error' : undefined}
                         onChange={(event) => setData('email', event.target.value)}
                     />
                 </FormField>
@@ -58,29 +56,30 @@ export default function Login({ status }: LoginProps) {
                         value={data.password}
                         autoComplete="current-password"
                         required
-                        aria-invalid={Boolean(errors.password)}
-                        aria-describedby={errors.password ? 'password-error' : undefined}
                         onChange={(event) => setData('password', event.target.value)}
                     />
                 </FormField>
 
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <Link
                         href="/forgot-password"
-                        className="text-sm text-slate-600 underline-offset-4 hover:text-slate-900 hover:underline"
+                        className="text-sm font-medium text-muted underline-offset-4 hover:text-accent hover:underline"
                     >
                         Forgot your password?
                     </Link>
 
-                    <PrimaryButton type="submit" disabled={processing}>
-                        Sign in
-                    </PrimaryButton>
+                    <Button type="submit" disabled={processing}>
+                        {processing ? 'Signing in…' : 'Sign in'}
+                    </Button>
                 </div>
             </form>
 
-            <p className="mt-6 text-sm text-slate-600">
+            <p className="mt-6 border-t border-default pt-5 text-sm text-muted">
                 No account?{' '}
-                <Link href="/register" className="font-medium text-slate-900 underline-offset-4 hover:underline">
+                <Link
+                    href="/register"
+                    className="font-medium text-accent underline-offset-4 hover:underline"
+                >
                     Create one
                 </Link>
                 .

@@ -1,10 +1,8 @@
 import type { ComponentProps } from 'react';
 
+export const inputClassName =
+    'block w-full rounded-lg border border-strong bg-surface px-3 py-2 text-sm text-ink shadow-xs outline-none transition-colors placeholder:text-subtle focus:border-focus focus:ring-2 focus:ring-focus/25 disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-muted aria-invalid:border-danger aria-invalid:focus:ring-danger/20';
+
 export default function TextInput({ className = '', ...props }: ComponentProps<'input'>) {
-    return (
-        <input
-            {...props}
-            className={`block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm outline-none placeholder:text-slate-400 focus:border-slate-900 focus:ring-1 focus:ring-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 ${className}`}
-        />
-    );
+    return <input {...props} className={`${inputClassName} ${className}`} />;
 }

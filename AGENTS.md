@@ -422,6 +422,14 @@ From blueprint §14, plus local additions:
   the agent's first-deploy slot is green, matching `CompleteJob`. Remaining (owner-blocked): duplicate-webhook
   rehearsal (needs a public webhook URL), production inputs/deploy, second-person PRD §10 acceptance.
   Handoff: `docs/agents/DF-034-step-by-step.md`.
+- UI polish. Branch `chore/ui-polish` (PR **#60**) is a frontend-only pass across the AppLayout shell, shared components
+  (Dialog/DangerDialog, Button, StatusBadge, DeploymentStatusBadge kind-aware, FormField, Alert, EmptyState, Timeline,
+  copy/code helpers, Skeleton) and all 19 Inertia pages with semantic tokens only, mobile stacked-card tables, accessible
+  dialogs/toasts, SHA validation, request IDs + role copy on errors, follow-state log viewer announcements, and
+  relative+absolute dates. No backend or dependency changes. Verified: `tsc --noEmit`, Docker Vite build, grep gates,
+  and live Playwright QA. Deferred homework (deploy dialog active release/branch head, DataTable sort/page/skeleton,
+  log download, frontend helper unit tests needing Vitest approval) is itemized with steps in
+  `docs/agents/UI-POLISH-step-by-step.md`.
 - Installer scripts (`scripts/install.sh` for Linux/macOS/WSL2, `scripts/install.ps1` for Windows) automate the
   README first run: preflight (docker compose v2, ports, RAM, WSL `/mnt/*` guard), `.env` + generated secrets
   (DB password only when no `deployflow_postgres-data` volume exists — it is baked in on first init),
