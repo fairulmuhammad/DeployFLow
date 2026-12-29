@@ -12,8 +12,11 @@ blue-green activation — merged #24–#28); M6 is complete (DF-026 history, DF-
 DF-029 notifications — merged #30–#33); M7 is complete (DF-030…DF-033 merged #36–#39, docs sweep #40);
 M8 is in progress: v1.0.0 is released (GHCR images + GitHub Release) and the DF-034 live rehearsal cycle
 (deploy → broken variant → rollback, including two activation fixes) is proven — merged #57. Production
-deploy and second-person PRD §10 acceptance remain, pending owner inputs. Task-level status,
-carry-over notes, and every known gap live in `docs/TASKS.md` §3.
+deploy and second-person PRD §10 acceptance remain, pending owner inputs. A 2026-12-29 audit also found one
+open v1 requirement: PRD goal 3 / FR-009 (push webhook triggers a deployment for a matching branch) is not
+implemented. It is tracked in `docs/TASKS.md` §3.1 and `docs/POST-V1.md`. Task-level status, carry-over
+notes, and every known gap live in `docs/TASKS.md` §3. Post-v1 direction is drafted in `docs/POST-V1.md`
+(owner decision pending).
 
 | M | Milestone | Est. | Status | Outcome |
 |---|---|---:|---|---|
@@ -169,6 +172,29 @@ release notes, screenshots, known limitations.
 
 ---
 
+## After v1 — direction (draft)
+
+Post-v1 direction, the response to the external product review, and sequencing live in
+[`docs/POST-V1.md`](POST-V1.md) (draft for owner decision; not an implementation contract). Summary:
+
+- **Phase 0 — close v1 first:** FR-009 push webhook auto-deploy, the owner-blocked DF-034 acceptance items
+  (production deploy, duplicate-webhook rehearsal, second-person PRD §10 acceptance), the UI homework in
+  `docs/agents/UI-POLISH-step-by-step.md`, and a docs accuracy pass. No new scope before these.
+- **Phase 1 — production hardening and release-safety basics:** worker lifecycle/revocation and audit,
+  zero-downtime compatibility contract, deployment approvals, external notifications, independent security
+  audit, conditional release/migration hooks, operations evidence, and an evaluation of prebuilt-digest/CI
+  integration.
+- **Phase 2 — differentiators:** per-application observability, progressive delivery (canary with automatic
+  abort), GitHub PR preview environments (trusted repos first), multi-host deployment agents, and on-demand
+  custom domains / enterprise access.
+- **Not planned:** Kubernetes orchestration, general-purpose PaaS breadth, container-management features,
+  public untrusted-repository builds, multi-region/autoscaling, billing.
+
+No post-v1 item is authorized until it is accepted into `docs/TASKS.md`; items marked *ADR required* in
+`docs/POST-V1.md` need an ADR and a `PRD.md` update before code.
+
+---
+
 ## Sequencing rules
 
 1. Never start M4 before M1 isolation tests are green.
@@ -176,3 +202,5 @@ release notes, screenshots, known limitations.
 3. Never start M8 before the failure suite runs.
 4. A milestone is not complete because tasks are merged; its exit criteria must be demonstrated.
 5. Scope additions require an ADR and a `PRD.md` update first.
+6. Post-v1 candidates require owner acceptance, task IDs in `docs/TASKS.md`, and an ADR where `docs/POST-V1.md`
+   marks one as required.

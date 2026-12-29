@@ -96,7 +96,7 @@ flowchart LR
 
 ---
 
-## 3. Current position (2026-12-24)
+## 3. Current position (2026-12-29)
 
 M0–M7 are complete and merged. M8 (DF-034) is in progress: **v1.0.0 is released** (GHCR images + GitHub
 Release, demo repo `fairulmuhammad/deployflow-demo`, release notes in `docs/releases/v1.0.0.md`), and the
@@ -106,6 +106,13 @@ two activation fixes merged in #57 (Host-header transport in route verification;
 Remaining DF-034 exit items are owner-blocked: production inputs/deploy, the duplicate-webhook rehearsal
 (needs a public webhook URL), and second-person PRD §10 acceptance. Per-task detail lives in
 `docs/agents/DF-0NN-step-by-step.md`; the chronological record is `AGENTS.md` §11.
+
+**Open v1 gap (found 2026-12-29):** PRD goal 3 / FR-009 (push webhook triggers a deployment for a matching
+branch) is not implemented. `GitHubWebhookEventProcessor::processPush()` verifies and records the event and
+refreshes repository metadata but creates no deployment; `environments.is_auto_deploy` has no consumer;
+`DeploymentTrigger::Webhook` and `deployments.source_event_id` have no producer. README's webhook-driven
+deploy claim is corrected in the same change. This is a v1 closeout item (Phase 0 in `docs/POST-V1.md`), not
+post-v1 scope; see §3.1.
 
 | Milestone | Status | Key merges |
 |---|---|---|
@@ -349,6 +356,19 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   Exit: SEC-01…20 evidenced (SEC-20 live smoke; SEC-15 straddle accepted limitation). See
   `docs/agents/DF-033-step-by-step.md`.
 
+**Open v1 gap — FR-009 push webhook auto-deploy (found 2026-12-29, not yet scheduled)**
+- PRD §4 goal 3 and FR-009 (P0) require a push webhook to trigger a deployment for a matching branch. Current
+  behavior: `GitHubWebhookEventProcessor::processPush()` validates/records the event and refreshes repository
+  metadata, then stops; `is_auto_deploy` is read only by environment management; `DeploymentTrigger::Webhook`
+  and `source_event_id` are unused. `README.md` previously overclaimed "webhook-driven deployments" (corrected
+  2026-12-29).
+- Also makes DF-034's duplicate-webhook acceptance case ("duplicate delivery → no second deployment") vacuous:
+  no delivery creates a deployment yet. Webhook intake/signature/dedupe/lifecycle handling is implemented (DF-010).
+- Scope, tests, and design open points are in `docs/POST-V1.md` §4 Phase 0.1. No migration is expected
+  (`deployments.trigger_type = 'webhook'` and `source_event_id` already exist); `CreateDeployment`'s DF-030
+  request-hash comment explicitly leaves the `source_event_id`/idempotency-key decision to the webhook caller.
+- Sequenced as the first post-closeout task (Phase 0, ahead of all post-v1 features).
+
 **UI polish (frontend-only follow-ups, `docs/agents/UI-POLISH-step-by-step.md`)**
 - Deploy dialog does not show the active release or resolved branch head yet (UI-SPEC §5.5); `Environments/Show` lacks
   those props and branch-head resolution. Commit SHA entry is client-validated instead.
@@ -574,5 +594,14 @@ Exit proof: SEC-01…20 evidenced, FT-01…20 automated, alerts drill executed (
 
 ## 5. Not in v1 (do not implement without an ADR)
 
-DF-035+ candidates: buildpacks, custom domains/TLS, metrics dashboards per app, multi-host agents, public API tokens, SSO,
-2FA, billing, multi-region, PR previews, scheduled deploys, canary strategies.
+Post-v1 direction, review response, and sequencing live in [`POST-V1.md`](POST-V1.md) (draft, owner decision
+pending). Nothing there authorizes implementation; scope additions still require an ADR and a `PRD.md` update first
+(see §Sequencing rule 6 in `ROADMAP.md`). Candidates from the original v1 cut, plus the 2026-12-29 review:
+
+- Original candidates (DF-035+): buildpacks, custom domains/TLS, per-application metrics dashboards, multi-host agents,
+  public API tokens, SSO, 2FA, billing, multi-region, PR previews, scheduled deploys, canary strategies.
+- Added by the post-v1 review: deployment approvals, release/migration hooks, external notifications, prebuilt-digest
+  deployments, progressive delivery.
+
+FR-009 (push webhook auto-deploy) is **not** in this section: it is an open v1 requirement tracked in §3.1 and
+`POST-V1.md` Phase 0. Kubernetes stays out of the roadmap (see `POST-V1.md`).

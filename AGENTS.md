@@ -439,6 +439,13 @@ From blueprint §14, plus local additions:
   Linux vs WSL2 differences table (watcher-less bind mounts, forward-slash paths, socket/permissions,
   dev-override blank-page trap, Traefik 504-after-recreate behavior). E2E-tested: fresh-clone install in
   WSL2 on alternate ports (after fixing the volume-password bug the test caught); PS dry-run on Windows.
+- Post-v1 direction docs (2026-12-29). Added `docs/POST-V1.md` (draft for owner decision): response to the
+  external product review, corrected priorities (close v1 first), phased roadmap, ADR/dependency gates, and open
+  decisions. Updated `docs/ROADMAP.md` (post-v1 section + sequencing rule 6), `docs/PRD.md`, `docs/TASKS.md`
+  §3/§3.1/§5, and `README.md`. Audit found an open v1 gap: PRD goal 3 / FR-009 push webhook auto-deploy is not
+  implemented (`GitHubWebhookEventProcessor::processPush()` creates no deployment; `is_auto_deploy` has no consumer;
+  `DeploymentTrigger::Webhook`/`source_event_id` have no producer); README claims corrected. Docs-only change, no
+  code, no ADR or invariant changes. Phase 0 closeout starts with FR-009.
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by
