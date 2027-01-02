@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace App\Domain\GitHub\Actions;
 
+use App\Application\DTOs\GitHub\PushProcessingResult;
+use App\Application\DTOs\GitHub\PushTriggerData;
+use App\Domain\Environments\ValueObjects\EnvironmentBranch;
 use App\Domain\GitHub\Models\GitHubInstallation;
 use App\Domain\GitHub\Models\Repository;
 use App\Domain\Tenancy\TenantContext;
 use App\Infrastructure\GitHub\InstallationTokenProvider;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use JsonException;
 use RuntimeException;
 
@@ -35,26 +39,27 @@ final class GitHubWebhookEventProcessor
     public function __construct(
         private readonly InstallationActions $actions,
         private readonly InstallationTokenProvider $tokens,
+        private readonly TriggerPushDeployments $triggers,
     ) {}
 
     public function process(string $eventId): void
     {
-        DB::transaction(function () use ($eventId): void {
+        $pushResult = DB::transaction(function () use ($eventId): ?PushProcessingResult {
             $event = DB::table('github_webhook_events')
                 ->where('id', $eventId)
                 ->lock('for update')
                 ->first();
 
             if ($event === null) {
-                return; // unknown replay; no side effects
+                return null; // unknown replay; no side effects
             }
 
             if (in_array((string) $event->status, [self::PROCESSED, self::IGNORED, 'failed'], true)) {
-                return; // terminal replay; no second side effects
+                return null; // terminal replay; no second side effects
             }
 
             if ((string) $event->status !== 'received') {
-                return;
+                return null;
             }
 
             $eventType = (string) $event->event_type;
@@ -62,14 +67,25 @@ final class GitHubWebhookEventProcessor
             if (! in_array($eventType, self::SUPPORTED_EVENTS, true)) {
                 $this->markIgnored($eventId); // unknown event; no processing
 
-                return;
+                return null;
             }
 
             /** @var array<string, mixed> $payload */
             $payload = $this->payloadFor($event->payload);
 
+            if ($eventType === 'push') {
+                $result = $this->processPush($eventId, (string) $event->delivery_id, $payload);
+
+                if ($result->isIgnored()) {
+                    $this->markIgnored($eventId);
+                } else {
+                    $this->markProcessed($eventId);
+                }
+
+                return $result;
+            }
+
             $processed = match ($eventType) {
-                'push' => $this->processPush($eventId, $payload),
                 'repository' => $this->processRepository($eventId, $payload),
                 'installation' => $this->processInstallation($eventId, $payload),
                 'installation_repositories' => $this->processInstallationRepositories($eventId, $payload),
@@ -80,28 +96,61 @@ final class GitHubWebhookEventProcessor
             } else {
                 $this->markIgnored($eventId);
             }
+
+            return null;
         });
+
+        if ($pushResult instanceof PushProcessingResult) {
+            $this->logPushResult($pushResult);
+        }
     }
 
     /**
      * @param  array<string, mixed>  $payload
      */
-    private function processPush(string $eventId, array $payload): bool
+    private function processPush(string $eventId, string $deliveryId, array $payload): PushProcessingResult
     {
         $installation = $this->activeInstallation($eventId, $payload);
         if ($installation === null) {
-            return false;
+            return PushProcessingResult::ignored($eventId, $deliveryId, 'inactive_or_unknown_installation');
         }
 
-        $repositoryExternalId = $this->eventRepositoryExternalId($eventId, $payload);
-        if ($repositoryExternalId === null || ! $this->repositoryMatches($installation, $repositoryExternalId)) {
-            return false;
+        // Repo id agreement: the persisted event row and the payload must not
+        // disagree. A missing id on both sides is not a mismatch; it simply
+        // cannot resolve a known repository below.
+        $resolvedRepositoryId = $this->repositoryExternalIdFor($eventId, $payload);
+        if ($resolvedRepositoryId['mismatch']) {
+            return PushProcessingResult::ignored($eventId, $deliveryId, 'repository_mismatch');
         }
 
-        // Commit SHA is read only as immutable input; DF-010 itself creates no
-        // deployment. Later deployment triggering must pin a full commit SHA,
-        // never a mutable tag. `after` / `head_commit.id`, when present, is not
-        // rewritten or inferred from repository name/branch.
+        $repositoryExternalId = $resolvedRepositoryId['id'];
+        if ($repositoryExternalId === null) {
+            return PushProcessingResult::ignored($eventId, $deliveryId, 'unknown_repository');
+        }
+
+        $repository = $this->repositoryFor($installation, $repositoryExternalId);
+        if ($repository === null) {
+            return PushProcessingResult::ignored($eventId, $deliveryId, 'unknown_repository');
+        }
+
+        $ref = $payload['ref'] ?? null;
+        if (! is_string($ref) || ! str_starts_with($ref, 'refs/heads/')) {
+            return PushProcessingResult::ignored($eventId, $deliveryId, 'unsupported_ref');
+        }
+
+        $branch = substr($ref, strlen('refs/heads/'));
+        if (! $this->isValidBranch($branch)) {
+            return PushProcessingResult::ignored($eventId, $deliveryId, 'invalid_branch');
+        }
+
+        if (($payload['deleted'] ?? null) === true) {
+            return PushProcessingResult::ignored($eventId, $deliveryId, 'deleted_ref');
+        }
+
+        // Commit SHA is read only as immutable input; a deployment must pin a
+        // full commit SHA, never a mutable tag. `after` wins when it is a
+        // string (an empty string is unusable, not a fallback); otherwise
+        // `head_commit.id` is used when present.
         $commitSha = $payload['after'] ?? null;
         if (! is_string($commitSha)) {
             $headCommit = $payload['head_commit'] ?? null;
@@ -110,20 +159,122 @@ final class GitHubWebhookEventProcessor
                 : null;
         }
 
-        if (is_string($commitSha) && $commitSha !== '' && preg_match('/^[0-9a-f]{40}$/i', $commitSha) !== 1) {
-            // Invalid/malformed commit SHA cannot create work. But repository
-            // access itself is verified; no silent rewriting. Chunk-level
-            // `push` processing marks `ignored` for unusable commit input.
-            return false;
+        if ($commitSha === null || $commitSha === '') {
+            return PushProcessingResult::ignored($eventId, $deliveryId, 'missing_sha');
+        }
+
+        if (preg_match('/^[0-9a-f]{40}$/i', $commitSha) !== 1) {
+            return PushProcessingResult::ignored($eventId, $deliveryId, 'malformed_sha');
+        }
+
+        $commitSha = strtolower($commitSha);
+
+        if ($commitSha === str_repeat('0', 40)) {
+            return PushProcessingResult::ignored($eventId, $deliveryId, 'zero_sha');
         }
 
         // Safe metadata refresh when present. Repository matching used `id`.
-        $repo = $payload['repository'] ?? null;
-        if (is_array($repo)) {
-            $this->updateRepositoryMetadata($installation, $repositoryExternalId, $repo);
+        $repoPayload = $payload['repository'] ?? null;
+        if (is_array($repoPayload)) {
+            $this->updateRepositoryMetadata($installation, $repositoryExternalId, $repoPayload);
+        }
+
+        return $this->triggers->execute(new PushTriggerData(
+            eventId: $eventId,
+            deliveryId: $deliveryId,
+            organizationId: (string) $installation->organization_id,
+            repositoryId: (string) $repository->getKey(),
+            branch: $branch,
+            commitSha: $commitSha,
+        ));
+    }
+
+    private function isValidBranch(string $branch): bool
+    {
+        if ($branch === '' || strlen($branch) > EnvironmentBranch::MAX_LENGTH) {
+            return false;
+        }
+
+        if (
+            str_starts_with($branch, '-')
+            || str_starts_with($branch, '/')
+            || str_ends_with($branch, '/')
+            || str_ends_with($branch, '.lock')
+            || str_contains($branch, '..')
+            || str_contains($branch, '//')
+            || preg_match('/[\x00-\x20\x7F~^:?*\[\\\\]/', $branch) === 1
+        ) {
+            return false;
+        }
+
+        foreach (explode('/', $branch) as $segment) {
+            if ($segment === '' || str_starts_with($segment, '.')) {
+                return false;
+            }
         }
 
         return true;
+    }
+
+    private function logPushResult(PushProcessingResult $result): void
+    {
+        if ($result->isIgnored()) {
+            Log::info('webhook.push.ignored', [
+                'event_id' => $result->eventId,
+                'delivery_id' => $result->deliveryId,
+                'reason' => $result->ignoredReason,
+            ]);
+
+            return;
+        }
+
+        $trigger = $result->trigger;
+        if ($trigger === null) {
+            return;
+        }
+
+        foreach ($result->outcomes as $outcome) {
+            if ($outcome->isSkipped()) {
+                Log::info('webhook.push.skipped', [
+                    'event_id' => $trigger->eventId,
+                    'delivery_id' => $trigger->deliveryId,
+                    'organization_id' => $trigger->organizationId,
+                    'application_id' => $outcome->applicationId,
+                    'environment_id' => $outcome->environmentId,
+                    'branch' => $trigger->branch,
+                    'commit_sha' => $trigger->commitSha,
+                    'reason' => $outcome->skipReason,
+                    'detail' => $outcome->skipDetail,
+                ]);
+
+                continue;
+            }
+
+            Log::info('webhook.push.deployed', [
+                'event_id' => $trigger->eventId,
+                'delivery_id' => $trigger->deliveryId,
+                'organization_id' => $trigger->organizationId,
+                'application_id' => $outcome->applicationId,
+                'environment_id' => $outcome->environmentId,
+                'deployment_id' => $outcome->deploymentId,
+                'branch' => $trigger->branch,
+                'commit_sha' => $trigger->commitSha,
+                'replayed' => $outcome->replayed,
+            ]);
+        }
+
+        Log::info('webhook.push.processed', [
+            'event_id' => $trigger->eventId,
+            'delivery_id' => $trigger->deliveryId,
+            'organization_id' => $trigger->organizationId,
+            'repository_id' => $trigger->repositoryId,
+            'branch' => $trigger->branch,
+            'commit_sha' => $trigger->commitSha,
+            'matched' => $result->matched(),
+            'deployed' => $result->deployedCount(),
+            'replayed' => $result->replayedCount(),
+            'skipped' => $result->skippedCount(),
+        ]);
     }
 
     /**
@@ -136,8 +287,10 @@ final class GitHubWebhookEventProcessor
             return false;
         }
 
-        $repositoryExternalId = $this->eventRepositoryExternalId($eventId, $payload);
-        if ($repositoryExternalId === null || ! $this->repositoryMatches($installation, $repositoryExternalId)) {
+        $resolvedRepositoryId = $this->repositoryExternalIdFor($eventId, $payload);
+        $repositoryExternalId = $resolvedRepositoryId['id'];
+        if ($resolvedRepositoryId['mismatch'] || $repositoryExternalId === null
+            || ! $this->repositoryMatches($installation, $repositoryExternalId)) {
             return false;
         }
 
@@ -152,19 +305,7 @@ final class GitHubWebhookEventProcessor
         }
 
         $action = isset($payload['action']) && is_string($payload['action']) ? $payload['action'] : '';
-        $attributes = [];
-
-        if (isset($repoPayload['full_name']) && is_string($repoPayload['full_name']) && $repoPayload['full_name'] !== '') {
-            $attributes['full_name'] = $repoPayload['full_name'];
-        }
-
-        if (isset($repoPayload['default_branch']) && is_string($repoPayload['default_branch']) && $repoPayload['default_branch'] !== '') {
-            $attributes['default_branch'] = $repoPayload['default_branch'];
-        }
-
-        if (isset($repoPayload['private']) && is_bool($repoPayload['private'])) {
-            $attributes['is_private'] = $repoPayload['private'];
-        }
+        $attributes = $this->repositoryMetadataAttributes($repoPayload);
 
         match ($action) {
             'archived' => $attributes['is_archived'] = true,
@@ -337,9 +478,14 @@ final class GitHubWebhookEventProcessor
     }
 
     /**
+     * Resolve the numeric repository id from the persisted event row and the
+     * payload. When both sides carry an id they must agree; `mismatch` marks
+     * that disagreement separately from an absent/unresolvable id.
+     *
      * @param  array<string, mixed>  $payload
+     * @return array{id: ?int, mismatch: bool}
      */
-    private function eventRepositoryExternalId(string $eventId, array $payload): ?int
+    private function repositoryExternalIdFor(string $eventId, array $payload): array
     {
         $eventRow = DB::table('github_webhook_events')->where('id', $eventId)->first(['repository_external_id']);
         $fromEvent = $eventRow?->repository_external_id;
@@ -352,10 +498,10 @@ final class GitHubWebhookEventProcessor
 
         // Require event id + payload repository id to agree when both exist.
         if ($eventRepositoryId !== null && $payloadRepositoryId !== null && $eventRepositoryId !== $payloadRepositoryId) {
-            return null;
+            return ['id' => null, 'mismatch' => true];
         }
 
-        return $eventRepositoryId ?? $payloadRepositoryId;
+        return ['id' => $eventRepositoryId ?? $payloadRepositoryId, 'mismatch' => false];
     }
 
     /**
@@ -388,19 +534,7 @@ final class GitHubWebhookEventProcessor
             return;
         }
 
-        $attributes = [];
-
-        if (isset($repoPayload['full_name']) && is_string($repoPayload['full_name']) && $repoPayload['full_name'] !== '') {
-            $attributes['full_name'] = $repoPayload['full_name'];
-        }
-
-        if (isset($repoPayload['default_branch']) && is_string($repoPayload['default_branch']) && $repoPayload['default_branch'] !== '') {
-            $attributes['default_branch'] = $repoPayload['default_branch'];
-        }
-
-        if (isset($repoPayload['private']) && is_bool($repoPayload['private'])) {
-            $attributes['is_private'] = $repoPayload['private'];
-        }
+        $attributes = $this->repositoryMetadataAttributes($repoPayload);
 
         if (isset($repoPayload['archived']) && is_bool($repoPayload['archived'])) {
             $attributes['is_archived'] = $repoPayload['archived'];
@@ -409,6 +543,41 @@ final class GitHubWebhookEventProcessor
         if ($attributes !== []) {
             $repo->forceFill($attributes)->save();
         }
+    }
+
+    /**
+     * Safe, bounded repository metadata from an untrusted webhook payload.
+     * `full_name` must look like `owner/repo` and fit the varchar(255)
+     * column; `default_branch` must be a valid branch ref within the
+     * EnvironmentBranch length limit. Invalid fields are skipped so a
+     * malformed value can never abort the event with a database error.
+     *
+     * @param  array<string, mixed>  $repoPayload
+     * @return array<string, mixed>
+     */
+    private function repositoryMetadataAttributes(array $repoPayload): array
+    {
+        $attributes = [];
+
+        $fullName = $repoPayload['full_name'] ?? null;
+        if (is_string($fullName)
+            && $fullName !== ''
+            && mb_strlen($fullName) <= 255
+            && preg_match('#^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$#', $fullName) === 1
+        ) {
+            $attributes['full_name'] = $fullName;
+        }
+
+        $defaultBranch = $repoPayload['default_branch'] ?? null;
+        if (is_string($defaultBranch) && $defaultBranch !== '' && $this->isValidBranch($defaultBranch)) {
+            $attributes['default_branch'] = $defaultBranch;
+        }
+
+        if (isset($repoPayload['private']) && is_bool($repoPayload['private'])) {
+            $attributes['is_private'] = $repoPayload['private'];
+        }
+
+        return $attributes;
     }
 
     /**

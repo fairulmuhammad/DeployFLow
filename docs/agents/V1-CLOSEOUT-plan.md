@@ -1,6 +1,7 @@
 # v1 closeout - Phase 0 execution plan
 
-Status: **accepted by owner 2026-12-29; implementation starts 2026-12-30**.
+Status: **accepted by owner 2026-12-29; implementation starts 2026-12-30. DF-035 implemented locally on
+`feat/DF-035-push-auto-deploy` (pending PR/merge) — see `DF-035-step-by-step.md`; DF-036 is next.**
 Scope: finish v1 before any post-v1 feature: close the one missing P0 requirement (FR-009), give new users a
 proper public homepage and an authenticated dashboard, finish the remaining UI-contract gaps, and complete the
 owner-blocked DF-034 acceptance.
@@ -9,8 +10,10 @@ Contract: `docs/POST-V1.md` §4 Phase 0, `docs/TASKS.md` DF-035…DF-039, `docs/
 
 ## Definition of v1 complete
 
-- [ ] FR-009: a verified, deduplicated push webhook creates exactly one deployment per matching auto-deploy
-      environment; duplicate delivery never creates a second one; live duplicate-webhook rehearsal passes.
+- [x] FR-009 automated behavior (DF-035, pending merge): a verified, deduplicated push webhook creates exactly one
+      deployment per matching auto-deploy environment; duplicate delivery never creates a second one (covered by
+      `tests/Feature/GitHub/PushAutoDeployTest.php`, 19 cases).
+- [ ] FR-009 live evidence: the DF-034 duplicate-webhook rehearsal passes on a reachable URL (owner-blocked).
 - [ ] `/` is a public product homepage that explains what DeployFlow is, for whom, the pipeline, guarantees,
       limitations, and how to start. No milestone/task/status-development data is rendered by the application.
 - [ ] After login, an organization dashboard shows in-flight and recent deployments, environments needing
@@ -27,7 +30,7 @@ Contract: `docs/POST-V1.md` §4 Phase 0, `docs/TASKS.md` DF-035…DF-039, `docs/
 
 | Order | Task | Branch | Depends | Notes |
 |---|---|---|---|---|
-| 1 | DF-035 Push webhook auto-deploy (FR-009) | `feat/DF-035-push-auto-deploy` | DF-010, DF-021 (done) | Start here. Unblocks the duplicate-webhook acceptance case. |
+| 1 | DF-035 Push webhook auto-deploy (FR-009) | `feat/DF-035-push-auto-deploy` | DF-010, DF-021 (done) | **Implemented locally, pending PR/merge.** Unblocks the duplicate-webhook acceptance case. Handoff: `DF-035-step-by-step.md`. |
 | 2 | DF-036 Public homepage + product framing | `feat/DF-036-public-homepage` | none | Can run in parallel with DF-035; if the copy mentions push auto-deploy, publish that copy only after DF-035 is merged. |
 | 3 | DF-037 Organization dashboard + post-login home | `feat/DF-037-org-dashboard` | DF-036 | Redirect authenticated users to the dashboard; update login/verification redirects + tests. |
 | 4 | DF-038 Deploy dialog: active release + resolved branch head | `feat/DF-038-deploy-dialog-release` | DF-026 (done) | Backend props/endpoint + GitHub client; can run parallel with DF-036/037. |
@@ -38,6 +41,12 @@ No post-v1 feature (approvals, canary, previews, multi-host, external notificati
 closes. Each task lands as one PR with its docs and tests.
 
 ## DF-035 - Push webhook auto-deploy (FR-009)
+
+**Status (2026-12-31): implemented locally on `feat/DF-035-push-auto-deploy`, pending PR/merge.** 19-case
+`PushAutoDeployTest` plus supporting test additions; full Pest **808 passed (5572 assertions)**, Pint 381 files,
+PHPStan L8 clean, `git diff --check` clean. Security review APPROVE (4 LOW; 3 fixed, SECURITY.md allow-list note
+deferred to owner per AGENTS §3); independent code-review subagent was unavailable (provider limit) so lead review
+was applied. Full evidence and deviations: `docs/agents/DF-035-step-by-step.md`.
 
 Requirements and sketch: `docs/POST-V1.md` §4 Phase 0.1; `docs/PRD.md` FR-009; `docs/STATE-MACHINES.md` §1/§4;
 `docs/DATA-MODEL.md` `deployments.trigger_type` / `source_event_id`.

@@ -40,7 +40,14 @@ fair; production maturity should stay the lowest score until the gap and the rem
 | P3: Kubernetes | Recommend **not** doing. It contradicts v1 non-goals and competes with Argo/Flux/Helm where DeployFlow has no advantage. | Keep out of the roadmap. Revisit only with concrete demand and a separate thesis. |
 | "Blue-green does not guarantee zero downtime" | Correct. v1 guarantees a health-gated traffic switch and retention of the previous healthy release; it does not handle application schema migrations, mixed-version queue workers, WebSockets/long-lived connections, session compatibility, or connection draining. | Document the limits honestly and publish an application compatibility checklist (Phase 1). |
 
-### The gap the review could not see: FR-009 is unimplemented
+### The gap the review could not see: FR-009 was unimplemented
+
+> **Status update (2026-12-30):** closed by **DF-035** on `feat/DF-035-push-auto-deploy` (pending PR/merge):
+> `GitHubWebhookEventProcessor::processPush()` now validates branch/SHA/active installation/registered repository and
+> calls `TriggerPushDeployments`, which creates each matching auto-deploy deployment through `CreateDeployment`.
+> Covered by `tests/Feature/GitHub/PushAutoDeployTest` (see `docs/agents/DF-035-step-by-step.md`). The live
+> duplicate-webhook rehearsal remains a DF-034 owner-blocked acceptance step. The historical analysis below is kept
+> for context.
 
 `docs/PRD.md` §4 goal 3 and FR-009 (P0) say push webhooks trigger deployments for matching branches. On `main`:
 
@@ -90,9 +97,9 @@ Order of ambition:
 | Release artifacts | `v1.0.0` images on GHCR, release notes, demo repository, one-command installers (#59). |
 | Live proof | Staging rehearsal cycle proven in WSL2 (#57): good deploy → broken deploy rejected at health check with previous release untouched → slot flip → rollback. |
 | UI | Frontend-only polish merged (#60) across shell, components, and 19 pages. |
-| **Open v1 gap** | **FR-009 push webhook auto-deploy is not implemented** (see §1); README claim corrected 2026-12-29; scheduled as DF-035. |
+| **Open v1 gap** | **FR-009 push webhook auto-deploy** is implemented by DF-035 on `feat/DF-035-push-auto-deploy` (pending PR/merge; see §1 status update and `docs/agents/DF-035-step-by-step.md`). |
 | **Homepage / dashboard** | `/` is a development-status page (`HomeController` renders milestones/tasks) and there is no authenticated dashboard. Scheduled as DF-036 / DF-037. |
-| DF-034 exit | Owner-blocked: production inputs/deploy, duplicate-webhook rehearsal (needs DF-035 + a public webhook URL), second-person PRD §10 acceptance. |
+| DF-034 exit | Owner-blocked: production inputs/deploy, duplicate-webhook rehearsal (same public webhook URL the live deploy needs; DF-035 now provides the deployment path), second-person PRD §10 acceptance. |
 | UI homework | Deploy dialog active release + branch head (DF-038), DataTable controls/loading + log download + frontend helper unit tests (DF-039; Vitest approval needed). Handoff: `docs/agents/UI-POLISH-step-by-step.md`. |
 | Security residuals | Worker revocation endpoint/audit and admin export audit have no endpoints yet (`SECURITY.md` §14); accepted limits in `SECURITY.md` §8; no independent external audit. |
 | Operations | Runbooks, monitoring profile, retention and smoke script exist; backup/restore evidence, registry image retention/GC, and a documented upgrade path for DeployFlow itself should be verified and recorded. |
@@ -111,7 +118,7 @@ Phase 1 or 2 starts before Phase 0 is done.
 
 | # | Task | Work | Size | Notes / exit |
 |---|---|---|---|---|
-| 0.1 | DF-035 | **Push webhook auto-deploy (FR-009)** | M | Verified `push` event → deploy matching environments. See scope below. No new ADR expected: PRD, `STATE-MACHINES.md` §1/§4, and `DATA-MODEL.md` already model `trigger_type=webhook` + `source_event_id`. Update `API.md`, tests, and README/docs to describe shipped behavior. **Start here.** |
+| 0.1 | DF-035 | **Push webhook auto-deploy (FR-009)** | M | **Implemented locally on `feat/DF-035-push-auto-deploy` (pending PR/merge; see `docs/agents/DF-035-step-by-step.md`).** Verified `push` event → deploy matching environments. See scope below. No new ADR expected: PRD, `STATE-MACHINES.md` §1/§4, and `DATA-MODEL.md` already model `trigger_type=webhook` + `source_event_id`. Update `API.md`, tests, and README/docs to describe shipped behavior. **Start here.** |
 | 0.2 | DF-036 | **Public homepage + product framing** | M | Replace the development-status page at `/` with a product homepage: what DeployFlow is and for whom, pipeline, guarantees, honest v1 limits, how to start, sign-in/register CTAs. No milestone/task data in runtime; copy matches shipped behavior (auto-deploy copy only after 0.1). Can run in parallel with 0.1. |
 | 0.3 | DF-037 | **Organization dashboard + post-login home** | M | Org-scoped dashboard (tenant-safe; `/organizations/{slug}/dashboard`, `/dashboard` resolves to the only org or the organizations picker): active/recent deployments, environments needing attention, recent failures/notifications, onboarding empty state, quick actions; no charts; role + tenant tests; no N+1. Update `API.md` §8/`UI-SPEC.md` §5.1 in the same PR; redirect login/verification to it. After 0.2. |
 | 0.4 | DF-038 | **Deploy dialog: active release + resolved branch head** | M | UI-SPEC §5.5: backend props/endpoint + GitHub client fallback, render above the editable 40-char SHA; keep idempotency key/409 link/toast. Can run parallel with 0.2/0.3. |
@@ -128,8 +135,10 @@ Phase 1 or 2 starts before Phase 0 is done.
   `environment.branch = branch`, application/environment usable, repository available. Disabled environments and
   archived applications are skipped (consistent with `EnvironmentDeploymentGate`), not half-created.
 - Create each deployment through `CreateDeployment` inside the same transaction discipline (steps, events, outbox,
-  audit, idempotency). Decide and document: deterministic `Idempotency-Key` derived from event/environment, and
-  whether `source_event_id` joins the request hash (the DF-030 comment explicitly leaves this to the webhook caller).
+  audit, idempotency). **Resolved by DF-035:** deterministic key `webhook:<delivery_id>:<environment_id>`;
+  `source_event_id`/delivery id stay OUT of `request_hash` (v1 field list preserved for existing stored hashes)
+  because the key already embeds the delivery id. Documented in `DATA-MODEL.md` §7 and
+  `docs/agents/DF-035-step-by-step.md`.
 - If an environment already has an active deployment, skip or record an explicit per-environment outcome; do not
   fail the whole event for one busy environment. Re-delivery must never create a second deployment.
 - `triggered_by` is null (system actor); audit shows webhook trigger with event/delivery reference, never payload
@@ -193,7 +202,7 @@ without an accepted ADR and PRD update.
 
 | Order | Item | Phase | Size | Gate |
 |---:|---|---|---|---|
-| 1 | DF-035 FR-009 push webhook auto-deploy | Phase 0 | M | None — **start here** |
+| 1 | DF-035 FR-009 push webhook auto-deploy | Phase 0 | M | Implemented locally, pending PR/merge — unblocks DF-034 duplicate-webhook rehearsal |
 | 2 | DF-036 public homepage + product framing | Phase 0 | M | Can run parallel with DF-035; auto-deploy copy after DF-035 |
 | 3 | DF-037 organization dashboard + post-login home | Phase 0 | M | After DF-036; update API/UI-SPEC in same PR |
 | 4 | DF-038 deploy dialog active release + resolved branch head | Phase 0 | M | GitHub client fallback; can run parallel |

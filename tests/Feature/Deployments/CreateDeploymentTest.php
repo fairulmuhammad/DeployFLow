@@ -16,6 +16,7 @@ use App\Domain\Organizations\Models\Organization;
 use App\Domain\Workers\Exceptions\StateConflict;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 uses(RefreshDatabase::class);
 
@@ -59,6 +60,7 @@ function createDeploymentTestData(array $context, array $overrides = []): Create
         idempotencyKey: $overrides['idempotencyKey'] ?? null,
         sourceEventId: $overrides['sourceEventId'] ?? null,
         sourceDeploymentId: $overrides['sourceDeploymentId'] ?? null,
+        sourceEventDeliveryId: $overrides['sourceEventDeliveryId'] ?? null,
     );
 }
 
@@ -108,6 +110,59 @@ it('creates a queued deployment with seeded steps, seq-1 event, pending outbox a
         ]);
 
     expect(DB::table('audit_logs')->where('action', 'deployment.created')->where('resource_id', $deployment->id)->count())->toBe(1);
+});
+
+it('records webhook source event and delivery in audit metadata but omits them for manual creates', function (): void {
+    $context = createDeploymentTestContext();
+    $eventId = (string) Str::uuid7();
+    $deliveryId = 'create-deployment-delivery-1';
+
+    DB::table('github_webhook_events')->insert([
+        'id' => $eventId,
+        'delivery_id' => $deliveryId,
+        'event_type' => 'push',
+        'payload' => json_encode(['ref' => 'refs/heads/main'], JSON_THROW_ON_ERROR),
+        'payload_sha256' => str_repeat('a', 64),
+        'status' => 'received',
+        'received_at' => now(),
+    ]);
+
+    $webhook = app(CreateDeployment::class)->execute(createDeploymentTestData($context, [
+        'idempotencyKey' => 'webhook-meta-1',
+        'sourceEventId' => $eventId,
+        'sourceEventDeliveryId' => $deliveryId,
+    ]));
+
+    $webhookAudit = DB::table('audit_logs')
+        ->where('action', 'deployment.created')
+        ->where('resource_id', $webhook->deployment->id)
+        ->firstOrFail();
+    $webhookMetadata = json_decode((string) $webhookAudit->metadata, true, 512, JSON_THROW_ON_ERROR);
+
+    expect($webhookAudit->actor_id)->toBeNull()
+        ->and((string) $webhookAudit->actor_type)->toBe('system')
+        ->and($webhookMetadata)->toMatchArray([
+            'environment_id' => $context['environment_id'],
+            'application_id' => $context['application_id'],
+            'source_event_id' => $eventId,
+            'webhook_delivery_id' => $deliveryId,
+        ]);
+
+    $manualContext = createDeploymentTestContext();
+    $manual = app(CreateDeployment::class)->execute(createDeploymentTestData($manualContext, [
+        'idempotencyKey' => 'manual-meta-1',
+    ]));
+
+    $manualAudit = DB::table('audit_logs')
+        ->where('action', 'deployment.created')
+        ->where('resource_id', $manual->deployment->id)
+        ->firstOrFail();
+    $manualMetadata = json_decode((string) $manualAudit->metadata, true, 512, JSON_THROW_ON_ERROR);
+
+    expect($manualMetadata)->not->toHaveKey('source_event_id')
+        ->and($manualMetadata)->not->toHaveKey('webhook_delivery_id')
+        ->and($manualAudit->actor_id)->toBeNull()
+        ->and((string) $manualAudit->actor_type)->toBe('system');
 });
 
 it('replays an idempotent create without duplicating rows or outbox', function (): void {

@@ -24,6 +24,9 @@ Tests run against a dedicated `deployflow_test` database (`phpunit.xml` forces `
 and compose). `RefreshDatabase` truncates it, so Pest never touches the development database seeded by `make up`/`make
 demo`. The local stack creates the database on first start
 (`infrastructure/compose/postgres/init/02-testing-database.sh`); CI creates it in the PHP job.
+When running Pest inside the compose `app` container, pass the test environment explicitly (for example
+`docker exec -e APP_ENV=testing -e CACHE_STORE=array -e SESSION_DRIVER=array -e QUEUE_CONNECTION=sync ...`):
+compose exports local values that otherwise override `phpunit.xml`'s non-forced `<env>` entries.
 
 ---
 
@@ -80,6 +83,15 @@ Flow coverage:
 - GitHub callback with valid/invalid state; installation sync
 - application + environment + variable CRUD (value never returned)
 - deployment trigger: 202, outbox row, no synchronous build
+- push webhook auto-deploy (DF-035, `Feature\GitHub\PushAutoDeployTest`): matching branch/repository/auto-deploy
+  environment creates one deployment through `CreateDeployment` (steps, event, outbox, audit); branch mismatch,
+  auto-deploy off, tags/pull refs/deleted refs/malformed ref-or-SHA fields ignored without side effects (syntactically
+  invalid JSON is rejected at webhook ingestion, `GitHubWebhookTest`); disabled environment,
+  archived application, unavailable repository, and busy environment skipped per environment while siblings deploy;
+  duplicate delivery and concurrent pushes to the same environment create at most one deployment; injected mid-event
+  failure rolls back the whole event and succeeds on retry; cross-tenant push creates no deployment for another org
+  (`Feature\GitHub\GitHubWebhookEventProcessorTest`, `Feature\Deployments\CreateDeploymentTest`,
+  `Feature\Deployments\DeploymentIdempotencyTest` cover the supporting contract)
 - deployment history pagination and tenant scoping
 - cancel and rollback rules incl. post-activation rejection
 - log access: signed URL issuance, tenant denial, missing logs
@@ -113,8 +125,8 @@ Rules: no test hits the public internet. Fixtures are checked in and contain no 
 | SEC-03 | Trigger deployment as viewer | 403 |
 | SEC-04 | Rollback without permission | 403 |
 | SEC-05 | Invalid webhook signature | 401, no row created |
-| SEC-06 | Duplicate webhook delivery | one row, one deployment max |
-| SEC-07 | Webhook for another installation/repo | ignored, no deployment |
+| SEC-06 | Duplicate webhook delivery | one row, one deployment max (`Feature\GitHub\PushAutoDeployTest` end-to-end through `RecordGitHubWebhookEvent` + `OutboxRelay` + terminal replay; `WebhookDeduplicationTest` intake) |
+| SEC-07 | Webhook for another installation/repo | ignored, no deployment (`Feature\GitHub\PushAutoDeployTest`: revoked/suspended/unknown/mismatched installation and repository) |
 | SEC-08 | Duplicate deployment request (same key) | one deployment, 202 replay (`Feature\Deployments\DeploymentIdempotencyTest`: hash replay, per-environment scope, concurrent-insert raced re-check via forked processes) |
 | SEC-09 | Same key, different body | 409 (`DeploymentIdempotencyTest`: hash mismatch + legacy field-equality fallback; `DeploymentHistoryTest` HTTP 409) |
 | SEC-10 | Expired worker lease | rejected, job recoverable |

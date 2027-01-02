@@ -18,6 +18,15 @@ final readonly class EnvironmentBranch
             throw ValidationException::withMessages(['branch' => ['The branch field is required.']]);
         }
 
+        // Store the short branch name only. The push webhook strips
+        // `refs/heads/` before exact-matching environments. Accepting a
+        // full ref here would persist a value that never matches a push
+        // and would make the build payload builder emit a doubled ref
+        // (`refs/heads/refs/heads/main`). Tags/pull refs are rejected too.
+        if (str_starts_with($branch, 'refs/')) {
+            throw ValidationException::withMessages(['branch' => ['Use the short branch name without the "refs/heads/" prefix (for example "main").']]);
+        }
+
         if (strlen($branch) > self::MAX_LENGTH) {
             throw ValidationException::withMessages(['branch' => ['The branch may not be greater than 255 characters.']]);
         }

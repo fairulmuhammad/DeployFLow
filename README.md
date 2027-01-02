@@ -2,9 +2,9 @@
 
 DeployFlow is a self-hosted deployment control plane for applications you own. Connect a GitHub repository, trigger a deployment, and DeployFlow builds an immutable container image, deploys it beside the currently healthy release, verifies its HTTP health endpoint, and only then switches traffic to it. If anything fails, the previous release keeps serving — and you can roll back to it directly from the dashboard.
 
-In short: **trigger a deployment → DeployFlow builds it in isolation → health-checks the new version → switches traffic only when it is healthy → keeps the old version for rollback.** (Push-triggered auto-deploy is not implemented yet; see the known gap in the status block below.)
+In short: **trigger a deployment → DeployFlow builds it in isolation → health-checks the new version → switches traffic only when it is healthy → keeps the old version for rollback.** Push-triggered auto-deploy works too: a verified GitHub `push` creates one deployment per matching auto-deploy environment.
 
-> **Status:** v1.0.0 is released. The end-to-end pipeline (GitHub App + webhooks, organizations/RBAC, encrypted environment variables, isolated rootless builds, digest-verified registry pushes, leased workers, blue-green deployment, log viewer, rollback, notifications, observability, and the completed audit trail) is implemented and covered by automated tests. The live staging rehearsal (deploy → broken variant rejected with the previous release untouched → rollback) is proven end-to-end; a production deployment and second-person acceptance remain as the final DF-034 steps. **Known v1 gap:** push-triggered auto-deploy (FR-009) is not implemented yet — push webhooks verify, deduplicate, and refresh repository metadata only. Post-v1 direction and closeout sequencing are in [`docs/POST-V1.md`](docs/POST-V1.md). See also [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/TASKS.md`](docs/TASKS.md), [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md), and [`docs/agents/DF-034-step-by-step.md`](docs/agents/DF-034-step-by-step.md).
+> **Status:** v1.0.0 is released. The end-to-end pipeline (GitHub App + webhooks, organizations/RBAC, encrypted environment variables, isolated rootless builds, digest-verified registry pushes, leased workers, blue-green deployment, log viewer, rollback, notifications, observability, and the completed audit trail) is implemented and covered by automated tests. The live staging rehearsal (deploy → broken variant rejected with the previous release untouched → rollback) is proven end-to-end; a production deployment and second-person acceptance remain as the final DF-034 steps. Push-triggered auto-deploy (FR-009) is implemented on `feat/DF-035-push-auto-deploy` (pending PR/merge): a verified, deduplicated `push` creates one deployment per matching auto-deploy environment, skipping busy or disabled environments with a recorded outcome. Post-v1 direction and closeout sequencing are in [`docs/POST-V1.md`](docs/POST-V1.md). See also [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/TASKS.md`](docs/TASKS.md), [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md), and [`docs/agents/DF-034-step-by-step.md`](docs/agents/DF-034-step-by-step.md).
 
 ---
 
@@ -15,7 +15,7 @@ DeployFlow is for a developer or small team who wants safer deployments on infra
 It provides:
 
 - GitHub repository connection through a GitHub App (no long-lived personal access tokens pasted into the product).
-- Manual deployments by immutable commit SHA, plus signature-verified, deduplicated GitHub webhooks for repository and installation lifecycle plus push metadata. Push-triggered auto-deploy (FR-009) is not implemented yet — see [`docs/POST-V1.md`](docs/POST-V1.md).
+- Manual deployments by immutable commit SHA, plus push-triggered auto-deploy (FR-009): signature-verified, deduplicated GitHub `push` webhooks create one deployment per matching `is_auto_deploy` environment on the pushed branch, recording per-environment skips for busy or disabled environments. Installation/repository lifecycle webhooks keep repository state in sync.
 - Isolated, rootless container builds.
 - Digest-pinned promotion: a deployment records the exact image digest that was built and verified.
 - Blue-green releases with an HTTP health gate before traffic switches.
@@ -323,7 +323,7 @@ Required repository permissions:
 
 Add **Packages: write** only if you intentionally use the GHCR registry-driver path with GitHub App/installation credentials. Otherwise use the local registry for the local stack or a dedicated registry token for GHCR.
 
-Subscribe the App to the events DeployFlow handles: `push`, `installation`, `installation_repositories`, and `repository`. GitHub must be able to reach the webhook URL; a laptop-only `localhost` instance will not receive real GitHub webhooks from GitHub's servers unless you expose it through a tunnel or deploy it on a reachable host. Note: `push` events are currently verified, deduplicated, and used for repository metadata only; they do not start deployments yet (FR-009 is an open v1 gap, see [`docs/POST-V1.md`](docs/POST-V1.md)).
+Subscribe the App to the events DeployFlow handles: `push`, `installation`, `installation_repositories`, and `repository`. GitHub must be able to reach the webhook URL; a laptop-only `localhost` instance will not receive real GitHub webhooks from GitHub's servers unless you expose it through a tunnel or deploy it on a reachable host. A `push` to a branch matching an auto-deploy environment creates one deployment per matching environment (tags, deleted branches, and malformed pushes are ignored); see [`docs/API.md`](docs/API.md) §Webhook behavior for the exact contract.
 
 Copy these values into `.env`:
 
@@ -598,7 +598,7 @@ Laravel 13 (PHP 8.4) · Inertia + React 19 + TypeScript · Tailwind CSS 4 · Pos
 - Dockerfile builds only (no buildpacks or framework auto-detection).
 - Trusted repositories only; not a public multi-tenant builder.
 - Manual deploys require an explicit commit SHA.
-- Push-triggered auto-deploy (FR-009) is not implemented yet; push webhooks currently refresh repository metadata only.
+- Push auto-deploy matches only each environment's configured branch and full 40-hex SHA from the push; there are no path filters, tag deployments, or PR-preview environments.
 - Blue-green covers the traffic switch and previous-release retention; it does not run application database migrations, coordinate mixed-version queue workers, or drain WebSocket/long-lived connections. See [`docs/POST-V1.md`](docs/POST-V1.md) Phase 1.1.
 - In-app notifications only; no email/Slack alerting.
 - Health checks are HTTP path/port probes, not arbitrary URLs.

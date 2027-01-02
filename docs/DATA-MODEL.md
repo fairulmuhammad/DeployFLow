@@ -262,6 +262,7 @@ The GitHub App private key and webhook secret are **not** stored here; they come
 | failure_code | varchar(48) | nullable (enum from `ERROR-CODES.md`) |
 | failure_reason | text | nullable, sanitized human message |
 | idempotency_key | varchar(128) | nullable |
+| request_hash | varchar(64) | nullable, sha256 of the v1 creation identity (ADR-016) |
 | cancellation_requested_at | timestamptz | nullable |
 | started_at / finished_at | timestamptz | nullable |
 | created_at / updated_at | timestamptz | |
@@ -279,6 +280,14 @@ The GitHub App private key and webhook secret are **not** stored here; they come
 Immutability: once a deployment reaches `succeeded`, `failed`, or `cancelled`, only `failure_code`,
 `failure_reason`, `finished_at`, and `updated_at` may change (and only if not already set). `commit_sha`,
 `image_digest`, `environment_id`, and `trigger_type` never change.
+
+Idempotency identity (DF-030/DF-035): `request_hash` is sha256 of canonical v1 identity JSON
+(`v`, `organization_id`, `application_id`, `environment_id`, `commit_sha`, `branch`, `trigger_type`,
+`rollback_of_deployment_id`, `image_digest`). Actor, `source_event_id`, and webhook delivery id are excluded so
+existing stored hashes stay valid; rows with null hash use the legacy field-equality guard. Push webhook deployments
+use `trigger_type=webhook`, `triggered_by=null`, `source_event_id` set to the webhook event, audit metadata
+`source_event_id` + `webhook_delivery_id`, and deterministic `idempotency_key = webhook:<delivery_id>:<environment_id>`
+(≤109 chars) so a replayed delivery matches the unique `(environment_id, idempotency_key)` row.
 
 ### deployment_steps
 

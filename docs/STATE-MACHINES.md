@@ -62,6 +62,9 @@ Guards are enforced in code, not only by the DB check constraints:
 - `succeeded` requires a non-null `image_digest` and `finished_at`.
 - `failed` requires a non-null `failure_code`.
 - A deployment cannot start if one is already active in the environment (`409 DEPLOYMENT_ALREADY_RUNNING`).
+- A usable `push` webhook (`trigger_type=webhook`) enters the same `— -> queued` path through `CreateDeployment` for each
+  matching auto-deploy environment; per-environment gate/busy skips leave that environment untouched and never fail the
+  event. `triggered_by` is null (system actor) and `source_event_id` references the verified webhook event.
 
 ### Cancellation (ADR-022)
 
@@ -251,7 +254,9 @@ releases/slots, and HTTP create/cancel endpoints remain DF-022/023/025/026.
 - Deployment creation: unique `(environment_id, idempotency_key)`. Replay returns the existing deployment with 202 and
   `Idempotency-Replayed: true`; a mismatched body hash returns `409 IDEMPOTENCY_KEY_REUSED`.
 - Worker callbacks: identified by `(job_id, lease_token, event, step, attempt)`. Replay returns 200 with current state.
-- Webhook processing: `delivery_id` unique; second delivery is accepted, stored as `ignored`, and never creates work.
+- Webhook processing: `delivery_id` unique; a second delivery is acknowledged `202` but creates no new event row or
+  processing and leaves the original event's status unchanged. `ignored` is only the first-time outcome for an
+  unusable/unknown payload or inactive/unknown installation or repository (DF-035).
 - Outbox relay: consumer dedupes on outbox `id`.
 - Health/activation completion: activation is a single transaction guarded by the partial unique index; a duplicate
   activation is a no-op returning the current release.

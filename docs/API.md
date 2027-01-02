@@ -144,6 +144,36 @@ session"; implementation meets it. `SECURITY.md` need not be modified.
 Supported events in v1: `push`, `installation`, `installation_repositories`, `repository` (archived/renamed/transferred).
 `pull_request` is ignored by design.
 
+#### Push auto-deploy (DF-035)
+
+- A `push` is usable only when it resolves to an **active** installation and a registered repository in that
+  installation's organization, a `refs/heads/<branch>` ref with a valid branch name (same rules as
+  `EnvironmentBranch`: ≤255 bytes, no forbidden ref characters/sequences, no empty or dot-prefixed segment), and a full
+  40-hex commit SHA from `after` (falling back to `head_commit.id` only when `after` is absent or non-string; an empty
+  string is missing, not a fallback). Tags/pull refs, deleted refs, zero/missing/malformed SHAs, and malformed push
+  fields are ignored, as are unknown or mismatched installations/repositories (`status = ignored`, no deployment, no
+  audit/outbox row, no repository metadata change). SHAs are normalized to lowercase. Syntactically invalid JSON is
+  rejected with `422` at the webhook boundary before an event row is written; it never reaches this processor.
+- For a usable push, candidates are all environments in the event's organization whose application points at that
+  repository, has `is_auto_deploy = true`, and `environment.branch` equals the pushed branch (deterministic order by
+  application id then environment id, matching the creation lock order). Each candidate is created through `CreateDeployment` with `trigger_type = webhook`,
+  `triggered_by = null`, `source_event_id`, and idempotency key `webhook:<delivery_id>:<environment_id>`
+  (≤109 chars with the delivery id capped at 64; column limit 128), in the same transaction discipline as manual
+  deploys (steps, event, outbox, audit).
+- A disabled environment, archived application, unavailable repository, active deployment in the environment, or a
+  deterministic key already occupied by a different request is recorded as a per-environment skip
+  (`ENVIRONMENT_DISABLED`, `APPLICATION_ARCHIVED`, `REPOSITORY_UNAVAILABLE` + `reason`,
+  `DEPLOYMENT_ALREADY_RUNNING` + running deployment id, `IDEMPOTENCY_KEY_REUSED`) while sibling candidates continue.
+  The event is `processed` even with zero candidates or all skipped; any other error rolls the whole event transaction
+  back and the queued job retries.
+- Duplicate delivery reuses the single `github_webhook_events` row and never processes again; replaying a terminal event
+  has no side effects. `deployments.request_hash` keeps its v1 identity (source event and delivery id excluded) so
+  existing stored hashes remain valid; per-delivery uniqueness comes from the idempotency key.
+- `deployment.created` audit metadata adds `source_event_id` and `webhook_delivery_id` (never raw payload or secrets).
+  Structured logs emitted after commit: `webhook.push.processed`, `webhook.push.deployed`, `webhook.push.skipped`,
+  `webhook.push.ignored` with event/delivery/organization/application/environment/deployment ids, branch, commit SHA,
+  and coded outcomes only.
+
 ---
 
 ## 5. Applications, environments, variables, deployments
@@ -218,13 +248,14 @@ binding is tenant-aware: other-tenant, malformed, and missing ids all yield `404
 - `environments.update`: partial update for `name`, `branch`, `is_auto_deploy`, `status`, `public_host`,
   `health_check_path`, `health_check_port`. An omitted `public_host` keeps the current value. `status` is `active` or
   `disabled`; a disabled environment is kept but blocks new deployments.
-- `name` uses lowercase `^[a-z][a-z0-9-]*$`, max 40. `branch` is a valid git ref. `public_host` is a lowercase DNS name
+- `name` uses lowercase `^[a-z][a-z0-9-]*$`, max 40. `branch` is the **short** Git branch name (`main`, `feature/x`);
+  a full ref such as `refs/heads/main` is rejected with `422` (`branch` must not start with `refs/`). `public_host` is a lowercase DNS name
   under `DEPLOY_BASE_DOMAIN`, derived as `<name>.<application.slug>.<base>` when omitted.
 - Policy `EnvironmentPolicy`: viewer+ read; `manage_environments` (developer+) create/update. Wrong role `403`; other
   tenant `404`.
 - `EnvironmentDeploymentGate::assertCanCreateWork()` runs the application gate first (`APPLICATION_ARCHIVED`,
-  `REPOSITORY_UNAVAILABLE`) then raises `ENVIRONMENT_DISABLED` (409). No deployment caller yet; wiring lands with the
-  deployment task.
+  `REPOSITORY_UNAVAILABLE`) then raises `ENVIRONMENT_DISABLED` (409). Callers: `CreateDeployment` for manual,
+  rollback, and push-webhook (DF-035) creation paths.
 
 ### Trigger a deployment
 
@@ -238,11 +269,15 @@ Content-Type: application/json
 
 - `commit_sha` required in the current implementation (40-hex): `GitHubAppClient` has no branch-head resolution
   method yet, so branch-head defaulting is deferred (DF-026 deviation, tracked). `branch` defaults to the
-  environment branch. Creation is throttled 10/min per environment (§6); cancel/rollback 10/min per deployment.
+  environment branch and must be the short branch name under the same `EnvironmentBranch` rules as environments
+  (a `refs/heads/...` value is rejected `422`). Creation is throttled 10/min per environment (§6); cancel/rollback
+  10/min per deployment.
 - Returns `202` with the deployment id and status `queued`. Never waits for a build.
 - Replay with the same key + same body returns `202` and the existing deployment (`Idempotency-Replayed: true`).
 - Replay with the same key + different body returns `409 IDEMPOTENCY_KEY_REUSED`.
 - An active deployment in the environment returns `409 DEPLOYMENT_ALREADY_RUNNING`.
+- Webhook-triggered deployments use the same creation path with server-derived commit SHA, `trigger_type=webhook`,
+  `triggered_by=null`, and idempotency key `webhook:<delivery_id>:<environment_id>`; see Webhook behavior above.
 
 ```json
 {"data":{"id":"0192f...","status":"queued","commit_sha":"0123...","environment_id":"0192e..."},"meta":{"request_id":"..."}}

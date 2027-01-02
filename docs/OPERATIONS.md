@@ -54,6 +54,13 @@ runbook section. Two §2 alerts have no exporter signal yet and are documented g
 Application logs are structured JSON on stderr (DF-032) with `request_id` context on HTTP paths
 (cleared on terminate) and `job_id`/`deployment_id` context in worker logs; the
 `horizon.long_wait_detected` warning marks queue waits beyond Horizon's threshold.
+Push auto-deploy emits post-commit structured logs: `webhook.push.processed` (matched/deployed/replayed/skipped counts),
+`webhook.push.deployed`, `webhook.push.skipped` (reason: `ENVIRONMENT_DISABLED`, `APPLICATION_ARCHIVED`,
+`REPOSITORY_UNAVAILABLE`, `DEPLOYMENT_ALREADY_RUNNING`, or `IDEMPOTENCY_KEY_REUSED`; detail = repository reason or
+running deployment id, null for the other codes), and `webhook.push.ignored` (coded ignore reason). Fields are safe IDs, branch, commit SHA, and outcome codes only — never
+raw webhook payloads or secrets.
+To inspect a push: `select delivery_id, status, organization_id, processed_at, error from github_webhook_events where delivery_id = '<id>';`
+then match `event_id`/`delivery_id` in the logs; `ignored` means the event was unusable and created nothing.
 Staged drill (2026-12-21, Windows dev host, token-authenticated): `/metrics` 401 without bearer,
 200 with; Prometheus target `app:8000` health `up` (bearer file), all rules loaded `health: ok`,
 Grafana `DeployFlow Overview` + `prometheus` datasource provisioned (fresh volume). Screenshots are

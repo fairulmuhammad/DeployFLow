@@ -87,6 +87,7 @@ it('processes push only when active installation id + repository id match and co
     githubWebhookRepoContext();
 
     $eventId = processGithubEvent('push', [
+        'ref' => 'refs/heads/main',
         'after' => str_repeat('a', 40),
         'repository' => [
             'id' => 9001,
@@ -110,30 +111,35 @@ it('marks push for wrong installation repo id event payload mismatch malformed c
     githubWebhookRepoContext();
 
     $wrongInstallation = processGithubEvent('push', [
+        'ref' => 'refs/heads/main',
         'after' => str_repeat('a', 40),
         'repository' => ['id' => 9001],
         'installation' => ['id' => 9999],
     ], 9999, 9001);
 
     $wrongRepo = processGithubEvent('push', [
+        'ref' => 'refs/heads/main',
         'after' => str_repeat('a', 40),
         'repository' => ['id' => 9002],
         'installation' => ['id' => 4242],
     ], 4242, 9002);
 
     $mismatch = processGithubEvent('push', [
+        'ref' => 'refs/heads/main',
         'after' => str_repeat('a', 40),
         'repository' => ['id' => 9002],
         'installation' => ['id' => 4242],
     ], 4242, 9001);
 
     $nameOnly = processGithubEvent('push', [
+        'ref' => 'refs/heads/main',
         'after' => str_repeat('a', 40),
         'repository' => ['full_name' => 'acme/api'],
         'installation' => ['id' => 4242],
     ], 4242, null);
 
     $badSha = processGithubEvent('push', [
+        'ref' => 'refs/heads/main',
         'after' => 'not-a-commit-sha',
         'repository' => ['id' => 9001],
         'installation' => ['id' => 4242],
@@ -153,6 +159,7 @@ it('blocks active access when installation is revoked suspended repo archived or
     expect(app(GitHubAppClientAdapter::class)->isRepositoryInstalled(4242, 9001))->toBeFalse();
 
     $revokedEvent = processGithubEvent('push', [
+        'ref' => 'refs/heads/main',
         'after' => str_repeat('a', 40),
         'repository' => ['id' => 9001],
         'installation' => ['id' => 4242],

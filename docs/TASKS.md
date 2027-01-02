@@ -120,12 +120,12 @@ Remaining DF-034 exit items are owner-blocked: production inputs/deploy, the dup
 (needs a public webhook URL), and second-person PRD §10 acceptance. Per-task detail lives in
 `docs/agents/DF-0NN-step-by-step.md`; the chronological record is `AGENTS.md` §11.
 
-**Open v1 gap (found 2026-12-29):** PRD goal 3 / FR-009 (push webhook triggers a deployment for a matching
-branch) is not implemented. `GitHubWebhookEventProcessor::processPush()` verifies and records the event and
-refreshes repository metadata but creates no deployment; `environments.is_auto_deploy` has no consumer;
-`DeploymentTrigger::Webhook` and `deployments.source_event_id` have no producer. README's webhook-driven
-deploy claim is corrected in the same change. This is a v1 closeout item (Phase 0 in `docs/POST-V1.md`), not
-post-v1 scope; see §3.1.
+**FR-009 push webhook auto-deploy (found open 2026-12-29; implemented by DF-035 on
+`feat/DF-035-push-auto-deploy`, pending PR/merge):** verified, deduplicated `push` events for active installations
+and registered repositories now call `TriggerPushDeployments`, which creates one deployment per matching
+`is_auto_deploy` environment through `CreateDeployment` (`trigger_type=webhook`, `triggered_by=null`,
+`source_event_id`, deterministic key `webhook:<delivery_id>:<environment_id>`). Tests and verification:
+`docs/agents/DF-035-step-by-step.md`; the live duplicate-webhook rehearsal remains in DF-034 acceptance.
 
 ### Accepted next sequence (2026-12-29)
 
@@ -135,7 +135,7 @@ homepage/dashboard + remaining UI-contract gaps + DF-034 acceptance) before any 
 
 | Order | Task | Work | Start rule |
 |---:|---|---|---|
-| 1 | DF-035 | FR-009 push webhook auto-deploy | Start here; unblocks the duplicate-webhook rehearsal |
+| 1 | DF-035 | FR-009 push webhook auto-deploy | Implemented locally, pending PR/merge; unblocks the duplicate-webhook rehearsal |
 | 2 | DF-036 | Public homepage + product framing | Can run parallel with DF-035; auto-deploy copy only after DF-035 merges |
 | 3 | DF-037 | Organization dashboard + post-login home | After DF-036; update API §8/UI-SPEC §5.1 in the same PR |
 | 4 | DF-038 | Deploy dialog active release + branch-head resolution | Parallel with DF-036/037; no file overlap with DF-035 |
@@ -155,7 +155,7 @@ closes.
 | M5 Deployment engine | Complete | DF-021…DF-025 (#24–#28) |
 | M6 Visibility & recovery | Complete | DF-026…DF-029 (#30–#33) |
 | M7 Security & reliability | Complete | DF-030…DF-033 (#36–#39), sweep #40 |
-| M8 Release | In progress | v1.0.0 released (#44–#47, #55–#57); prod + acceptance pending |
+| M8 Release | In progress | v1.0.0 released (#44–#47, #55–#57); DF-035 implemented pending PR; prod + acceptance pending |
 
 ### 3.1 Carry-over notes
 
@@ -176,8 +176,8 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 **DF-013 — environments**
 - No delete/archive by design: `status = disabled` is the off switch, and disabling blocks new work with
   `ENVIRONMENT_DISABLED` (409). If an environment ever needs hard removal, that is a new task plus an ADR.
-- `is_auto_deploy` is stored and displayed but nothing consumes it. The webhook → deployment path (M4/M5) must read it
-  and decide whether a `push` starts a deployment.
+- `is_auto_deploy` is consumed by the push webhook path since DF-035 (`TriggerPushDeployments` matches only
+  environments with `is_auto_deploy = true` and the pushed branch).
 - `public_host` is allocated and unique, but Traefik file-provider routing is not written until DF-025. Until then the
   host is metadata only.
 - `EnvironmentDeploymentGate` has no production caller yet; DF-023/DF-025 must run it before creating a deployment.
@@ -387,18 +387,30 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   Exit: SEC-01…20 evidenced (SEC-20 live smoke; SEC-15 straddle accepted limitation). See
   `docs/agents/DF-033-step-by-step.md`.
 
-**Open v1 gap - FR-009 push webhook auto-deploy (found 2026-12-29; scheduled as DF-035, starts 2026-12-30)**
-- PRD §4 goal 3 and FR-009 (P0) require a push webhook to trigger a deployment for a matching branch. Current
-  behavior: `GitHubWebhookEventProcessor::processPush()` validates/records the event and refreshes repository
-  metadata, then stops; `is_auto_deploy` is read only by environment management; `DeploymentTrigger::Webhook`
-  and `source_event_id` are unused. `README.md` previously overclaimed "webhook-driven deployments" (corrected
-  2026-12-29).
-- Also makes DF-034's duplicate-webhook acceptance case ("duplicate delivery → no second deployment") vacuous:
-  no delivery creates a deployment yet. Webhook intake/signature/dedupe/lifecycle handling is implemented (DF-010).
-- Scope, tests, and design open points are in `docs/POST-V1.md` §4 Phase 0.1. No migration is expected
-  (`deployments.trigger_type = 'webhook'` and `source_event_id` already exist); `CreateDeployment`'s DF-030
-  request-hash comment explicitly leaves the `source_event_id`/idempotency-key decision to the webhook caller.
-- Scheduled as DF-035 (first v1-closeout task, starts 2026-12-30); see `docs/agents/V1-CLOSEOUT-plan.md`.
+**DF-035 - FR-009 push webhook auto-deploy (implemented locally on `feat/DF-035-push-auto-deploy`, pending PR/merge)**
+- Verified, deduplicated `push` events for an active installation and registered repository validate
+  `refs/heads/<branch>` (same rules as `EnvironmentBranch`) and a 40-hex commit SHA (`after`, with
+  `head_commit.id` fallback only when `after` is absent/non-string), normalize the SHA to lowercase, refresh
+  bounded repository metadata, and call `TriggerPushDeployments`.
+- Candidates are environments in the event's organization with `is_auto_deploy = true`, matching branch, and an
+  application pointing at the pushed repository, ordered by application id then environment id. Each is created through
+  `CreateDeployment` (`trigger_type=webhook`, `triggered_by=null`, `source_event_id`,
+  `idempotency_key=webhook:<delivery_id>:<environment_id>`) in the event transaction (savepoint per candidate).
+  `request_hash` keeps its v1 field list (source event/delivery excluded); `deployment.created` audit metadata gains
+  `source_event_id` + `webhook_delivery_id`.
+- Disabled environment, archived application, unavailable repository, active deployment, and a deterministic key
+  already used by a different request are per-environment skips (`ENVIRONMENT_DISABLED`, `APPLICATION_ARCHIVED`,
+  `REPOSITORY_UNAVAILABLE` + reason, `DEPLOYMENT_ALREADY_RUNNING` + deployment id, `IDEMPOTENCY_KEY_REUSED`); any
+  other error rolls back the whole event and retries. Unusable pushes are `ignored` with a coded reason; usable
+  pushes are `processed` even with zero candidates.
+- Post-commit structured logs: `webhook.push.ignored` / `processed` / `deployed` / `skipped` (safe IDs, branch, SHA,
+  outcome codes only). No migration, new dependency, new audit action, new metric, or frontend change.
+- Tests: `tests/Feature/GitHub/PushAutoDeployTest` (19 cases incl. duplicate delivery through outbox relay, forked
+  concurrent pushes, crash/retry rollback, key collision, oversized metadata, cross-tenant, secret sentinel) plus
+  `CreateDeploymentTest`, `DeploymentIdempotencyTest`, `GitHubWebhookEventProcessorTest` additions. Review:
+  independent security review APPROVE; the independent code-review subagent hit the provider free-usage limit and
+  could not run, so lead review applied. Handoff with exact outputs: `docs/agents/DF-035-step-by-step.md`.
+- Exit remaining: PR review/merge; then DF-034 duplicate-webhook live rehearsal.
 
 **UI polish (frontend-only follow-ups, `docs/agents/UI-POLISH-step-by-step.md`; DF-038 and DF-039)**
 - Deploy dialog does not show the active release or resolved branch head yet (UI-SPEC §5.5); `Environments/Show` lacks
@@ -632,10 +644,12 @@ Definition of v1 complete and per-task verification are in the plan document.
 **DF-035 - Push webhook auto-deploy (FR-009)**
 - Verified, deduplicated `push` → matching active `is_auto_deploy` environments in the event's organization;
   `CreateDeployment` with `trigger_type=webhook`, `source_event_id`, deterministic idempotency key; skip/record
-  disabled, archived, unavailable, or busy environments; `triggered_by = null`; audit + metric/log outcome.
+  disabled, archived, unavailable, or busy environments; `triggered_by = null`; audit + structured log outcome.
 - Exit: full test matrix (branch mismatch, auto-deploy off, disabled env, archived app, unavailable repo,
   duplicate delivery, concurrent pushes, multi-env, tag/deleted ref, malformed payload, replay); `TESTING.md`
   SEC-06 updated; duplicate-webhook rehearsal unblocked. Details: `docs/agents/V1-CLOSEOUT-plan.md` §DF-035.
+- Status: **implemented locally on `feat/DF-035-push-auto-deploy`, pending PR/merge** — see
+  `docs/agents/DF-035-step-by-step.md` for the matrix, gates, security review, and remaining items.
 
 **DF-036 - Public homepage + product framing**
 - Replace the milestone/task status page at `/` with a product homepage using existing components/tokens: what
@@ -683,6 +697,6 @@ candidates (IDs assigned when accepted):
 - Added by the post-v1 review: deployment approvals, release/migration hooks, external notifications, prebuilt-digest
   deployments, progressive delivery.
 
-FR-009 (push webhook auto-deploy) is **not** in this section: it is a v1 requirement scheduled as DF-035; homepage
-(DF-036), dashboard (DF-037), deploy dialog/branch head (DF-038), and remaining UI homework (DF-039) are v1
-closeout too. Kubernetes stays out of the roadmap (see `POST-V1.md`).
+FR-009 (push webhook auto-deploy) is **not** in this section: it is a v1 requirement implemented by DF-035 on
+`feat/DF-035-push-auto-deploy` (pending merge); homepage (DF-036), dashboard (DF-037), deploy dialog/branch head
+(DF-038), and remaining UI homework (DF-039) are v1 closeout too. Kubernetes stays out of the roadmap (see `POST-V1.md`).

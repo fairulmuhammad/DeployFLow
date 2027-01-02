@@ -85,6 +85,7 @@ function df030Data(array $context, array $overrides = []): CreateDeploymentData
         idempotencyKey: $overrides['idempotencyKey'] ?? null,
         sourceEventId: $overrides['sourceEventId'] ?? null,
         sourceDeploymentId: $overrides['sourceDeploymentId'] ?? null,
+        sourceEventDeliveryId: $overrides['sourceEventDeliveryId'] ?? null,
     );
 }
 
@@ -188,6 +189,51 @@ it('stores a request_hash and replays the same key+body through the hash path (S
         ->and($first->deployment->request_hash)->toMatch('/\A[0-9a-f]{64}\z/')
         ->and(DB::table('deployments')->where('environment_id', $context['environment_id'])->count())->toBe(1)
         ->and(DB::table('outbox_messages')->where('aggregate_id', $first->deployment->id)->count())->toBe(1);
+});
+
+it('excludes webhook source event and delivery id from request hash identity (DF-035)', function (): void {
+    $context = df030Context();
+    $action = app(CreateDeployment::class);
+    $eventA = (string) Str::uuid7();
+    $eventB = (string) Str::uuid7();
+
+    foreach ([$eventA => 'df030-delivery-a', $eventB => 'df030-delivery-b'] as $eventId => $deliveryId) {
+        DB::table('github_webhook_events')->insert([
+            'id' => $eventId,
+            'delivery_id' => $deliveryId,
+            'event_type' => 'push',
+            'payload' => json_encode(['ref' => 'refs/heads/main'], JSON_THROW_ON_ERROR),
+            'payload_sha256' => str_repeat('a', 64),
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+    }
+
+    $first = $action->execute(df030Data($context, [
+        'idempotencyKey' => 'hash-webhook-1',
+        'sourceEventId' => $eventA,
+        'sourceEventDeliveryId' => 'df030-delivery-a',
+    ]));
+
+    $second = $action->execute(df030Data($context, [
+        'idempotencyKey' => 'hash-webhook-1',
+        'sourceEventId' => $eventB,
+        'sourceEventDeliveryId' => 'df030-delivery-b',
+    ]));
+
+    $audit = DB::table('audit_logs')
+        ->where('action', 'deployment.created')
+        ->where('resource_id', $first->deployment->id)
+        ->firstOrFail();
+    $auditMetadata = json_decode((string) $audit->metadata, true, 512, JSON_THROW_ON_ERROR);
+
+    expect($second->replayed)->toBeTrue()
+        ->and($second->deployment->id)->toBe($first->deployment->id)
+        ->and($second->deployment->source_event_id)->toBe($eventA)
+        ->and(DB::table('deployments')->where('environment_id', $context['environment_id'])->count())->toBe(1)
+        ->and(DB::table('audit_logs')->where('action', 'deployment.created')->where('resource_id', $first->deployment->id)->count())->toBe(1)
+        ->and($auditMetadata['source_event_id'] ?? null)->toBe($eventA)
+        ->and($auditMetadata['webhook_delivery_id'] ?? null)->toBe('df030-delivery-a');
 });
 
 it('rejects the same key with a different body through the hash path (SEC-09)', function (): void {

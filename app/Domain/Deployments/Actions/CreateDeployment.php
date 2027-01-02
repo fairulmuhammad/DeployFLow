@@ -70,12 +70,15 @@ use Illuminate\Support\Str;
  * IdempotencyKeyReused (409 IDEMPOTENCY_KEY_REUSED). The actor
  * (triggered_by) is deliberately NOT part of the identity: the same
  * key + same body from another member is the same logical request.
- * Likewise source_event_id is excluded (no webhook caller exists yet;
- * trigger_type already separates manual from webhook — revisit when
- * a webhook caller lands). The branch in the DTO is the RESOLVED
- * branch (callers default it from the environment), so a retry after
- * the environment's default branch changed resolves to a different
- * body and correctly conflicts (409) rather than replaying.
+ * Likewise source_event_id and the webhook delivery id are excluded
+ * (DF-035): a webhook caller derives the key from the unique delivery
+ * id, its payload/body is immutable, the source_event_id FK is
+ * nullOnDelete, and changing the v1 hash would invalidate every stored
+ * hash from existing manual/rollback deployments. The branch in the
+ * DTO is the RESOLVED branch (callers default it from the environment),
+ * so a retry after the environment's default branch changed resolves
+ * to a different body and correctly conflicts (409) rather than
+ * replaying.
  * Rows predating the hash column (null) fall back to the legacy
  * field-equality guard over the same identity fields.
  * Concurrent-create races on the unique index are caught and re-read;
@@ -244,6 +247,7 @@ final class CreateDeployment
             // source slot for rollback replay comparison/persistence.
             sourceDeploymentId: $rollbackOfId,
             targetReleaseId: $targetRelease?->id,
+            sourceEventDeliveryId: $data->sourceEventDeliveryId,
         );
 
         // Idempotent replay short-circuit (after coherence, before the
@@ -260,14 +264,19 @@ final class CreateDeployment
                 // Serialize creates per environment so the
                 // already-running check cannot race a concurrent create,
                 // and lock the application row before the gate reads it.
-                /** @var Environment $lockedEnvironment */
-                $lockedEnvironment = Environment::query()
-                    ->whereKey($environment->id)
+                // Lock order is always application -> environment: a push
+                // fan-out holds several environments of one application in a
+                // single transaction, so a concurrent manual create on a
+                // sibling environment must not hold that environment while
+                // waiting for the shared application row (DF-035 review).
+                Application::query()
+                    ->whereKey($application->id)
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                Application::query()
-                    ->whereKey($application->id)
+                /** @var Environment $lockedEnvironment */
+                $lockedEnvironment = Environment::query()
+                    ->whereKey($environment->id)
                     ->lockForUpdate()
                     ->firstOrFail();
 
@@ -368,6 +377,14 @@ final class CreateDeployment
                     $auditMetadata['target_release_id'] = $targetRelease->id;
                 }
 
+                if ($data->sourceEventId !== null && $data->sourceEventId !== '') {
+                    $auditMetadata['source_event_id'] = $data->sourceEventId;
+                }
+
+                if ($data->sourceEventDeliveryId !== null && $data->sourceEventDeliveryId !== '') {
+                    $auditMetadata['webhook_delivery_id'] = $data->sourceEventDeliveryId;
+                }
+
                 $this->audits->record(
                     $organization,
                     $this->resolveActor($data),
@@ -450,6 +467,7 @@ final class CreateDeployment
             sourceEventId: $data->sourceEventId,
             sourceDeploymentId: $target->id,
             targetReleaseId: $targetRelease->id,
+            sourceEventDeliveryId: $data->sourceEventDeliveryId,
         );
 
         return $this->replayOrThrow($stored, $candidate, $targetRelease->image_digest, $targetRelease->id);

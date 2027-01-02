@@ -805,6 +805,16 @@ it('normalizes an uppercase commit_sha to lowercase and validates branch as a gi
         ->assertJsonPath('error.code', 'VALIDATION_FAILED')
         ->assertJsonPath('error.details.branch.0', fn (string $message): bool => $message !== '');
 
+    $this->actingAs($owner)
+        ->withHeader('Idempotency-Key', 'prefixed-ref-branch-1')
+        ->postJson(route('deployments.store', ['environment' => $staging->getKey()]), [
+            'commit_sha' => str_repeat('A', 40),
+            'branch' => 'refs/heads/main',
+        ])
+        ->assertUnprocessable()
+        ->assertJsonPath('error.code', 'VALIDATION_FAILED')
+        ->assertJsonPath('error.details.branch.0', fn (string $message): bool => str_contains($message, 'short branch name'));
+
     $response = $this->actingAs($owner)
         ->withHeader('Idempotency-Key', 'uppercase-sha-1')
         ->postJson(route('deployments.store', ['environment' => $staging->getKey()]), [
