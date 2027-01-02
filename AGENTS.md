@@ -439,6 +439,20 @@ From blueprint §14, plus local additions:
   Linux vs WSL2 differences table (watcher-less bind mounts, forward-slash paths, socket/permissions,
   dev-override blank-page trap, Traefik 504-after-recreate behavior). E2E-tested: fresh-clone install in
   WSL2 on alternate ports (after fixing the volume-password bug the test caught); PS dry-run on Windows.
+- Post-v1 direction docs (2026-12-29). Added `docs/POST-V1.md` (draft for owner decision): response to the
+  external product review, corrected priorities (close v1 first), phased roadmap, ADR/dependency gates, and open
+  decisions. Updated `docs/ROADMAP.md` (post-v1 section + sequencing rule 6), `docs/PRD.md`, `docs/TASKS.md`
+  §3/§3.1/§5, and `README.md`. Audit found an open v1 gap: PRD goal 3 / FR-009 push webhook auto-deploy is not
+  implemented (`GitHubWebhookEventProcessor::processPush()` creates no deployment; `is_auto_deploy` has no consumer;
+  `DeploymentTrigger::Webhook`/`source_event_id` have no producer); README claims corrected. Docs-only change, no
+  code, no ADR or invariant changes. Phase 0 closeout starts with FR-009.
+- v1 closeout plan (2026-12-29). Owner accepted the Phase 0 sequence from `docs/POST-V1.md` as the next
+  development work (starts 2026-12-30): DF-035 push webhook auto-deploy (FR-009), DF-036 public homepage,
+  DF-037 organization dashboard + post-login home, DF-038 deploy dialog active release + resolved branch head,
+  DF-039 remaining UI homework; DF-034 acceptance closes last. Execution plan:
+  `docs/agents/V1-CLOSEOUT-plan.md`. Updated `docs/TASKS.md` (§1-§5), `docs/POST-V1.md`, `docs/ROADMAP.md`,
+  `docs/PRD.md`. Docs only; no code, ADR, or invariant changes. Corrected the stale `docs/TASKS.md` §3.1 note
+  claiming Actions were unpinned (all workflows pin by SHA since #42).
 - M2 fix. `fix/DF-011-github-sync-guard` (rebased onto `main`) adds
   `IntegrationNotConfigured` (`INTEGRATION_NOT_CONFIGURED`, JSON 422 + Inertia flash). It is thrown by
   `InstallationTokenProvider::assertConfigured()` (missing app id or unreadable PEM, no host path in the message) and by
@@ -463,3 +477,4 @@ From blueprint §14, plus local additions:
 - Task status snapshot, carry-over gaps, and local development notes live in `docs/TASKS.md` §3; keep them current when a
   task lands.
 - When a milestone starts or lands, move this section forward and keep the command table accurate.
+- DF-035 push webhook auto-deploy (FR-009) implemented on `feat/DF-035-push-auto-deploy` → **PR #62** (open; security + code review APPROVE, full Pest 810 passed/5579 assertions, Pint/PHPStan clean); see `docs/agents/DF-035-step-by-step.md` for the matrix, gates, and verification results.

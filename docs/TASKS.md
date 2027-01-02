@@ -51,6 +51,14 @@ flowchart LR
     DF030 --> DF031 --> DF032 --> DF033
   end
   M7 --> DF034
+  DF010 --> DF035
+  DF021 --> DF035
+  DF035 --> DF034
+  DF036 --> DF037
+  DF036 --> DF034
+  DF037 --> DF034
+  DF038 --> DF034
+  DF039 --> DF034
 ```
 
 ---
@@ -92,11 +100,16 @@ flowchart LR
 | DF-031 | M7 | Failure-injection suite | DF-030 | L | FT-01…20 automated |
 | DF-032 | M7 | Observability (logs, metrics, alerts) | DF-030 | M | dashboards + metric assertions |
 | DF-033 | M7 | Security review | DF-031, DF-032 | L | SEC-01…20 all green |
-| DF-034 | M8 | Release + documentation | DF-033 | M | acceptance script passes |
+| DF-034 | M8 | Release + documentation | DF-033, DF-035…DF-039 | M | acceptance script passes; duplicate-webhook + prod evidence recorded |
+| DF-035 | M8 | Push webhook auto-deploy (FR-009) | DF-010, DF-021 | M | verified push → one deployment per matching env; duplicate delivery safe; matrix + live rehearsal |
+| DF-036 | M8 | Public homepage + product framing | - | M | guest/auth `/` explain product/pipeline/limits; no milestone/task data in runtime; tests + browser check |
+| DF-037 | M8 | Organization dashboard + post-login home | DF-036 | M | org-scoped dashboard: in-flight/recent deployments, environments, failures, onboarding; role + tenant tests; no N+1 |
+| DF-038 | M8 | Deploy dialog: active release + branch head | DF-026 | M | active release + resolved branch head shown; GitHub failure fallback; feature + browser tests |
+| DF-039 | M8 | UI homework: DataTable controls, log download | DF-037 | S | optional DataTable controls wired to server params; download via content proxy; Vitest only if approved |
 
 ---
 
-## 3. Current position (2026-12-24)
+## 3. Current position (2026-12-29)
 
 M0–M7 are complete and merged. M8 (DF-034) is in progress: **v1.0.0 is released** (GHCR images + GitHub
 Release, demo repo `fairulmuhammad/deployflow-demo`, release notes in `docs/releases/v1.0.0.md`), and the
@@ -106,6 +119,31 @@ two activation fixes merged in #57 (Host-header transport in route verification;
 Remaining DF-034 exit items are owner-blocked: production inputs/deploy, the duplicate-webhook rehearsal
 (needs a public webhook URL), and second-person PRD §10 acceptance. Per-task detail lives in
 `docs/agents/DF-0NN-step-by-step.md`; the chronological record is `AGENTS.md` §11.
+
+**FR-009 push webhook auto-deploy (found open 2026-12-29; implemented by DF-035 on
+`feat/DF-035-push-auto-deploy`, pending PR/merge):** verified, deduplicated `push` events for active installations
+and registered repositories now call `TriggerPushDeployments`, which creates one deployment per matching
+`is_auto_deploy` environment through `CreateDeployment` (`trigger_type=webhook`, `triggered_by=null`,
+`source_event_id`, deterministic key `webhook:<delivery_id>:<environment_id>`). Tests and verification:
+`docs/agents/DF-035-step-by-step.md`; the live duplicate-webhook rehearsal remains in DF-034 acceptance.
+
+### Accepted next sequence (2026-12-29)
+
+Owner accepted the Phase 0 v1-closeout sequence from `docs/POST-V1.md`: finish v1 (FR-009 + product-facing
+homepage/dashboard + remaining UI-contract gaps + DF-034 acceptance) before any post-v1 feature. Work starts
+2026-12-30. Execution plan: `docs/agents/V1-CLOSEOUT-plan.md`.
+
+| Order | Task | Work | Start rule |
+|---:|---|---|---|
+| 1 | DF-035 | FR-009 push webhook auto-deploy | Implemented locally, pending PR/merge; unblocks the duplicate-webhook rehearsal |
+| 2 | DF-036 | Public homepage + product framing | Can run parallel with DF-035; auto-deploy copy only after DF-035 merges |
+| 3 | DF-037 | Organization dashboard + post-login home | After DF-036; update API §8/UI-SPEC §5.1 in the same PR |
+| 4 | DF-038 | Deploy dialog active release + branch-head resolution | Parallel with DF-036/037; no file overlap with DF-035 |
+| 5 | DF-039 | Remaining UI homework (DataTable, log download) | After DF-037; Vitest helper tests only if approved |
+| 6 | DF-034 closeout | Duplicate-webhook rehearsal, production deploy, second-person PRD §10 acceptance | After DF-035 and the closeout tasks; owner inputs |
+
+No post-v1 feature (approvals, canary, previews, multi-host, external notifications) starts before DF-034
+closes.
 
 | Milestone | Status | Key merges |
 |---|---|---|
@@ -117,7 +155,7 @@ Remaining DF-034 exit items are owner-blocked: production inputs/deploy, the dup
 | M5 Deployment engine | Complete | DF-021…DF-025 (#24–#28) |
 | M6 Visibility & recovery | Complete | DF-026…DF-029 (#30–#33) |
 | M7 Security & reliability | Complete | DF-030…DF-033 (#36–#39), sweep #40 |
-| M8 Release | In progress | v1.0.0 released (#44–#47, #55–#57); prod + acceptance pending |
+| M8 Release | In progress | v1.0.0 released (#44–#47, #55–#57); DF-035 implemented pending PR; prod + acceptance pending |
 
 ### 3.1 Carry-over notes
 
@@ -138,8 +176,8 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
 **DF-013 — environments**
 - No delete/archive by design: `status = disabled` is the off switch, and disabling blocks new work with
   `ENVIRONMENT_DISABLED` (409). If an environment ever needs hard removal, that is a new task plus an ADR.
-- `is_auto_deploy` is stored and displayed but nothing consumes it. The webhook → deployment path (M4/M5) must read it
-  and decide whether a `push` starts a deployment.
+- `is_auto_deploy` is consumed by the push webhook path since DF-035 (`TriggerPushDeployments` matches only
+  environments with `is_auto_deploy = true` and the pushed branch).
 - `public_host` is allocated and unique, but Traefik file-provider routing is not written until DF-025. Until then the
   host is metadata only.
 - `EnvironmentDeploymentGate` has no production caller yet; DF-023/DF-025 must run it before creating a deployment.
@@ -349,19 +387,46 @@ These are deliberate gaps, not bugs. Each names the task that owns it so nothing
   Exit: SEC-01…20 evidenced (SEC-20 live smoke; SEC-15 straddle accepted limitation). See
   `docs/agents/DF-033-step-by-step.md`.
 
-**UI polish (frontend-only follow-ups, `docs/agents/UI-POLISH-step-by-step.md`)**
+**DF-035 - FR-009 push webhook auto-deploy (implemented locally on `feat/DF-035-push-auto-deploy`, pending PR/merge)**
+- Verified, deduplicated `push` events for an active installation and registered repository validate
+  `refs/heads/<branch>` (same rules as `EnvironmentBranch`) and a 40-hex commit SHA (`after`, with
+  `head_commit.id` fallback only when `after` is absent/non-string), normalize the SHA to lowercase, refresh
+  bounded repository metadata, and call `TriggerPushDeployments`.
+- Candidates are environments in the event's organization with `is_auto_deploy = true`, matching branch, and an
+  application pointing at the pushed repository, ordered by application id then environment id. Each is created through
+  `CreateDeployment` (`trigger_type=webhook`, `triggered_by=null`, `source_event_id`,
+  `idempotency_key=webhook:<delivery_id>:<environment_id>`) in the event transaction (savepoint per candidate).
+  `request_hash` keeps its v1 field list (source event/delivery excluded); `deployment.created` audit metadata gains
+  `source_event_id` + `webhook_delivery_id`.
+- Disabled environment, archived application, unavailable repository, active deployment, and a deterministic key
+  already used by a different request are per-environment skips (`ENVIRONMENT_DISABLED`, `APPLICATION_ARCHIVED`,
+  `REPOSITORY_UNAVAILABLE` + reason, `DEPLOYMENT_ALREADY_RUNNING` + deployment id, `IDEMPOTENCY_KEY_REUSED`); any
+  other error rolls back the whole event and retries. Unusable pushes are `ignored` with a coded reason; usable
+  pushes are `processed` even with zero candidates.
+- Post-commit structured logs: `webhook.push.ignored` / `processed` / `deployed` / `skipped` (safe IDs, branch, SHA,
+  outcome codes only). No migration, new dependency, new audit action, new metric, or frontend change.
+- Tests: `tests/Feature/GitHub/PushAutoDeployTest` (19 cases incl. duplicate delivery through outbox relay, forked
+  concurrent pushes, crash/retry rollback, key collision, oversized metadata, cross-tenant, secret sentinel) plus
+  `CreateDeploymentTest`, `DeploymentIdempotencyTest`, `GitHubWebhookEventProcessorTest` additions. Review:
+  independent security review APPROVE; the independent code-review subagent hit the provider free-usage limit and
+  could not run, so lead review applied. Handoff with exact outputs: `docs/agents/DF-035-step-by-step.md`.
+- Exit remaining: PR review/merge; then DF-034 duplicate-webhook live rehearsal.
+
+**UI polish (frontend-only follow-ups, `docs/agents/UI-POLISH-step-by-step.md`; DF-038 and DF-039)**
 - Deploy dialog does not show the active release or resolved branch head yet (UI-SPEC §5.5); `Environments/Show` lacks
-  those props and branch-head resolution. Commit SHA entry is client-validated instead.
+  those props and branch-head resolution. Commit SHA entry is client-validated instead. (DF-038)
 - `DataTable` sort/pagination controls and loading skeleton (UI-SPEC §3) need backend list params/props before wiring;
-  current lists remain server-rendered Inertia props.
+  current lists remain server-rendered Inertia props. (DF-039)
 - Log viewer download (UI-SPEC §3) is deferred until it can stream through the same-origin content proxy within the
-  render caps.
+  render caps. (DF-039)
 - Pure frontend helpers (`logViewer.ts`, `jsonPost.ts`, `dates.ts`, `deployments.ts`, `failureActions.ts`) have no unit
   tests because the repo has no frontend test runner; adding Vitest needs owner approval under `AGENTS.md` §3.
+  (DF-039; helper tests only if approved)
 - Toast channel is single-slot (new toast replaces the current one); manual visual QA only for shared components.
 
 **Cross-cutting**
-- DF-033 (pin GitHub Actions by SHA) is still open; all workflows currently use floating tags.
+- GitHub Actions SHA pinning is complete (#42); all workflows pin actions by commit SHA. (Stale note corrected
+  2026-12-29.)
 - `DatabaseSeeder` still uses Faker (a dev-only dependency), so plain `php artisan db:seed` cannot run inside the
   production image. Use `--class=DemoSeeder` for local fixtures; do not add Faker to production dependencies.
 
@@ -564,15 +629,74 @@ Exit proof: SEC-01…20 evidenced, FT-01…20 automated, alerts drill executed (
 - SEC-01…20 green; compose surface assertion (no socket); secret scan clean; Trivy policy; dependency review; build isolation limitations documented.
 - Exit: review checklist signed in the PR; ADRs updated with any changes.
 
-**DF-034 — Release**
+**DF-034 - Release**
 - Staging + prod deploy of the control plane, worker images, smoke tests, docs, demo repo, release notes, screenshots.
-- Exit: PRD §10 acceptance script executed by someone other than the author.
-- Status: **in progress** — v1.0.0 released and the staging rehearsal cycle proven (#43–#57; see
+- Exit: PRD §10 acceptance script executed by someone other than the author; duplicate-webhook and production evidence recorded.
+- Status: **in progress** - v1.0.0 released and the staging rehearsal cycle proven (#43-#57; see
   `docs/agents/DF-034-step-by-step.md`); production deploy and second-person acceptance pending owner inputs.
+  Closes last, after DF-035…DF-039 and the duplicate-webhook rehearsal (which needs DF-035).
+
+### v1 closeout - Phase 0 (accepted 2026-12-29)
+
+Execution plan: `docs/agents/V1-CLOSEOUT-plan.md`. Starts 2026-12-30; no post-v1 feature before DF-034 closes.
+Definition of v1 complete and per-task verification are in the plan document.
+
+**DF-035 - Push webhook auto-deploy (FR-009)**
+- Verified, deduplicated `push` → matching active `is_auto_deploy` environments in the event's organization;
+  `CreateDeployment` with `trigger_type=webhook`, `source_event_id`, deterministic idempotency key; skip/record
+  disabled, archived, unavailable, or busy environments; `triggered_by = null`; audit + structured log outcome.
+- Exit: full test matrix (branch mismatch, auto-deploy off, disabled env, archived app, unavailable repo,
+  duplicate delivery, concurrent pushes, multi-env, tag/deleted ref, malformed payload, replay); `TESTING.md`
+  SEC-06 updated; duplicate-webhook rehearsal unblocked. Details: `docs/agents/V1-CLOSEOUT-plan.md` §DF-035.
+- Status: **implemented locally on `feat/DF-035-push-auto-deploy`, pending PR/merge** — see
+  `docs/agents/DF-035-step-by-step.md` for the matrix, gates, security review, and remaining items.
+
+**DF-036 - Public homepage + product framing**
+- Replace the milestone/task status page at `/` with a product homepage using existing components/tokens: what
+  DeployFlow is, for whom, pipeline, guarantees, honest v1 limits, how to start (install/docs/GitHub App),
+  sign-in/register CTAs. No development-status data in runtime props; copy must match shipped behavior
+  (auto-deploy copy only after DF-035).
+- Exit: guest/auth feature tests, `tsc --noEmit`, Vite build, browser check; `docs/UI-SPEC.md` updated.
+
+**DF-037 - Organization dashboard + post-login home**
+- `/organizations/{slug}/dashboard` (org-scoped for tenant safety); `/dashboard` resolves to the user's only org
+  dashboard or the organizations picker; post-login/verification redirects updated. Cards/recent deployments/
+  environments needing attention/failures/onboarding empty state/quick actions; no charts; worker counts only
+  for platform admins (or omitted in v1); policy + tenant tests; no N+1. Update API §8 + UI-SPEC §5.1 in the
+  same PR (I-14), including replacing/aliasing the current `/dashboard` row.
+- Exit: role + cross-tenant tests, query-count assertion, `tsc --noEmit`, Vite build, browser check.
+
+**DF-038 - Deploy dialog: active release + resolved branch head**
+- Add active release + branch-head props/endpoint (GitHub client adapter, bounded timeout/rate-limit fallback);
+  render above the editable 40-char SHA; keep idempotency key, 409 link, toast. See UI-SPEC §5.5 and
+  `docs/agents/UI-POLISH-step-by-step.md` Homework 1.
+- Exit: feature tests (incl. 403/404/422 if an endpoint is added), GitHub-unavailable fallback, tsc/build/browser.
+
+**DF-039 - Remaining UI homework**
+- Optional `DataTable` sort/pagination/loading wired only where server params exist; log download through the
+  same-origin content proxy within render caps; frontend helper unit tests only if Vitest is approved (AGENTS §3).
+- Exit: tsc/build/browser/keyboard check; deferred items recorded if approval is withheld.
+
+**DF-034 closeout (finishes last)**
+- Duplicate-webhook rehearsal (after DF-035), production deploy with real inputs, second-person PRD §10
+  acceptance; evidence in `docs/agents/DF-034-step-by-step.md` + release notes; then update status here,
+  `ROADMAP.md`, and `AGENTS.md` §11.
 
 ---
 
 ## 5. Not in v1 (do not implement without an ADR)
 
-DF-035+ candidates: buildpacks, custom domains/TLS, metrics dashboards per app, multi-host agents, public API tokens, SSO,
-2FA, billing, multi-region, PR previews, scheduled deploys, canary strategies.
+Post-v1 direction, review response, and sequencing live in [`POST-V1.md`](POST-V1.md). The owner accepted Phase 0
+(v1 closeout) on 2026-12-29: DF-035…DF-039 and the remaining DF-034 acceptance are tracked in §2/§4 and
+`docs/agents/V1-CLOSEOUT-plan.md`. Phases 1-2 remain draft; nothing there authorizes implementation. Scope
+additions still require an ADR and a `PRD.md` update first (see Sequencing rule 6 in `ROADMAP.md`). Post-v1
+candidates (IDs assigned when accepted):
+
+- Original candidates: buildpacks, custom domains/TLS, per-application metrics dashboards, multi-host agents,
+  public API tokens, SSO, 2FA, billing, multi-region, PR previews, scheduled deploys, canary strategies.
+- Added by the post-v1 review: deployment approvals, release/migration hooks, external notifications, prebuilt-digest
+  deployments, progressive delivery.
+
+FR-009 (push webhook auto-deploy) is **not** in this section: it is a v1 requirement implemented by DF-035 on
+`feat/DF-035-push-auto-deploy` (pending merge); homepage (DF-036), dashboard (DF-037), deploy dialog/branch head
+(DF-038), and remaining UI homework (DF-039) are v1 closeout too. Kubernetes stays out of the roadmap (see `POST-V1.md`).

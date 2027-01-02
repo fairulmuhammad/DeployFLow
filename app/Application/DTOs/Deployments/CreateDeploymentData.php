@@ -18,6 +18,10 @@ use App\Domain\Deployments\Enums\DeploymentTrigger;
  * most recent release in the environment excluding the source's own.
  * The STORED `rollback_of_deployment_id` is the TARGET deployment
  * (whose release is restored, ADR-014), never the source.
+ *
+ * `sourceEventDeliveryId` (DF-035) is the GitHub `X-GitHub-Delivery`
+ * id recorded alongside `sourceEventId` for audit metadata only. It
+ * does not join the request identity hash.
  */
 final readonly class CreateDeploymentData
 {
@@ -33,5 +37,6 @@ final readonly class CreateDeploymentData
         public ?string $sourceEventId = null,
         public ?string $sourceDeploymentId = null,
         public ?string $targetReleaseId = null,
+        public ?string $sourceEventDeliveryId = null,
     ) {}
 }

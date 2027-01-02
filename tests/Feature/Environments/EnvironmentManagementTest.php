@@ -191,6 +191,8 @@ it('rejects invalid environment fields', function (array $mutation): void {
     'branch with traversal' => [['branch' => 'main..evil']],
     'branch ending in lock' => [['branch' => 'main.lock']],
     'branch starting with slash' => [['branch' => '/main']],
+    'branch with refs/heads prefix' => [['branch' => 'refs/heads/main']],
+    'branch with refs/tags prefix' => [['branch' => 'refs/tags/v1']],
     'host outside base domain' => [['public_host' => 'api.example.com']],
     'host equals base domain' => [['public_host' => 'apps.deployflow.test']],
     'host with uppercase' => [['public_host' => 'API.acme-api.apps.deployflow.test']],

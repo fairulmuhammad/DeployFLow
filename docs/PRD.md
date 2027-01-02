@@ -102,6 +102,15 @@ Rationale: see blueprint §1.5 and §6.5. Scope discipline is a security control
 A requirement is only "done" when its acceptance criteria in `docs/TASKS.md` and the Definition of Done in
 `AGENTS.md` §10 are satisfied.
 
+> **Implementation status (2026-12-31, re-verified 2026-01-02):** **FR-009 is implemented by DF-035** on `feat/DF-035-push-auto-deploy`
+> (pending PR/merge): a verified, deduplicated `push` for an active installation and registered repository creates one
+> deployment per matching `is_auto_deploy` environment through `CreateDeployment` (`trigger_type=webhook`,
+> `triggered_by=null`, deterministic key `webhook:<delivery_id>:<environment_id>`); unusable pushes are ignored and
+> disabled/archived/unavailable/busy environments are skipped with recorded outcomes. Tests:
+> `tests/Feature/GitHub/PushAutoDeployTest` plus deployment action/idempotency additions; evidence in
+> `docs/agents/DF-035-step-by-step.md`. The live duplicate-webhook rehearsal and owner acceptance remain DF-034
+> closeout items; post-v1 candidates in this PRD (FR-020…FR-022) remain post-v1.
+
 ---
 
 ## 7. Non-functional requirements
