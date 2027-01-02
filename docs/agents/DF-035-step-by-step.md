@@ -144,6 +144,23 @@ Why overrides: compose exports `APP_ENV=local`, `QUEUE_CONNECTION=redis`, Redis 
     — malformed JSON is rejected `422` at ingestion (`GitHubWebhookTest`), while the processor handles malformed
     push *fields*. `API.md` and `TESTING.md` wording tightened the same way.
 
+## 4b. CI security-advisory lockfile fixes (2026-01-02, PR #62)
+
+The PR's PHP/Frontend/worker/Compose checks passed; the two security jobs failed on **new upstream advisories
+published after the last green `main` security run (2026-12-29)** — `package-lock.json` is identical to `main` at the
+feature commit, so this is advisory drift, not a DF-035 dependency change. Fixed lockfile-only within existing
+`package.json` ranges (no dependency added):
+
+- `ws` 8.23.2 → **8.23.4** — CVE-2026-162250 / CVE-2026-162251 (`GHSA-8862-65x6-997w`, `GHSA-25qv-j4h4-x525`),
+  reachable in the production audit tree via optional `@laravel/multiplex` → `ink` → `ws`; this is what failed
+  `npm audit --omit=dev --audit-level=high` and Trivy.
+- `vite` 8.3.6 → **8.4.6** — `GHSA-p4f5-76q4-ffq7` (network-exposed dev server RCE, devDependency); the npm audit
+  gate omits dev dependencies, but Trivy scans the full lockfile, so it was bumped as well.
+
+Verified locally after the bump: `npm audit` → **0 vulnerabilities**, `npm audit --omit=dev --audit-level=high` →
+exit 0, `npm run typecheck` clean, `npm run build` succeeds. CI Node is 24 (frontend/audit) and 22 (workers), within
+Vite 8's engine range.
+
 ## 5. Remaining items before merge
 
 | Item | Owner | Note |
