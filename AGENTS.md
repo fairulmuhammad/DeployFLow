@@ -477,4 +477,4 @@ From blueprint §14, plus local additions:
 - Task status snapshot, carry-over gaps, and local development notes live in `docs/TASKS.md` §3; keep them current when a
   task lands.
 - When a milestone starts or lands, move this section forward and keep the command table accurate.
-- DF-035 push webhook auto-deploy (FR-009) is implemented locally on `feat/DF-035-push-auto-deploy`, pending PR/merge; see `docs/agents/DF-035-step-by-step.md` for the matrix, gates, and verification results.
+- DF-035 push webhook auto-deploy (FR-009) implemented on `feat/DF-035-push-auto-deploy` → **PR #62** (open; security + code review APPROVE, full Pest 810 passed/5579 assertions, Pint/PHPStan clean); see `docs/agents/DF-035-step-by-step.md` for the matrix, gates, and verification results.

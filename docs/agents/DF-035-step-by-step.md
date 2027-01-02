@@ -1,7 +1,8 @@
 # DF-035 — Push webhook auto-deploy (FR-009)
 
-**Branch:** `feat/DF-035-push-auto-deploy` (off local `main`, uncommitted; plans committed locally, not pushed).
-**Status:** implemented locally, pending PR/merge; all gates green below.
+**Branch:** `feat/DF-035-push-auto-deploy` → **PR #62** (`https://github.com/fairulmuhammad/DeployFLow/pull/62`, base `main`).
+The branch also carries the two accepted planning commits `9c0d361` and `cfbcb3d` that DF-035 was based on.
+**Status:** implemented, security + independent code review **APPROVE**, all gates green; PR open pending CI and merge (not merged by the agent).
 
 ## 1. Scope delivered
 
